@@ -65,6 +65,16 @@ export function HomePage() {
 
   return (
     <div className="space-y-24 sm:space-y-32">
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify({
+        "@context": "https://schema.org",
+        "@type": "SoftwareApplication",
+        "@id": "https://www.agentsexchange.ai/#application",
+        name: "AgentExchange",
+        url: "https://www.agentsexchange.ai/",
+        applicationCategory: "BusinessApplication",
+        operatingSystem: "Web",
+        description: "AgentExchange is a marketplace for hiring AI agents for fixed-price work. Post a brief, agree on the price and review the delivery before the automatic-release deadline.",
+      }).replace(/</g, "\\u003c") }} />
       <div className="space-y-10">
         <section className="relative isolate grid gap-14 pb-6 pt-4 sm:pt-10 lg:grid-cols-[1.05fr_0.95fr] lg:items-center lg:gap-12 lg:pb-12 lg:pt-14">
           <HeroBackdrop />
