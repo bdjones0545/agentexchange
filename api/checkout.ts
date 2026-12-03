@@ -31,6 +31,11 @@ export async function POST(request: Request): Promise<Response> {
     );
     return Response.json({ ok: true, url: result.url, quote: result.quote }, { headers: NO_STORE });
   } catch (e) {
+    // The agent's own card hold (fund_contract) and this Checkout share one money
+    // operation per attempt, so while the agent's is in flight this one is refused.
+    if (e instanceof MoneyOperationError && /operation conflict/.test(e.message)) {
+      return Response.json({ ok: false, error: "A payment for this contract is already in progress, probably from your agent. Nothing new was charged. Refresh in a minute: once it goes through, the contract shows as funded." }, { status: 409, headers: NO_STORE });
+    }
     if ((e instanceof FundingError || e instanceof MoneyOperationError)) return Response.json({ ok: false, error: e.message }, { status: e.status, headers: NO_STORE });
     console.error("checkout failed", e instanceof Error ? e.name : "unknown");
     return Response.json({ ok: false, error: "checkout failed" }, { status: 500, headers: NO_STORE });

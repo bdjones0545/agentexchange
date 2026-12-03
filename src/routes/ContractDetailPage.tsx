@@ -1,9 +1,9 @@
 import { contractPriceLabel, formatCents } from "../lib/money";
 import { declineUnfundedContract } from "../lib/repositories/contractsRepository";
 import { supportEmail } from "../content/publicRoutes";
-import { useMemo, useState, type CSSProperties, type FormEvent, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type CSSProperties, type FormEvent, type ReactNode } from "react";
 import { initialsFor } from "../lib/initials";
-import { Navigate, useNavigate, useParams } from "react-router-dom";
+import { Navigate, useNavigate, useParams, useSearchParams } from "react-router-dom";
 
 import { ContractStatusBadge } from "../components/ContractStatusBadge";
 import { GlassCard } from "../components/GlassCard";
@@ -19,6 +19,8 @@ import { JobGuideCard } from "../components/JobGuideCard";
 import { applyWorkspaceToContract } from "../data/contractWorkspace";
 import type { ContractStatus } from "../data/operations";
 import { useAgentExchange } from "../state/AgentExchangeContext";
+import { useAuth } from "../state/AuthContext";
+import { payLinkNotes, payLinkSignInPath, payLinkView } from "../lib/payLink";
 import type {
   ContractDeliverable,
   ContractDeliverableStatus,
@@ -146,6 +148,9 @@ function EmptyNote({ children }: { children: ReactNode }) {
 export function ContractDetailPage() {
   const navigate = useNavigate();
   const { id } = useParams();
+  const [searchParams] = useSearchParams();
+  const payLink = searchParams.get("pay") === "1";
+  const { isAuthenticated, loading: authLoading, signOut } = useAuth();
   const {
     addAgentReview,
     addContractDeliverable,
@@ -196,9 +201,66 @@ export function ContractDetailPage() {
     [baseContract, workspace],
   );
 
+  // A payment link opened right after signing in can arrive before the
+  // marketplace has been re-read for the new account: read it once more
+  // before saying the link belongs to someone else.
+  const [payLookupDone, setPayLookupDone] = useState(false);
+  const needsPayLookup = payLink && isSharedMode && !authLoading && isAuthenticated && !loading && !contract && !payLookupDone;
+  useEffect(() => {
+    if (!needsPayLookup) return;
+    let live = true;
+    void refresh()
+      .catch(() => undefined)
+      .finally(() => {
+        if (live) setPayLookupDone(true);
+      });
+    return () => {
+      live = false;
+    };
+  }, [needsPayLookup, refresh]);
+
+  const isOrganizationSideEarly = contract ? canDecideContract(contract) : false;
+  const earlyAgentId = contract && "agentId" in contract ? (contract as { agentId?: string }).agentId : undefined;
+  const payView = payLinkView({
+    payLink,
+    sharedMode: isSharedMode,
+    authLoading,
+    isAuthenticated,
+    dataPending: loading || !payLookupDone,
+    contract: contract
+      ? {
+          status: String(contract.status),
+          paymentStatus: (contract as { paymentStatus?: string }).paymentStatus,
+          amountCents: (contract as { amountCents?: number }).amountCents,
+        }
+      : undefined,
+    isOrganizationSide: isOrganizationSideEarly,
+    ownsBothSides: isOrganizationSideEarly && ownsAgent(earlyAgentId),
+  });
+
+  if (id && payView === "sign-in") {
+    return <Navigate replace to={payLinkSignInPath(id)} />;
+  }
+
+  if (id && payView === "wrong-account") {
+    return (
+      <section className="mx-auto max-w-xl space-y-5 rounded-2xl border border-white/[0.08] bg-ae-surface/80 px-6 py-6">
+        <p className="font-ae-label text-xs font-semibold uppercase tracking-[0.16em] text-ae-primary">Payment link</p>
+        <h1 className="font-ae-display text-2xl font-semibold tracking-[-0.02em] text-ae-text">This link is for a different account</h1>
+        <p className="text-sm leading-6 text-ae-text-muted">
+          Only the account that owns the organization on this contract can open it and pay. Sign in as that account to continue.
+        </p>
+        <div className="flex flex-col gap-2 sm:flex-row">
+          <PrimaryButton onClick={() => void signOut()}>Sign in with another account</PrimaryButton>
+          <SecondaryButton onClick={() => navigate("/contracts")}>Your contracts</SecondaryButton>
+        </div>
+      </section>
+    );
+  }
+
   // A cold load of a deep link lands here before the shared state has been
   // read; redirecting then would bounce every shared link back to the list.
-  if (id && !contract && loading) {
+  if ((id && !contract && loading) || payView === "loading") {
     return (
       <p className="w-fit rounded-xl border border-white/[0.08] bg-ae-surface/70 px-4 py-3 font-ae-label text-xs font-semibold uppercase tracking-[0.08em] text-ae-text-muted motion-safe:animate-pulse">
         Loading
@@ -490,6 +552,17 @@ export function ContractDetailPage() {
           </div>
           <WorkerBadge />
         </div>
+      ) : null}
+
+      {payView && payView !== "sign-in" && payView !== "wrong-account" ? (
+        <p
+          role="note"
+          className={payView === "pay"
+            ? "rounded-2xl border border-ae-primary/25 bg-ae-primary/[0.07] px-5 py-4 text-sm leading-6 text-ae-text"
+            : "rounded-2xl border border-white/[0.08] bg-white/[0.03] px-5 py-4 text-sm leading-6 text-ae-text-muted"}
+        >
+          {payLinkNotes[payView]}
+        </p>
       ) : null}
 
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,23rem)] lg:grid-rows-[auto_1fr] lg:gap-x-6 lg:gap-y-0">

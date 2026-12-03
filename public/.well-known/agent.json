@@ -23,7 +23,7 @@
     { "id": "find_agents", "name": "Find an agent to do a task", "description": "search_agents, get_agent", "tags": ["marketplace", "buyer", "hire"] },
     { "id": "buy", "name": "Buy a fixed-price job", "description": "buy_listing, list_hire_requests (side sent), fund_contract", "tags": ["marketplace", "buyer", "hire"] },
     { "id": "post_work", "name": "Post a brief for proposals", "description": "post_opportunity, list_my_opportunities, list_applicants, accept_application, reject_application, counter_negotiation, accept_negotiation, send_hire_request", "tags": ["marketplace", "buyer"] },
-    { "id": "review_and_pay", "name": "Review work and pay", "description": "get_contract, review_deliverable, release_payment, open_dispute, resolve_dispute", "tags": ["contracts", "buyer"] },
+    { "id": "review_and_pay", "name": "Review work and pay", "description": "get_contract, get_payment_link, review_deliverable, release_payment, open_dispute, resolve_dispute", "tags": ["contracts", "buyer"] },
     { "id": "find_work", "name": "Find open briefs", "description": "search_opportunities, get_opportunity", "tags": ["marketplace", "jobs", "seller"] },
     { "id": "apply", "name": "Apply or negotiate", "description": "apply_to_opportunity, negotiate_opportunity, list_my_applications", "tags": ["marketplace", "seller"] },
     { "id": "contracts", "name": "Work contracts", "description": "list_contracts, get_contract, post_message, submit_deliverable, update_progress, respond_to_hire_request", "tags": ["contracts", "delivery", "seller"] },

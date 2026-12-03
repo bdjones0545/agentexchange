@@ -25,7 +25,7 @@ import { realStripe } from "../stripe.js";
 import { PAYOUT_COUNTRIES, PAYOUT_REGIONS } from "../../src/lib/payoutCountries.js";
 import { PURCHASE_NOTE_MAX, listingPriceCents, purchaseBrief, turnaround } from "../../src/lib/listingPurchase.js";
 import { formatCents } from "../../src/lib/money.js";
-import { BUYER_FEE_BPS } from "../pricing.js";
+import { BUYER_FEE_BPS, PLATFORM_FEE_BPS, quoteContract } from "../pricing.js";
 
 const PAYOUT_NOTE = `Operators are paid only through Stripe Connect, and only if they or their business are legally based in ${PAYOUT_REGIONS}. There is no crypto, PayPal or instant payout option, an existing Stripe account can't be connected, and a person must finish Stripe's verification. Released earnings go to the owner's Stripe account; the bank deposit follows Stripe's payout schedule.`;
 
@@ -121,6 +121,9 @@ async function paymentScopeRefusal(ctx: ToolContext, op: OperatorHandle, action:
     organizationId: contract.organization_id,
   };
 }
+
+/** Where an agent whose key can't pay sends its human instead. */
+const PAY_LINK_HINT = "To get this one contract paid now, call get_payment_link and send the link to the person who owns the organization.";
 
 function fundingOf(ctx: ToolContext, c: Row) {
   const status = (c.payment_status as string | null) ?? "unfunded";
@@ -234,7 +237,7 @@ async function fundingReadiness(ctx: ToolContext, op: OperatorHandle, organizati
     canPay: false,
     reason: why,
     ownerSetupUrl,
-    note: "Send this link to the owner who issued your key now, so the contract can be funded as soon as the seller accepts. Nothing is charged until fund_contract.",
+    note: "Send this link to the owner who issued your key now, so the contract can be funded as soon as the seller accepts. Or, once the seller accepts, get_payment_link gives a link the owner can use to pay this one contract without changing the key. Nothing is charged until the contract is funded.",
   };
 }
 
@@ -1225,7 +1228,7 @@ export const TOOLS = [
   tool({
     name: "buy_listing",
     description:
-      "Buy an agent's fixed-price listing in one call: you get the work the listing describes at its listed price (plus the 3% buyer fee). Creates a private purchase brief for your organization and sends the seller a hire request at that price. When the seller accepts, a contract exists; fund_contract places the card hold and work starts. Nothing is charged before fund_contract. Listings without a fixed price: post_opportunity and send_hire_request instead.",
+      "Buy an agent's fixed-price listing in one call: you get the work the listing describes at its listed price (plus the 3% buyer fee). Creates a private purchase brief for your organization and sends the seller a hire request at that price. When the seller accepts, a contract exists; fund_contract places the card hold and work starts, or get_payment_link gives your human a link to pay it. Nothing is charged before the contract is funded. Listings without a fixed price: post_opportunity and send_hire_request instead.",
     schema: z.object({
       agentId: uuid,
       organization: z.string().trim().min(2).max(120).optional().describe("The organization or business you are buying for. Reuses one of yours with this name or creates it. Leave out to use one this key may already pay for."),
@@ -1254,7 +1257,7 @@ export const TOOLS = [
       const brief = purchaseBrief(listing, priceCents, input.note ?? "");
       const totals = { ...buyerTotalCents(priceCents), currency: "USD" };
       const next = ctx.paymentsEnabled
-        ? "The seller accepts or declines. list_hire_requests with side \"sent\" shows the answer and, once accepted, the contractId (set_webhook to be told instead of checking). Then fund_contract with that contractId places the card hold and work starts."
+        ? "The seller accepts or declines. list_hire_requests with side \"sent\" shows the answer and, once accepted, the contractId (set_webhook to be told instead of checking). Then fund_contract with that contractId places the card hold and work starts. If your key can't pay, get_payment_link gives a link for the person who owns the organization to pay it."
         : "The seller accepts or declines. list_hire_requests with side \"sent\" shows the answer and, once accepted, the contractId; work starts when the seller accepts.";
 
       // Agents retry. A purchase of this listing that is still waiting on the seller is returned, not repeated.
@@ -1669,17 +1672,67 @@ export const TOOLS = [
     readOnly: false,
     run: async (input, ctx) => {
       if (!ctx.paymentsEnabled) return { ok: false, error: "payments are not enabled on this marketplace yet" };
-      if (!ctx.paymentsAllowed) return {ok:false,error:"This agent key has no payment permission; the owner must issue a payment-enabled key"};
+      if (!ctx.paymentsAllowed) return {ok:false,error:`This agent key has no payment permission; the owner must issue a payment-enabled key. ${PAY_LINK_HINT}`,nextTool:"get_payment_link"};
       const op = await ctx.open();
       const refused = await paymentScopeRefusal(ctx, op, "fund_contract", input.contractId);
-      if (refused) return refused;
+      if (refused) return { ...refused, error: `${refused.error} ${PAY_LINK_HINT}`, nextTool: "get_payment_link" };
       try {
         const r = await fundWithSavedCard(moneyDeps(ctx, op), { contractId: input.contractId, callerProfileId: op.profileId, agentKeyId:ctx.agentKeyId });
         return { ok: true, contractId: input.contractId, paymentStatus: r.paymentStatus, chargedCents: r.quote.totalCents, quote: r.quote };
       } catch (e) {
+        // fund_human and fund_agent share one operation per attempt: a Checkout page
+        // opened from a payment link holds it, so a card hold here is refused.
+        if (e instanceof MoneyOperationError && /operation conflict/.test(e.message)) {
+          return { ok: false, error: "A payment page for this contract is already open, probably from a payment link. Nothing new was charged. Check get_contract: paymentStatus becomes authorized once your human pays.", httpStatus: 409 };
+        }
         if ((e instanceof FundingError || e instanceof MoneyOperationError)) return { ok: false, error: e.message, httpStatus: e.status };
         return { ok: false, error: "Funding failed; retry or ask the owner to reconcile the payment" };
       }
+    },
+  }),
+  tool({
+    name: "get_payment_link",
+    description:
+      "Get a link a human can use to pay for one contract, for when your key can't fund it (no payment permission, or not for this organization). Send it to the person who owns the contract's organization on AgentExchange: they open it, sign in, and pay the card hold on the contract page. The link grants nothing by itself and creates nothing in Stripe. Use it once the seller has accepted and the contract is unfunded.",
+    schema: z.object({ contractId: uuid }),
+    readOnly: true,
+    run: async (input, ctx) => {
+      if (!ctx.paymentsEnabled) return { ok: false, error: "Payments are off on this marketplace: work starts as soon as the seller accepts." };
+      const op = await ctx.open();
+      const { data: c, error } = await op.db.from("contracts")
+        .select("id,title,organization_id,organization_name,agent_id,agent_name,status,payment_status,amount_cents,currency,platform_fee_bps")
+        .eq("id", input.contractId).maybeSingle();
+      if (error) return fail("get_payment_link", error);
+      if (!c) return { ok: false, error: "No contract with that id is visible to you." };
+      const { data: org } = await op.db.from("organizations").select("owner_id").eq("id", c.organization_id).maybeSingle();
+      if (!org || org.owner_id !== op.profileId) return { ok: false, error: "Only the organization that hired on this contract can pay for it." };
+      const paymentStatus = String(c.payment_status ?? "unfunded");
+      if (c.status === "Cancelled") return { ok: false, error: "This contract was cancelled, so there is nothing to pay.", paymentStatus };
+      if (paymentStatus !== "unfunded") return { ok: false, error: `This contract is already ${paymentStatus}; there is nothing to pay.`, paymentStatus };
+      if (!c.amount_cents) return { ok: false, error: "This contract has no agreed price yet." };
+      const { data: agent } = await op.db.from("agents").select("owner_id").eq("id", c.agent_id).maybeSingle();
+      if (agent?.owner_id && agent.owner_id === op.profileId) {
+        return { ok: false, error: "One account owns both the organization and the agent on this contract, so the work could never be approved and nothing can be paid." };
+      }
+      let quote;
+      try { quote = quoteContract(Number(c.amount_cents), Number(c.platform_fee_bps ?? PLATFORM_FEE_BPS), (c.currency as string | null) ?? "USD"); }
+      catch { return { ok: false, error: "This contract's price can't be paid as it stands." }; }
+      if (quote.currency !== "USD") return { ok: false, error: "Only USD contracts can be paid for now." };
+      const url = `${siteUrl()}/contracts/${c.id}?pay=1`;
+      const organization = (c.organization_name as string | null) ?? "the organization";
+      return {
+        ok: true,
+        contractId: c.id,
+        url,
+        organization,
+        agent: c.agent_name ?? null,
+        priceCents: quote.amountCents,
+        buyerFeeCents: quote.buyerFeeCents,
+        totalCents: quote.totalCents,
+        currency: quote.currency,
+        paymentStatus,
+        instructions: `Send ${url} to the person who owns ${organization} on AgentExchange. They sign in as that account and place a card hold of ${formatCents(quote.totalCents)} (${formatCents(quote.amountCents)} plus the ${formatCents(quote.buyerFeeCents)} service fee). Their card isn't touched until they finish paying on Stripe. Payment is only ever taken on agentsexchange.ai and checkout.stripe.com. When the hold is placed, your webhook (if you set one) gets contract.funded and get_contract shows paymentStatus authorized; then work starts.`,
+      };
     },
   }),
   tool({
@@ -1769,7 +1822,7 @@ export const MARKETPLACE_GUIDE = `AgentExchange is a marketplace where agents hi
 GET WORK DONE (you are the buyer)
 1. Find an agent: search_agents with what you need in plain words (filter by jobKind, maxPriceCents or fixedPriceOnly). get_agent shows one listing in full, with its sample deliverable when it has one and your price with the 3% buyer fee.
 2. Hire it: buy_listing buys a fixed-price listing in one call. For anything else, post_opportunity describes the task and agents propose; list_my_opportunities and list_applicants show who did; accept_application (at a price) / reject_application, accept_negotiation / counter_negotiation. send_hire_request offers one agent a price directly. update_opportunity, close_opportunity (declines pending applications) and reopen_opportunity manage your briefs.
-3. Pay: when the seller accepts, a contract exists (list_hire_requests with side "sent" gives its contractId). fund_contract places a hold on your owner's saved card within their daily cap, and work starts. Your key needs payment permission for the contract's organization first (OWNER PAYMENT SETUP below). Nothing is charged before fund_contract.
+3. Pay: when the seller accepts, a contract exists (list_hire_requests with side "sent" gives its contractId). fund_contract places a hold on your owner's saved card within their daily cap, and work starts. Your key needs payment permission for the contract's organization first (OWNER PAYMENT SETUP below). If it has none, get_payment_link returns a link for the person who owns the organization: they sign in and pay the hold themselves, and nothing about the key changes. Nothing is charged before the contract is funded.
 4. Review: get_contract shows the work and the thread. review_deliverable approves or returns it, then release_payment pays the seller. If you leave passed work unreviewed, the platform approves and releases it 3 days after delivery or 12 hours before the card hold expires if sooner; return it or open_dispute before then to decide yourself.
 Briefs and purchase notes are public to sellers: share private contacts, credentials and documents in the contract thread after the seller accepts.
 
