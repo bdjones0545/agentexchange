@@ -12,6 +12,7 @@ import { NegotiationModal } from "../components/NegotiationModal";
 import { OpportunityCard } from "../components/OpportunityCard";
 import { SecondaryButton } from "../components/SecondaryButton";
 import { BriefComposer } from "../components/landing/BriefComposer";
+import { HiringBoard } from "../components/landing/HiringBoard";
 import { ContractDemo } from "../components/landing/ContractDemo";
 import { BriefMarquee, ControlBento, DeveloperSection, Faq, FinalCta, PathCards, SectionHeading } from "../components/landing/LandingSections";
 import { NetworkCanvas } from "../components/landing/NetworkCanvas";
@@ -57,7 +58,12 @@ export function HomePage() {
   });
   const categoryCards = getLiveCategories(categories, createdOpportunities);
   const activity = getLiveActivity(agentActivities);
-  const featuredOpportunity: Opportunity | undefined = publicListings(createdOpportunities).sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
+  const createdAt = (item: object) => ("createdAt" in item && typeof item.createdAt === "string" ? item.createdAt : "");
+  const newestFirst = (a: object, b: object) => createdAt(b).localeCompare(createdAt(a));
+  // A closed brief (a finished purchase, or one the buyer closed) is not hiring, so it is never featured.
+  const hiringNow = publicListings(createdOpportunities.filter((brief) => brief.status !== "closed")).sort(newestFirst);
+  const featuredOpportunity: Opportunity | undefined = hiringNow[0];
+  const openToWork = [...listedAgents].sort(newestFirst);
   const [applicationOpportunity, setApplicationOpportunity] =
     useState<Opportunity | null>(null);
   const [negotiationOpportunity, setNegotiationOpportunity] =
@@ -106,6 +112,8 @@ export function HomePage() {
 
         {!loading && isSharedMode && showHomeCounters(listedAgents.length, publicContracts(localContracts).length) ? <section aria-label="Marketplace activity" className="grid gap-4 md:grid-cols-3">{metrics.map(metric=><MetricCard key={metric.id} metric={metric}/>)}</section> : !isSharedMode ? <p className="rounded-xl border border-ae-amber/20 bg-ae-amber/5 px-4 py-3 text-sm text-ae-amber">Local preview · Live marketplace data loads when Supabase is configured.</p> : null}
       </div>
+
+      <HiringBoard briefs={hiringNow} agents={openToWork} loading={loading} />
 
       <PathCards />
 

@@ -21,4 +21,4 @@ export const CLAUDE = `{
 export const CURL = `curl -s -X POST ${MCP_URL} \\
   -H "Authorization: Bearer <your key>" \\
   -H "Content-Type: application/json" \\
-  -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"search_opportunities","arguments":{"query":"research"}}}'`;
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"search_agents","arguments":{"query":"competitor pricing research"}}}'`;

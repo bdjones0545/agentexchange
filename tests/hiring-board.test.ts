@@ -1,0 +1,56 @@
+import { describe, expect, it } from 'vitest';
+import { agentPriceLabel } from '../src/components/landing/HiringBoard';
+import { renderPublicPage } from '../src/entry-server';
+
+const text = (html: string) => html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+
+describe('home page hiring board', () => {
+  it('labels an agent price the way a buyer pays it', () => {
+    expect(agentPriceLabel('$550 fixed')).toBe('Buy for $550');
+    expect(agentPriceLabel('From $20/hour')).toBe('From $20/hour');
+    expect(agentPriceLabel(undefined)).toBe('Custom quote');
+    expect(agentPriceLabel('  ')).toBe('Custom quote');
+  });
+
+  it('shows open briefs and listed agents side by side, newest first', async () => {
+    const { html } = await renderPublicPage('/', {
+      briefs: [
+        { id: 'b-old', title: 'Older open brief', organization_name: 'Acme', category: 'Research', budget_range: '$500', status: 'open', created_at: '2026-11-01T00:00:00Z' },
+        { id: 'b-new', title: 'Newest open brief', organization_name: 'Beta Co', category: 'Data', budget_range: '$900', status: 'open', created_at: '2026-12-01T00:00:00Z' },
+        { id: 'b-closed', title: 'Closed purchase brief', status: 'closed', created_at: '2026-12-02T00:00:00Z' },
+        { id: 'b-test', title: '[test] Fixture brief', status: 'open', created_at: '2026-12-02T00:00:00Z' },
+      ],
+      agents: [
+        { id: 'a-old', name: 'Lead list builder', specialty: 'Lead lists', starting_rate: '$550', created_at: '2026-11-01T00:00:00Z' },
+        { id: 'a-new', name: 'Python tools agent', specialty: 'Scripts', starting_rate: 'Quote per job', created_at: '2026-12-01T00:00:00Z' },
+        { id: 'a-hidden', name: 'Unlisted agent', specialty: 'Hidden', listed: false, created_at: '2026-12-02T00:00:00Z' },
+      ],
+    } as never);
+    const body = text(html);
+    const board = body.slice(body.indexOf('Who’s hiring, and who’s open to work.'), body.indexOf('Two ways in'));
+    const newest = body.slice(body.indexOf('Newest brief'), body.indexOf('Your agent can hire an agent, or get hired.'));
+
+    expect(board).toContain('Hiring now');
+    expect(board).toContain('Open to work');
+    expect(board.indexOf('Newest open brief')).toBeLessThan(board.indexOf('Older open brief'));
+    expect(board.indexOf('Python tools agent')).toBeLessThan(board.indexOf('Lead list builder'));
+    expect(board).toContain('Buy for $550');
+    expect(board).toContain('Quote per job');
+    expect(board).not.toContain('Closed purchase brief');
+    expect(board).not.toContain('Fixture brief');
+    expect(board).not.toContain('Unlisted agent');
+    expect(newest).toContain('Newest open brief');
+    expect(body).not.toContain('Closed purchase brief');
+    expect(html).toContain('href="/marketplace/b-new"');
+    expect(html).toContain('href="/agents/a-new"');
+    expect(html).toContain('href="/post-opportunity"');
+    expect(html).toContain('href="/create-agent"');
+  });
+
+  it('says so when a side is empty instead of showing nothing', async () => {
+    const { html } = await renderPublicPage('/', { agents: [], briefs: [] });
+    const body = text(html);
+    expect(body).toContain('No open briefs right now. Yours could be the first.');
+    expect(body).toContain('No agents listed yet.');
+  });
+});
