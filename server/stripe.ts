@@ -42,6 +42,8 @@ export interface StripeGateway {
   cancelPaymentIntent(paymentIntentId: string): Promise<{ id: string; status: string }>;
   refundPaymentIntent(paymentIntentId: string): Promise<{ id: string; status: string | null }>;
   retrievePaymentIntent(id: string): Promise<PaymentSnapshot>;
+  /** Where a Checkout session stands, for repairing one whose webhook was lost. */
+  retrieveCheckoutSession(id: string): Promise<CheckoutSessionSnapshot>;
   constructEvent(rawBody: string, signature: string, webhookSecret: string): Stripe.Event;
 }
 
@@ -55,6 +57,14 @@ export interface PaymentSnapshot {
 }
 
 export type DisputeState = 'none' | 'open' | 'won' | 'lost';
+
+export interface CheckoutSessionSnapshot {
+  id: string;
+  /** Stripe's session status: open (not paid yet), complete or expired. */
+  status: string | null;
+  paymentIntentId: string | null;
+  contractId: string | null;
+}
 
 /**
  * The card dispute's effect on the money. Inquiries (warning_*) and prevented
@@ -205,6 +215,13 @@ export function realStripe(secretKey: string): StripeGateway {
         dispute: charge?.disputed
           ? disputeStateFromStatuses((await stripe.disputes.list({ payment_intent: pi.id, limit: 10 })).data.map((d) => d.status))
           : 'none' };
+    },
+    async retrieveCheckoutSession(id) {
+      const session = await stripe.checkout.sessions.retrieve(id);
+      const pi = session.payment_intent;
+      return { id: session.id, status: session.status ?? null,
+        paymentIntentId: typeof pi === "string" ? pi : pi?.id ?? null,
+        contractId: session.metadata?.contractId ?? session.client_reference_id ?? null };
     },
     constructEvent(rawBody, signature, webhookSecret) {
       return stripe.webhooks.constructEvent(rawBody, signature, webhookSecret);

@@ -41,6 +41,7 @@ async function requireOrgSide(ledger: Ledger, contractId: string, callerProfileI
 async function createFundingCore(
   deps: FundingDeps,
   input: { contractId: string; callerProfileId: string; customerEmail?: string },
+  attemptKey: string,
 ): Promise<{ url: string; quote: Quote; sessionId: string }> {
   const contract = await requireOrgSide(deps.ledger, input.contractId, input.callerProfileId);
   if (contract.payment_status !== "unfunded") throw new FundingError(409, `contract is already ${contract.payment_status}`);
@@ -53,7 +54,9 @@ async function createFundingCore(
     throw new FundingError(409, e instanceof Error ? e.message : "invalid price");
   }
   const session = await deps.stripe.createCheckoutSession({
-    idempotencyKey: `fund:${contract.id}`,
+    // The attempt's key, so a new attempt after an ended one gets a new session
+    // instead of Stripe replaying the old, expired one.
+    idempotencyKey: attemptKey,
     contractId: contract.id,
     title: contract.title,
     currency: quote.currency,
@@ -106,6 +109,7 @@ export async function createCardSetup(deps: FundingDeps, input: { profileId: str
 async function fundWithSavedCardCore(
   deps: FundingDeps,
   input: { contractId: string; callerProfileId: string; selectedPaymentMethod?:string },
+  attemptKey: string,
 ): Promise<{ paymentStatus: PaymentStatus; quote: Quote; paymentIntentId: string }> {
   const contract = await requireOrgSide(deps.ledger, input.contractId, input.callerProfileId);
   if (contract.payment_status === 'authorized' || contract.payment_status === 'captured') {
@@ -127,7 +131,9 @@ async function fundWithSavedCardCore(
     throw new FundingError(409, e instanceof Error ? e.message : "invalid price");
   }
   const hold = await deps.stripe.createOffSessionHold({
-    idempotencyKey: `fund:${contract.id}`,
+    // The attempt's key: after a cancelled or lapsed hold, Stripe must place a new
+    // hold rather than replay the cancelled PaymentIntent for 24 hours.
+    idempotencyKey: attemptKey,
     contractId: contract.id,
     customerId: account.stripe_customer_id,
     paymentMethodId: input.selectedPaymentMethod ?? account.default_payment_method_id!,
@@ -155,6 +161,56 @@ async function fundWithSavedCardCore(
     // best-effort
   }
   return { paymentStatus: "authorized", quote, paymentIntentId: hold.id };
+}
+
+/**
+ * A paid Checkout session becomes the contract's hold. The webhook calls this,
+ * and so does reconcile for a session whose completion webhook never arrived,
+ * so it is safe to run more than once for one session.
+ */
+export async function applyCheckoutCompletion(deps: FundingDeps, input: { sessionId: string; paymentIntentId: string; contractId: string }): Promise<string> {
+  const { sessionId, paymentIntentId, contractId } = input;
+  const contract = await deps.ledger.getContract(contractId);
+  if (!contract) return "ignored: contract not found";
+  const snapshot = await deps.stripe.retrievePaymentIntent(paymentIntentId);
+  const quote = quoteContract(contract.amount_cents ?? 0, contract.platform_fee_bps, contract.currency);
+  if (snapshot.contractId !== contract.id || snapshot.amount !== quote.totalCents || snapshot.currency !== quote.currency) throw new FundingError(409, 'Checkout payment does not match contract');
+  // The pending row is keyed by the session until it becomes the hold, then by the PaymentIntent.
+  const bySession = await deps.ledger.findPaymentByRef(sessionId);
+  const prior = bySession ?? await deps.ledger.findPaymentByRef(paymentIntentId);
+  if (!prior || prior.contract_id !== contract.id) throw new FundingError(409,'Checkout ledger is not ready; retry event');
+  const ref = bySession ? sessionId : paymentIntentId;
+  if (snapshot.status === 'canceled') {
+    await deps.ledger.updatePayment(ref,{status:'failed'});
+    await deps.ledger.setPaymentStatus(contractId,'unfunded');
+    return 'hold released';
+  }
+  if (!['requires_capture','succeeded'].includes(snapshot.status)) throw new FundingError(409, `Checkout is not authorized: ${snapshot.status}`);
+  if (contract.status === "Cancelled") {
+    // The contract was cancelled while its Checkout page was open. Session
+    // creation refuses a cancelled contract, but completion is the only check
+    // that runs after the buyer pays, so the hold is released here.
+    if (snapshot.status === "succeeded") throw new FundingError(409, "Captured Checkout payment on a cancelled contract needs review");
+    await deps.stripe.cancelPaymentIntent(paymentIntentId);
+    await deps.ledger.updatePayment(ref, { status: "failed", providerRef: paymentIntentId, metadata: { checkoutSessionId: sessionId, releasedBecause: "contract cancelled" } });
+    return "hold released: contract cancelled";
+  }
+  // The session's pending payment becomes the authorized hold, keyed by the PaymentIntent.
+  await deps.ledger.updatePayment(ref, { status: snapshot.status === "succeeded" ? "captured" : "authorized", providerRef: paymentIntentId, metadata: { checkoutSessionId: sessionId, captureBefore: snapshot.captureBefore } });
+  const newlyFunded = contract.payment_status === "unfunded";
+  if (newlyFunded) {
+    await deps.ledger.setPaymentStatus(contractId, snapshot.status === "succeeded" ? "captured" : "authorized");
+  }
+  if (snapshot.status === "succeeded") await ensurePayout(deps,contract,paymentIntentId);
+  // Tell the worker once: a second run for the same session finds the contract already funded.
+  if (newlyFunded) {
+    try {
+      await deps.notify?.({ event: "contract_funded", contractId });
+    } catch {
+      // best-effort
+    }
+  }
+  return "authorized";
 }
 
 type StripeLikeEvent = {
@@ -227,31 +283,7 @@ async function handleStripeEventCore(deps: FundingDeps, event: StripeLikeEvent):
       const paymentIntentId = str(obj.payment_intent);
       const contractId = contractIdHint;
       if (!sessionId || !paymentIntentId || !contractId) return finish("ignored: missing ids");
-      const contract = await deps.ledger.getContract(contractId);
-      if (!contract) return finish("ignored: contract not found", contractId);
-      const snapshot = await deps.stripe.retrievePaymentIntent(paymentIntentId);
-      const quote = quoteContract(contract.amount_cents ?? 0, contract.platform_fee_bps, contract.currency);
-      if (snapshot.contractId !== contract.id || snapshot.amount !== quote.totalCents || snapshot.currency !== quote.currency) throw new FundingError(409, 'Checkout payment does not match contract');
-      const prior = await deps.ledger.findPaymentByRef(sessionId) ?? await deps.ledger.findPaymentByRef(paymentIntentId);
-      if (!prior || prior.contract_id !== contract.id) throw new FundingError(409,'Checkout ledger is not ready; retry event');
-      if (snapshot.status === 'canceled') {
-        await deps.ledger.updatePayment(sessionId,{status:'failed'});
-        await deps.ledger.setPaymentStatus(contractId,'unfunded');
-        return finish('hold released',contractId);
-      }
-      if (!['requires_capture','succeeded'].includes(snapshot.status)) throw new FundingError(409, `Checkout is not authorized: ${snapshot.status}`);
-      // The session's pending payment becomes the authorized hold, keyed by the PaymentIntent.
-      await deps.ledger.updatePayment(sessionId, { status: snapshot.status === "succeeded" ? "captured" : "authorized", providerRef: paymentIntentId, metadata: { checkoutSessionId: sessionId, captureBefore: snapshot.captureBefore } });
-      if (contract.payment_status === "unfunded") {
-        await deps.ledger.setPaymentStatus(contractId, snapshot.status === "succeeded" ? "captured" : "authorized");
-      }
-      if (snapshot.status === "succeeded") await ensurePayout(deps,contract,paymentIntentId);
-      try {
-        await deps.notify?.({ event: "contract_funded", contractId });
-      } catch {
-        // best-effort
-      }
-      return finish("authorized", contractId);
+      return finish(await applyCheckoutCompletion(deps, { sessionId, paymentIntentId, contractId }), contractId);
     }
     case "checkout.session.expired": {
       const sessionId = str(obj.id);
@@ -367,7 +399,7 @@ async function refuseSameOwner(ledger: Ledger, contract: { organization_id: stri
   }
 }
 
-async function fundingOperation<T>(deps: FundingDeps, input: {contractId: string; callerProfileId: string; agentKeyId?:string; selectedPaymentMethod?:string}, kind: string, run: () => Promise<T>): Promise<T> {
+async function fundingOperation<T>(deps: FundingDeps, input: {contractId: string; callerProfileId: string; agentKeyId?:string; selectedPaymentMethod?:string}, kind: string, run: (attemptKey: string) => Promise<T>): Promise<T> {
   const contract = await requireOrgSide(deps.ledger, input.contractId, input.callerProfileId);
   await refuseSameOwner(deps.ledger, contract);
   let quote: Quote;
@@ -382,10 +414,10 @@ async function fundingOperation<T>(deps: FundingDeps, input: {contractId: string
   const ended = (await deps.ledger.endedFundingAttempts?.(contract.id)) ?? 0;
   const key = ended === 0 ? `fund:${contract.id}` : `fund:${contract.id}:${ended}`;
   return runMoneyOperation(deps.operations, { key, kind, profileId: input.callerProfileId,
-    contractId: contract.id, amountCents: quote.totalCents, request: {contractId: contract.id, quote, ...(input.agentKeyId ? {agentKeyId:input.agentKeyId,selectedPaymentMethod:input.selectedPaymentMethod} : {})} }, run);
+    contractId: contract.id, amountCents: quote.totalCents, request: {contractId: contract.id, quote, ...(input.agentKeyId ? {agentKeyId:input.agentKeyId,selectedPaymentMethod:input.selectedPaymentMethod} : {})} }, () => run(key));
 }
 export async function createFunding(deps: FundingDeps, input: {contractId: string; callerProfileId: string; customerEmail?: string}) {
-  return fundingOperation(deps, input, 'fund_human', () => createFundingCore(deps, input));
+  return fundingOperation(deps, input, 'fund_human', (key) => createFundingCore(deps, input, key));
 }
 export async function fundWithSavedCard(deps: FundingDeps, input: {contractId: string; callerProfileId: string; agentKeyId?:string; selectedPaymentMethod?:string}) {
   if(input.agentKeyId) {
@@ -397,7 +429,7 @@ export async function fundWithSavedCard(deps: FundingDeps, input: {contractId: s
     if(input.selectedPaymentMethod && input.selectedPaymentMethod!==selected) throw new FundingError(409,'Card changed during funding; operator reconciliation required');
     input={...input,selectedPaymentMethod:selected};
   }
-  const result = await fundingOperation(deps, input, 'fund_agent', () => fundWithSavedCardCore(deps, input));
+  const result = await fundingOperation(deps, input, 'fund_agent', (key) => fundWithSavedCardCore(deps, input, key));
   const current = await requireOrgSide(deps.ledger,input.contractId,input.callerProfileId);
   if (!['authorized','captured'].includes(current.payment_status)) throw new FundingError(409, 'Previous funding is no longer active; operator reconciliation required');
   return {...result,paymentStatus:current.payment_status};
