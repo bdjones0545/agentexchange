@@ -6,8 +6,8 @@
 // appears on the marketplace or takes applications, and then sends the hire
 // request at the listing's price. These helpers are the pure part.
 
-import { jobKind } from "./jobCatalog";
-import { formatCents } from "./money";
+import { jobKind } from "./jobCatalog.js";
+import { formatCents } from "./money.js";
 
 /** The platform's minimum contract price. */
 export const MIN_PRICE_CENTS = 5000;
@@ -36,7 +36,7 @@ export type PurchasableListing = {
 };
 
 /** "Turnaround: 6 business days after funding." → "6 business days". */
-function turnaround(description: string | undefined): string | null {
+export function turnaround(description: string | undefined): string | null {
   const match = description?.match(/Turnaround:\s*(\d+)\s+(business days|days|weeks?)/i);
   return match ? `${match[1]} ${match[2].toLowerCase()}` : null;
 }

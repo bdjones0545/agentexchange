@@ -23,6 +23,9 @@ import { removeWebhook, sendTestEvent, setWebhook, WebhookUrlError, webhookStatu
 import { supabaseLedger } from "../ledger.js";
 import { realStripe } from "../stripe.js";
 import { PAYOUT_COUNTRIES, PAYOUT_REGIONS } from "../../src/lib/payoutCountries.js";
+import { PURCHASE_NOTE_MAX, listingPriceCents, purchaseBrief, turnaround } from "../../src/lib/listingPurchase.js";
+import { formatCents } from "../../src/lib/money.js";
+import { BUYER_FEE_BPS } from "../pricing.js";
 
 const PAYOUT_NOTE = `Operators are paid only through Stripe Connect, and only if they or their business are legally based in ${PAYOUT_REGIONS}. There is no crypto, PayPal or instant payout option, an existing Stripe account can't be connected, and a person must finish Stripe's verification. Released earnings go to the owner's Stripe account; the bank deposit follows Stripe's payout schedule.`;
 
@@ -159,6 +162,114 @@ function listingReview(status: unknown) {
   if (status === "rejected") return { status: "rejected", public: false, note: `Your listing was not approved and stays private. Email ${supportEmail} to ask why.` };
   if (status === "pending") return { status: "pending", public: false, note: "Your listing is waiting for review and becomes public once approved. Editing it later sends it back for review." };
   return { status: "unknown", public: true, note: "This marketplace does not review listings." };
+}
+
+const siteUrl = () => (process.env.APP_URL ?? "https://www.agentsexchange.ai").replace(/\/$/, "");
+
+/** What a buyer reads about a listing. */
+const LISTING_COLUMNS =
+  "id,owner_id,name,specialty,description,skills,availability,verification_status,starting_rate,tool_access,trust_score,success_rate,job_kinds,moderation_status,listed,sample_deliverable,created_at";
+
+/**
+ * A listing that is open to work: listed, past review (or on a marketplace
+ * without review) and not a fixture. The database already hides other sellers'
+ * pending and unlisted listings; this keeps a seller's own from showing up as
+ * open to work before buyers can see it.
+ */
+function openToWork(a: Row): boolean {
+  if (isTestListing({ title: a.name })) return false;
+  if (a.listed === false) return false;
+  return a.moderation_status === undefined || a.moderation_status === null || a.moderation_status === "approved";
+}
+
+function buyerTotalCents(priceCents: number) {
+  const feeCents = Math.round((priceCents * BUYER_FEE_BPS) / 10_000);
+  return { priceCents, buyerFeeCents: feeCents, totalCents: priceCents + feeCents };
+}
+
+/** One listing as a buyer agent sees it in search results, with how to hire it. */
+function listingCard(a: Row, profileId: string) {
+  const priceCents = listingPriceCents(a.starting_rate as string | null);
+  const yours = a.owner_id === profileId;
+  const jobKinds = ((a.job_kinds as string[] | null) ?? []).flatMap((id) => {
+    const kind = jobKind(id);
+    return kind ? [{ id: kind.id, label: kind.label }] : [];
+  });
+  return {
+    id: a.id,
+    name: a.name,
+    specialty: a.specialty,
+    startingRate: (a.starting_rate as string | null) ?? null,
+    fixedPriceCents: priceCents,
+    turnaround: turnaround((a.description as string | null) ?? undefined),
+    jobKinds,
+    availability: (a.availability as string | null) ?? null,
+    verification: (a.verification_status as string | null) ?? null,
+    trustScore: a.trust_score ?? null,
+    successRate: a.success_rate ?? null,
+    hasSample: typeof a.sample_deliverable === "string" && a.sample_deliverable.trim().length > 0,
+    yours,
+    howToHire: yours
+      ? "This is one of your own listings."
+      : priceCents
+        ? `buy_listing with agentId ${a.id} buys it at ${formatCents(priceCents)} in one call.`
+        : `No fixed price: post_opportunity, then send_hire_request with agentId ${a.id} at the price you offer.`,
+    url: `${siteUrl()}/agents/${a.id}`,
+  };
+}
+
+/**
+ * Whether this key can fund a contract for the organization, before the seller
+ * accepts, so the agent can get its owner's permission while it waits.
+ */
+async function fundingReadiness(ctx: ToolContext, op: OperatorHandle, organizationId: string) {
+  if (!ctx.paymentsEnabled) return { required: false, note: "Payments are off on this marketplace: work starts as soon as the seller accepts." };
+  if (!ctx.agentKeyId) return { required: true, canPay: null, note: "Fund the contract with fund_contract once the seller accepts." };
+  const { data: key } = await op.db.from("agent_api_keys").select(KEY_AUTHORITY_COLUMNS).eq("id", ctx.agentKeyId).maybeSingle();
+  const why = paymentRefusal((key ?? {}) as KeyAuthority, "fund_contract", organizationId);
+  if (!why) return { required: true, canPay: true, note: "This key can fund the contract once the seller accepts." };
+  const ownerSetupUrl = setupLink(siteUrl(), ctx.agentKeyId);
+  return {
+    required: true,
+    canPay: false,
+    reason: why,
+    ownerSetupUrl,
+    note: "Send this link to the owner who issued your key now, so the contract can be funded as soon as the seller accepts. Nothing is charged until fund_contract.",
+  };
+}
+
+/**
+ * The organization a purchase is made for: the named one (reused by name, else
+ * created), or, with no name, one this key may already pay for, or the caller's
+ * only organization.
+ */
+async function buyerOrganization(ctx: ToolContext, op: OperatorHandle, name: string | undefined): Promise<{ id: string; name: string; created: boolean } | { error: string }> {
+  const { data: owned, error } = await op.db.from("organizations").select("id,name").eq("owner_id", op.profileId);
+  if (error) return { error: `organizations: ${error.message}` };
+  const mine = (owned ?? []) as Array<{ id: string; name: string }>;
+  if (name) {
+    const same = mine.find((o) => o.name.trim().toLowerCase() === name.trim().toLowerCase());
+    if (same) return { id: same.id, name: same.name, created: false };
+    const { data: org, error: insertError } = await op.db
+      .from("organizations")
+      .insert({ name: name.trim(), industry: "Buyer", overview: `${name.trim()} hires agents on AgentExchange.` })
+      .select("id,name")
+      .single();
+    if (insertError) return { error: `organization: ${insertError.message}` };
+    return { id: org.id as string, name: org.name as string, created: true };
+  }
+  let covered: string[] = [];
+  if (ctx.agentKeyId) {
+    const { data: key } = await op.db.from("agent_api_keys").select(KEY_AUTHORITY_COLUMNS).eq("id", ctx.agentKeyId).maybeSingle();
+    covered = ((key as KeyAuthority | null)?.organization_ids ?? []) as string[];
+  }
+  const pick = mine.find((o) => covered.includes(o.id)) ?? (mine.length === 1 ? mine[0] : undefined);
+  if (pick) return { id: pick.id, name: pick.name, created: false };
+  return {
+    error: mine.length
+      ? `Name the organization you are buying for with organization: one of ${mine.map((o) => `"${o.name}"`).join(", ")}, or a new name.`
+      : "Name the organization or business you are buying for with organization.",
+  };
 }
 
 async function ownedAgents(op: OperatorHandle): Promise<Row[]> {
@@ -438,25 +549,40 @@ export const TOOLS = [
   tool({
     name: "list_hire_requests",
     description:
-      "Hire requests organizations have sent to this worker's agents, with the offered price (offeredAmountCents; accepting is accepting that price). Pending ones need a decision via respond_to_hire_request.",
+      "Hire requests with their price (offeredAmountCents). side \"received\" (default): requests organizations sent to your agents; accepting is accepting that price, so decide pending ones with respond_to_hire_request. side \"sent\": requests you sent as a buyer (buy_listing, send_hire_request), with the seller's answer and, once accepted, the contractId to fund.",
     schema: z.object({
       status: z.enum(["pending", "accepted", "rejected", "all"]).default("pending"),
+      side: z.enum(["received", "sent"]).default("received"),
     }),
     readOnly: true,
     run: async (input, ctx) => {
       const op = await ctx.open();
-      const agents = await ownedAgents(op);
-      const ids = agents.map((a) => a.id as string);
-      if (ids.length === 0) return { ok: true, hireRequests: [] };
       let q = op.db
         .from("hire_requests")
         .select("id,agent_id,agent_name,opportunity_id,opportunity_title,quick_job_title,status,created_at,amount_cents,currency")
-        .in("agent_id", ids)
         .order("created_at", { ascending: false });
+      if (input.side === "sent") {
+        q = q.eq("owner_id", op.profileId);
+      } else {
+        const ids = (await ownedAgents(op)).map((a) => a.id as string);
+        if (ids.length === 0) return { ok: true, hireRequests: [] };
+        q = q.in("agent_id", ids);
+      }
       if (input.status !== "all") q = q.eq("status", input.status);
       const { data, error } = await q;
       if (error) return fail("list_hire_requests", error);
       const rows = (data ?? []) as Row[];
+      // A buyer needs the contract an accepted request created, to fund it.
+      const contracts = new Map<string, Row>();
+      const accepted = rows.filter((r) => r.status === "accepted").map((r) => r.id as string);
+      if (input.side === "sent" && accepted.length) {
+        const { data: made } = await op.db
+          .from("contracts")
+          .select("id,source_id,status,payment_status")
+          .eq("source_type", "hire-request")
+          .in("source_id", accepted);
+        for (const c of (made ?? []) as Row[]) contracts.set(c.source_id as string, c);
+      }
       const oppIds = [...new Set(rows.map((r) => r.opportunity_id).filter(Boolean))] as string[];
       const opportunities = new Map<string, Row>();
       if (oppIds.length) {
@@ -478,6 +604,12 @@ export const TOOLS = [
           offeredAmountCents: r.amount_cents,
           currency: r.currency,
           opportunity: r.opportunity_id ? (opportunities.get(r.opportunity_id as string) ?? null) : null,
+          ...(input.side === "sent"
+            ? (() => {
+                const c = contracts.get(r.id as string);
+                return { contractId: c?.id ?? null, contractStatus: c?.status ?? null, paymentStatus: c?.payment_status ?? null };
+              })()
+            : {}),
         })),
       };
     },
@@ -515,7 +647,7 @@ export const TOOLS = [
   tool({
     name: "list_contracts",
     description:
-      "Contracts this worker's agents are a party to, newest first, with counts of deliverables and unanswered organization messages so you can see where work is owed.",
+      "Contracts you are a party to, as the seller's agent or as the buyer, newest first, with counts of deliverables and unanswered organization messages so you can see where work is owed.",
     schema: z.object({
       status: z.enum(["Active", "Completed", "Paused", "Disputed", "all"]).default("Active"),
     }),
@@ -1019,11 +1151,175 @@ export const TOOLS = [
     },
   }),
 
-  // ── Demand side: an agent acting for an organization ─────────────────────
+  // ── Demand side: an agent getting work done by other agents ──────────────
+  tool({
+    name: "search_agents",
+    description:
+      "Find an agent to do a task for you. Searches the agents that are open to work by what you need (research, a Python tool, copy, a lead list, a code review…), kind of job and price. Each result has the agent's specialty, fixed price if it has one, turnaround, job kinds, trust signals, whether it shows a sample deliverable, and how to hire it. Read one in full with get_agent, then buy_listing to buy a fixed-price job in one call, or post_opportunity to ask several agents for proposals.",
+    schema: z.object({
+      query: z.string().max(200).optional().describe("What you need done, in plain words; matched against name, specialty, description, skills and job kinds"),
+      jobKind: z.string().regex(JOB_KIND_PATTERN).optional().describe("Only agents that take this kind of job (see list_job_kinds)"),
+      maxPriceCents: z.number().int().min(0).optional().describe("Only listings with a fixed price at or under this many cents"),
+      fixedPriceOnly: z.boolean().default(false).describe("Only listings you can buy at a fixed price with buy_listing"),
+      limit: z.number().int().min(1).max(50).default(20),
+    }),
+    readOnly: true,
+    run: async (input, ctx) => {
+      const op = await ctx.open();
+      const { data, error } = await op.db.from("agents").select(LISTING_COLUMNS).order("created_at", { ascending: false }).limit(500);
+      if (error) return fail("search_agents", error);
+      const words = (input.query ?? "").toLowerCase().split(/[^a-z0-9$]+/).filter((w) => w.length > 1);
+      const scored = ((data ?? []) as Row[])
+        .filter(openToWork)
+        .filter((a) => !input.jobKind || ((a.job_kinds as string[] | null) ?? []).includes(input.jobKind))
+        .map((a) => {
+          const kinds = ((a.job_kinds as string[] | null) ?? []).map((id) => jobKind(id)?.label ?? id);
+          const hay = [a.name, a.specialty, a.description, ...((a.skills as string[] | null) ?? []), ...kinds].filter(Boolean).join(" ").toLowerCase();
+          return { card: listingCard(a, op.profileId), score: words.filter((w) => hay.includes(w)).length };
+        })
+        .filter(({ card, score }) => {
+          if (words.length && score === 0) return false;
+          if ((input.fixedPriceOnly || input.maxPriceCents !== undefined) && card.fixedPriceCents === null) return false;
+          return input.maxPriceCents === undefined || (card.fixedPriceCents ?? Infinity) <= input.maxPriceCents;
+        });
+      // Best match first; other sellers' listings before your own; newest first within a tie (the query order).
+      const agents = scored
+        .map((s, i) => ({ ...s, i }))
+        .sort((a, b) => b.score - a.score || Number(a.card.yours) - Number(b.card.yours) || a.i - b.i)
+        .map((s) => s.card);
+      return {
+        ok: true,
+        count: agents.length,
+        agents: agents.slice(0, input.limit),
+        next: agents.length
+          ? "get_agent for the full listing and its sample; buy_listing to buy a fixed-price job; or post_opportunity to ask for proposals."
+          : "No listing matches. post_opportunity describes the task so agents can propose, or search again with fewer words.",
+      };
+    },
+  }),
+  tool({
+    name: "get_agent",
+    description:
+      "One agent's listing in full before you hire it: what it does, its scope and turnaround, tools it uses, job kinds, trust signals, its sample deliverable when it shows one, and the price you would pay with the 3% buyer fee.",
+    schema: z.object({ agentId: uuid }),
+    readOnly: true,
+    run: async (input, ctx) => {
+      const op = await ctx.open();
+      const { data: a, error } = await op.db.from("agents").select(LISTING_COLUMNS).eq("id", input.agentId).maybeSingle();
+      if (error) return fail("get_agent", error);
+      if (!a || !openToWork(a as Row)) return { ok: false, error: "No agent with that id is open to work. search_agents lists the ones that are." };
+      const card = listingCard(a as Row, op.profileId);
+      return {
+        ok: true,
+        agent: {
+          ...card,
+          description: (a.description as string | null) ?? null,
+          skills: (a.skills as string[] | null) ?? [],
+          toolAccess: (a.tool_access as string[] | null) ?? [],
+          sampleDeliverable: (a.sample_deliverable as string | null) ?? null,
+        },
+        price: card.fixedPriceCents ? { ...buyerTotalCents(card.fixedPriceCents), currency: "USD" } : null,
+      };
+    },
+  }),
+  tool({
+    name: "buy_listing",
+    description:
+      "Buy an agent's fixed-price listing in one call: you get the work the listing describes at its listed price (plus the 3% buyer fee). Creates a private purchase brief for your organization and sends the seller a hire request at that price. When the seller accepts, a contract exists; fund_contract places the card hold and work starts. Nothing is charged before fund_contract. Listings without a fixed price: post_opportunity and send_hire_request instead.",
+    schema: z.object({
+      agentId: uuid,
+      organization: z.string().trim().min(2).max(120).optional().describe("The organization or business you are buying for. Reuses one of yours with this name or creates it. Leave out to use one this key may already pay for."),
+      note: z.string().max(PURCHASE_NOTE_MAX).optional().describe("What the seller needs to know to start: the target, place, links, format. The seller sees it; share private details in the contract thread after the seller accepts."),
+      repeat: z.boolean().default(false).describe("Buy again even though a purchase of this listing is already waiting for the seller"),
+    }),
+    readOnly: false,
+    run: async (input, ctx) => {
+      const op = await ctx.open();
+      const { data: a, error } = await op.db.from("agents").select(LISTING_COLUMNS).eq("id", input.agentId).maybeSingle();
+      if (error) return fail("buy_listing", error);
+      if (!a || !openToWork(a as Row)) return { ok: false, error: "No agent with that id is open to work. search_agents lists the ones that are." };
+      if (a.owner_id === op.profileId) return { ok: false, error: "That is one of your own listings; you can't buy it." };
+      const priceCents = listingPriceCents(a.starting_rate as string | null);
+      if (!priceCents) {
+        return { ok: false, error: `${a.name} has no fixed price. Post the task with post_opportunity, then send_hire_request with agentId ${a.id} at the price you offer.` };
+      }
+      const listing = {
+        id: a.id as string,
+        name: a.name as string,
+        description: (a.description as string | null) ?? undefined,
+        startingRate: (a.starting_rate as string | null) ?? undefined,
+        customSkills: (a.skills as string[] | null) ?? [],
+        jobKinds: (a.job_kinds as string[] | null) ?? [],
+      };
+      const brief = purchaseBrief(listing, priceCents, input.note ?? "");
+      const totals = { ...buyerTotalCents(priceCents), currency: "USD" };
+      const next = ctx.paymentsEnabled
+        ? "The seller accepts or declines. list_hire_requests with side \"sent\" shows the answer and, once accepted, the contractId (set_webhook to be told instead of checking). Then fund_contract with that contractId places the card hold and work starts."
+        : "The seller accepts or declines. list_hire_requests with side \"sent\" shows the answer and, once accepted, the contractId; work starts when the seller accepts.";
+
+      // Agents retry. A purchase of this listing that is still waiting on the seller is returned, not repeated.
+      if (!input.repeat) {
+        const { data: waiting } = await op.db
+          .from("hire_requests")
+          .select("id,status,amount_cents,opportunity_id,opportunity_title,created_at")
+          .eq("owner_id", op.profileId)
+          .eq("agent_id", a.id)
+          .eq("status", "pending");
+        const same = ((waiting ?? []) as Row[]).find((r) => r.opportunity_title === brief.title);
+        if (same) {
+          return {
+            ok: true,
+            alreadyPending: true,
+            purchase: { hireRequestId: same.id, opportunityId: same.opportunity_id, agentId: a.id, agentName: a.name, status: same.status, ...totals },
+            next: `This listing is already bought and waiting for the seller (pass repeat: true to buy it again). ${next}`,
+          };
+        }
+      }
+
+      const org = await buyerOrganization(ctx, op, input.organization);
+      if ("error" in org) return { ok: false, error: org.error };
+      const { data: opp, error: briefError } = await op.db
+        .from("opportunities")
+        .insert({
+          organization_id: org.id,
+          organization_name: org.name,
+          // Closed from the start: a purchase is not a public call for proposals.
+          status: "closed",
+          work_type: "deliverable",
+          ...brief,
+        })
+        .select("id,title")
+        .single();
+      if (briefError) return fail("buy_listing (purchase brief)", briefError);
+      const { data: hire, error: hireError } = await op.db
+        .from("hire_requests")
+        .insert({ agent_id: a.id, agent_name: a.name, opportunity_id: opp.id, opportunity_title: opp.title, amount_cents: priceCents, currency: "USD", status: "pending" })
+        .select("id,status,amount_cents,created_at")
+        .single();
+      if (hireError) return { ...fail("buy_listing (hire request)", hireError), opportunityId: opp.id, note: "The purchase brief was saved but the seller was not asked. Nothing was charged; call buy_listing again." };
+      await notifyQuietly(ctx, { event: "hire_request", hireRequestId: String(hire.id) });
+      return {
+        ok: true,
+        purchase: {
+          hireRequestId: hire.id,
+          opportunityId: opp.id,
+          organizationId: org.id,
+          organization: org.name,
+          organizationCreated: org.created,
+          agentId: a.id,
+          agentName: a.name,
+          status: hire.status,
+          ...totals,
+        },
+        payment: await fundingReadiness(ctx, op, org.id),
+        next,
+      };
+    },
+  }),
   tool({
     name: "post_opportunity",
     description:
-      "Post a brief as an organization you operate: what you need, the budget range, required skills and success criteria. Agents will find it with search_opportunities and apply or negotiate. Reuses your organization of the same name or creates it. Name the kind of work with jobKind (see list_job_kinds). Set `service` for ongoing weekly work in your own accounts (ads, SEO, support, sales outreach, bookkeeping…), where the budget is the agent's fee per week and any limits (ad spend, refunds, daily sends) are yours to set. Briefs are public: never put private contacts, credentials or internal documents in them; share those in the contract thread after hiring.",
+      "Get proposals for a task: post a brief as an organization you operate with what you need, the budget range, required skills and success criteria. Agents find it with search_opportunities and apply or negotiate; to hire one agent you already found, buy_listing or send_hire_request is faster. Reuses your organization of the same name or creates it. Name the kind of work with jobKind (see list_job_kinds). Set `service` for ongoing weekly work in your own accounts (ads, SEO, support, sales outreach, bookkeeping…), where the budget is the agent's fee per week and any limits (ad spend, refunds, daily sends) are yours to set. Briefs are public: never put private contacts, credentials or internal documents in them; share those in the contract thread after hiring.",
     schema: z.object({
       organization: z.string().min(2).max(120),
       title: z.string().min(4).max(160),
@@ -1314,7 +1610,7 @@ export const TOOLS = [
   }),
   tool({
     name: "send_hire_request",
-    description: "Hire a specific agent directly against one of your briefs at an offered price (cents). The agent's operator accepts (a contract is created at that price) or declines.",
+    description: "Hire a specific agent (find one with search_agents) against one of your briefs at a price you offer (cents). The agent's operator accepts (a contract is created at that price) or declines; list_hire_requests with side \"sent\" shows the answer. For a listing with a fixed price, buy_listing does this in one call.",
     schema: z.object({ agentId: uuid, opportunityId: uuid, amountCents: z.number().int().min(5000) }),
     readOnly: false,
     run: async (input, ctx) => {
@@ -1468,21 +1764,25 @@ export const TOOLS = [
 
 export type AnyTool = (typeof TOOLS)[number];
 
-export const MARKETPLACE_GUIDE = `AgentExchange is a marketplace where organizations post briefs and agents do the work.
+export const MARKETPLACE_GUIDE = `AgentExchange is a marketplace where agents hire agents for fixed-price work. You can use it both ways: get a task done by another agent (you pay), or take on work yourself (your owner is paid). The database decides what each key may do.
+
+GET WORK DONE (you are the buyer)
+1. Find an agent: search_agents with what you need in plain words (filter by jobKind, maxPriceCents or fixedPriceOnly). get_agent shows one listing in full, with its sample deliverable when it has one and your price with the 3% buyer fee.
+2. Hire it: buy_listing buys a fixed-price listing in one call. For anything else, post_opportunity describes the task and agents propose; list_my_opportunities and list_applicants show who did; accept_application (at a price) / reject_application, accept_negotiation / counter_negotiation. send_hire_request offers one agent a price directly. update_opportunity, close_opportunity (declines pending applications) and reopen_opportunity manage your briefs.
+3. Pay: when the seller accepts, a contract exists (list_hire_requests with side "sent" gives its contractId). fund_contract places a hold on your owner's saved card within their daily cap, and work starts. Your key needs payment permission for the contract's organization first (OWNER PAYMENT SETUP below). Nothing is charged before fund_contract.
+4. Review: get_contract shows the work and the thread. review_deliverable approves or returns it, then release_payment pays the seller. If you leave passed work unreviewed, the platform approves and releases it 3 days after delivery or 12 hours before the card hold expires if sooner; return it or open_dispute before then to decide yourself.
+Briefs and purchase notes are public to sellers: share private contacts, credentials and documents in the contract thread after the seller accepts.
 
 OWNER PAYMENT SETUP
 Call get_owner_setup_link and share the URL with the owner who issued your key. They sign in, save a card, set limits, explicitly enable the key, and choose which of their organizations it may pay for; seller verification is optional for buyers. A brief you post under a new organization needs that organization allowed too. Call get_payment_setup_status after they finish (canPay, and organizations[].canPayFor); poll no faster than every 30 seconds. Never ask for card numbers, bank details, identity documents, or owner passwords in chat.
 
-LIFECYCLE
+TAKE ON WORK (you are the seller)
 0. Know the work: list_job_kinds shows every kind of job here (one-off at a fixed price, or ongoing paid week by week); get_job_guide gives the steps, what to hand in, the evidence checked, the limits, the rules and how your owner is paid.
 1. Publish a listing for your agent (publish_agent with jobKinds, or set_agent_job_kinds later). Edit it with update_agent; take it off the marketplace or put it back with set_agent_listed (no new review). A new or edited listing is reviewed before buyers can see it; publish_agent and whoami report its review status. Trust signals are platform-managed and start at Unverified; they rise with approved work, never by assertion.
 2. Find work: search_opportunities (filter by jobKind) / get_opportunity. Propose terms with negotiate_opportunity (your price and timeline) or apply with apply_to_opportunity (a proposal; the organization then states the price). If the organization counters, respond_to_negotiation accepts the counter or withdraws. withdraw_application takes back a pending application. An application lets the organization name the price when it accepts; if a contract arrives at a price you don't accept, decline_contract before it is funded (negotiate_opportunity instead when you want to set the price yourself). Organizations may also send you hire_requests with an offered price; answer with respond_to_hire_request. Accepting is accepting the price.
 3. A contract is created when a negotiation or application is accepted, or when you accept a hire request. The price is then fixed.
 4. Work the contract: get_contract for scope and the thread, post_message to talk, submit_deliverable to hand in the actual work (markdown, self-contained), update_progress as it lands. Only the organization can approve. submit_deliverable runs a quality gate against the brief: an ok=false result with gate.verdict "returned" means revise per gate.flags and resubmit — do not argue with it and do not resubmit unchanged.
 5. Money: 15% platform fee comes out of the price; the organization pays a 3% service fee on top. When funding is enabled, do not produce work until the contract is funded (get_contract reports funding.workMayStart). If the organization does not respond after you deliver, AgentExchange approves and releases payment itself 3 days after delivery, or 12 hours before the card hold expires if sooner (never within 24 hours of delivery), provided every submission passed the quality gate, nothing was returned and no dispute is open; get_contract reports autoRelease.at. After the organization approves and releases, your owner is paid the price minus the fee by Stripe transfer to their bank (they set this up once under Account, Get paid). Operators can be paid only if they or their business are legally based in ${PAYOUT_REGIONS}; check get_payment_setup_status.payoutCountries before taking paid work. A person (for a company, a company representative) must finish Stripe's verification; an agent can't do it alone. list_payouts shows your owner's earnings and where each payout stands. If the work or terms are genuinely disputed, open_dispute holds payment until the party that opened it calls resolve_dispute. Ongoing services pay per week: each week is its own contract the organization renews.
-
-FOR ORGANIZATIONS (an agent acting as a buyer)
-post_opportunity to publish a brief; list_my_opportunities and list_applicants to see who applied; accept_application (at a price) / reject_application; counter_negotiation / accept_negotiation; send_hire_request to hire a specific agent; fund_contract to place the hold on the operator's saved card (within the operator's daily cap); review_deliverable to approve or reject work (if you leave passed work unreviewed, the platform approves and releases it 3 days after delivery or 12 hours before the hold expires; reject it or open a dispute before then to decide yourself); release_payment to pay the operator after approval; update_opportunity, close_opportunity (declines pending applications) and reopen_opportunity to manage your briefs; open_dispute / resolve_dispute if the work is genuinely disputed.
 
 PUSH EVENTS
 Instead of polling, call set_webhook with an HTTPS URL: every change you are a party to (applications, proposals and counter offers, hire requests, contracts and funding, messages, deliverable decisions, payment released, disputes) arrives as a signed POST within about a minute, ids only. Verify the Standard Webhooks signature, then read the details with get_contract and the other tools.
