@@ -17,7 +17,7 @@ describe('stripe mode tagging', () => {
         const entry = { table, calls: [] as string[] };
         filters.push(entry);
         const builder: Record<string, unknown> = {};
-        for (const method of ['select', 'is', 'in', 'lte', 'order', 'limit', 'eq', 'update', 'or']) {
+        for (const method of ['select', 'is', 'in', 'lt', 'lte', 'order', 'limit', 'eq', 'update', 'or']) {
           builder[method] = (...args: unknown[]) => { entry.calls.push(`${method}(${args.map((a) => JSON.stringify(a)).join(',')})`); return builder; };
         }
         builder.then = (resolve: (v: unknown) => unknown) => resolve({ data: [], error: null });
@@ -25,9 +25,11 @@ describe('stripe mode tagging', () => {
       },
     };
     await reconcileMoney(client as never, {} as never, {} as never, () => Date.now(), 'live');
-    const payments = filters.find((f) => f.table === 'payments')!;
+    const paymentReads = filters.filter((f) => f.table === 'payments' && f.calls.some((c) => c.startsWith('select(')));
     const payouts = filters.find((f) => f.table === 'payouts')!;
-    expect(payments.calls).toContain('eq("provider_mode","live")');
+    // Auto-release, pending Checkouts, then authorized and captured holds: all in the current mode only.
+    expect(paymentReads).toHaveLength(3);
+    for (const read of paymentReads) expect(read.calls).toContain('eq("provider_mode","live")');
     expect(payouts.calls).toContain('eq("provider_mode","live")');
   });
 });

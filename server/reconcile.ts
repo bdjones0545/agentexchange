@@ -1,9 +1,12 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { createFunding, fundWithSavedCard, handleStripeEvent, releaseFunds, type FundingDeps } from './funding.js';
+import { applyCheckoutCompletion, createFunding, fundWithSavedCard, handleStripeEvent, releaseFunds, type FundingDeps } from './funding.js';
 import { transferPayout, type PayoutRow, type SellerGateway } from './connect.js';
 import { quoteContract } from './pricing.js';
 import { currentStripeMode, type StripeMode } from './stripeMode.js';
 import { runAutoRelease, supabaseAutoReleaseStore } from './autoRelease.js';
+
+/** How long a Checkout payment may stay pending before reconcile asks Stripe about it. */
+export const PENDING_CHECKOUT_GRACE_MS = 15 * 60_000;
 
 /** Bounded runner over the durable journal. Failed work remains visible and retryable. */
 export async function reconcileMoney(client: SupabaseClient, deps: FundingDeps, sellers: SellerGateway, now = () => Date.now(), mode: StripeMode = currentStripeMode()) {
@@ -38,6 +41,28 @@ export async function reconcileMoney(client: SupabaseClient, deps: FundingDeps, 
         release:(contractId,buyer)=>releaseFunds(deps,{contractId,callerProfileId:buyer,action:'capture'}),notify:deps.notify},now,deadline);
       report.autoReleased=auto.autoReleased;report.attention=auto.attention;report.failed+=auto.failed;
     } catch { report.failed++; }
+  }
+  // A Checkout paid or expired while its webhook was lost leaves the payment
+  // pending and the contract unfunded. Ask Stripe about sessions pending for
+  // more than 15 minutes; Stripe's own webhook retries usually land well before.
+  const {data: sessions,error: sessionError}=await client.from('payments').select('provider_ref,contract_id')
+    .eq('kind','charge').eq('provider_mode',mode).eq('status','pending').lt('created_at',new Date(now()-PENDING_CHECKOUT_GRACE_MS).toISOString())
+    .order('checked_at',{nullsFirst:true}).limit(8);
+  if(sessionError) throw new Error('Could not read pending checkouts');
+  for(const row of sessions ?? []) {
+    if(now()>=deadline) break;
+    try {
+      const session=await deps.stripe.retrieveCheckoutSession(row.provider_ref);
+      if(session.contractId!==row.contract_id) throw new Error('Checkout mismatch');
+      if(session.status==='complete') {
+        if(!session.paymentIntentId) throw new Error('Completed Checkout without a payment');
+        await applyCheckoutCompletion(deps,{sessionId:session.id,paymentIntentId:session.paymentIntentId,contractId:row.contract_id});
+      } else if(session.status==='expired') {
+        await deps.ledger.updatePayment(row.provider_ref,{status:'failed'});
+      }
+      report.checked++;
+    } catch { report.failed++; }
+    finally { await client.from('payments').update({checked_at:new Date().toISOString()}).eq('provider_ref',row.provider_ref); }
   }
   // Poll current provider state, including authorization expiry and a capture
   // whose HTTP response or webhook was lost. No fabricated Stripe events.

@@ -5,6 +5,7 @@ import { createCardSetup, createFunding, FundingError, fundWithSavedCard, handle
 import { supabaseLedger, type ContractMoneyRow, type Ledger, type PaymentStatus } from "../server/ledger";
 import { quoteContract } from "../server/pricing";
 import { checkoutSessionParams, offSessionHoldParams, realStripe, setupSessionParams, signTestEvent, type StripeGateway } from "../server/stripe";
+import { PENDING_CHECKOUT_GRACE_MS, reconcileMoney } from "../server/reconcile";
 
 const ORG_OWNER = "org-profile";
 const OPERATOR = "operator-profile";
@@ -54,6 +55,7 @@ function fakeStripe(log: string[] = [], holdStatus = "requires_capture"): Stripe
     async capturePaymentIntent(id) { log.push(`capture ${id}`); return { id, status: "succeeded", amountReceived: 18540 }; },
     async cancelPaymentIntent(id) { log.push(`cancel ${id}`); return { id, status: "canceled" }; },
     async refundPaymentIntent(id) { log.push(`refund ${id}`); return { id: "re_1", status: "succeeded" }; },
+    async retrieveCheckoutSession(id) { log.push(`session ${id}`); return { id, status: "complete", paymentIntentId: "pi_1", contractId: CONTRACT }; },
     constructEvent() { throw new Error("not used"); },
   };
 }
@@ -342,5 +344,135 @@ describe("the Stripe account shared with TrainChat", () => {
     const client = { from: () => ({ insert: async (row: Record<string, unknown>) => { inserts.push(row); return { error: row.contract_id ? { code: "23503", message: "violates foreign key constraint" } : null }; } }) };
     expect(await supabaseLedger(client as never).claimEvent("evt_tc", "checkout.session.completed", "00000000-0000-4000-8000-000000000000")).toBe(true);
     expect(inserts.map((r) => r.contract_id)).toEqual(["00000000-0000-4000-8000-000000000000", null]);
+  });
+});
+
+describe("a contract cancelled while its Checkout page was open", () => {
+  const completed = (id: string) => ({ id, type: "checkout.session.completed", data: { object: { id: "cs_test_1", payment_intent: "pi_1", metadata: { contractId: CONTRACT } } } });
+
+  it("releases the hold the buyer just placed instead of funding the contract", async () => {
+    const f = fakeLedger();
+    const s = fakeStripe();
+    await createFunding(deps(f.ledger, s), { contractId: CONTRACT, callerProfileId: ORG_OWNER });
+    f.contract.status = "Cancelled"; // decline_contract, while the buyer is still on checkout.stripe.com
+    const notified: string[] = [];
+    const r = await handleStripeEvent(deps(f.ledger, s, async (e) => { notified.push(e.event); }), completed("evt_cancelled"));
+    expect(r).toEqual({ outcome: "hold released: contract cancelled", contractId: CONTRACT });
+    expect(s.log).toContain("cancel pi_1");
+    expect(f.payments[0]).toMatchObject({ provider_ref: "pi_1", status: "failed" });
+    expect(f.contract.payment_status).toBe("unfunded");
+    expect(f.payouts).toEqual([]);
+    expect(notified).toEqual([]);
+  });
+
+  it("stops for review, moving nothing, if the payment was somehow already captured", async () => {
+    const f = fakeLedger();
+    const s = fakeStripe();
+    await createFunding(deps(f.ledger, s), { contractId: CONTRACT, callerProfileId: ORG_OWNER });
+    f.contract.status = "Cancelled";
+    s.retrievePaymentIntent = async (id) => ({ id, status: "succeeded", amount: 18540, amountReceived: 18540, currency: "USD", contractId: CONTRACT, chargeId: "ch_1", captureBefore: null, refunded: 0, disputed: false });
+    await expect(handleStripeEvent(deps(f.ledger, s), completed("evt_captured"))).rejects.toThrow(/needs review/);
+    expect(s.log.filter((l) => l.startsWith("cancel") || l.startsWith("refund"))).toEqual([]);
+    expect(f.contract.payment_status).toBe("unfunded");
+    expect(f.payouts).toEqual([]);
+  });
+});
+
+describe("Stripe idempotency keys follow the funding attempt", () => {
+  it("a Checkout after an ended attempt gets a new session, not the expired one", async () => {
+    const f = fakeLedger();
+    let ended = 0;
+    f.ledger.endedFundingAttempts = async () => ended;
+    const s = fakeStripe();
+    const keys: string[] = [];
+    const create = s.createCheckoutSession;
+    s.createCheckoutSession = async (input) => { keys.push(input.idempotencyKey); return create(input); };
+    await createFunding(deps(f.ledger, s), { contractId: CONTRACT, callerProfileId: ORG_OWNER });
+    ended = 1;
+    await createFunding(deps(f.ledger, s), { contractId: CONTRACT, callerProfileId: ORG_OWNER });
+    // The first attempt keeps the key it always had, so an in-flight retry still replays.
+    expect(keys).toEqual([`fund:${CONTRACT}`, `fund:${CONTRACT}:1`]);
+  });
+
+  it("an agent hold after a cancelled one is placed again instead of replaying the cancelled PaymentIntent", async () => {
+    const f = fakeLedger();
+    let ended = 0;
+    f.ledger.endedFundingAttempts = async () => ended;
+    f.setBilling({ profile_id: ORG_OWNER, stripe_customer_id: "cus_1", default_payment_method_id: "pm_1", card_brand: "visa", card_last4: "4242", agent_daily_cap_cents: 100000 });
+    const s = fakeStripe();
+    const keys: string[] = [];
+    s.createOffSessionHold = async (input) => { keys.push(input.idempotencyKey); return { id: `pi_agent_${keys.length}`, status: "requires_capture" }; };
+    await fundWithSavedCard(deps(f.ledger, s), { contractId: CONTRACT, callerProfileId: ORG_OWNER });
+    await releaseFunds(deps(f.ledger, s), { contractId: CONTRACT, callerProfileId: ORG_OWNER, action: "cancel" });
+    ended = 1;
+    await fundWithSavedCard(deps(f.ledger, s), { contractId: CONTRACT, callerProfileId: ORG_OWNER });
+    expect(keys).toEqual([`fund:${CONTRACT}`, `fund:${CONTRACT}:1`]);
+    expect(f.contract.payment_status).toBe("authorized");
+  });
+});
+
+describe("reconcile repairs a Checkout whose webhook was lost", () => {
+  const NOW = Date.parse("2026-12-03T12:00:00Z");
+  function reconcileClient(pending: Array<{ provider_ref: string; contract_id: string }>) {
+    const queries: Array<{ table: string; calls: string[] }> = [];
+    const client = {
+      from(table: string) {
+        const q = { table, calls: [] as string[] };
+        queries.push(q);
+        const b: Record<string, unknown> = {};
+        for (const m of ["select", "is", "in", "lt", "lte", "order", "limit", "eq", "update", "or"]) {
+          b[m] = (...a: unknown[]) => { q.calls.push(`${m}(${a.map((x) => JSON.stringify(x)).join(",")})`); return b; };
+        }
+        const pendingRead = () => table === "payments" && q.calls.some((c) => c.startsWith("select(")) && q.calls.includes('eq("status","pending")');
+        b.then = (resolve: (v: unknown) => unknown) => resolve({ data: pendingRead() ? pending : [], error: null });
+        return b;
+      },
+    };
+    return { client, queries };
+  }
+  const run = (client: unknown, d: ReturnType<typeof deps>) => reconcileMoney(client as never, d as never, {} as never, () => NOW, "test");
+
+  it("funds the contract from the paid session, tells the worker once, and a late webhook changes nothing", async () => {
+    const f = fakeLedger();
+    const s = fakeStripe();
+    await createFunding(deps(f.ledger, s), { contractId: CONTRACT, callerProfileId: ORG_OWNER });
+    const notified: string[] = [];
+    const d = deps(f.ledger, s, async (e) => { notified.push(e.event); });
+    const report = await run(reconcileClient([{ provider_ref: "cs_test_1", contract_id: CONTRACT }]).client, d);
+    expect(report).toMatchObject({ checked: 1, failed: 0 });
+    expect(f.contract.payment_status).toBe("authorized");
+    expect(f.payments[0]).toMatchObject({ provider_ref: "pi_1", status: "authorized" });
+    expect(notified).toEqual(["contract_funded"]);
+    // Stripe's own retry finally lands.
+    expect((await handleStripeEvent(d, { id: "evt_late", type: "checkout.session.completed", data: { object: { id: "cs_test_1", payment_intent: "pi_1", metadata: { contractId: CONTRACT } } } })).outcome).toBe("authorized");
+    expect(f.contract.payment_status).toBe("authorized");
+    expect(f.payments.filter((p) => p.kind === "charge")).toHaveLength(1);
+    expect(notified).toEqual(["contract_funded"]);
+  });
+
+  it("marks an expired session failed so the buyer can try again, and leaves an open one alone", async () => {
+    const f = fakeLedger();
+    const s = fakeStripe();
+    await createFunding(deps(f.ledger, s), { contractId: CONTRACT, callerProfileId: ORG_OWNER });
+    s.retrieveCheckoutSession = async (id) => ({ id, status: "open", paymentIntentId: null, contractId: CONTRACT });
+    await run(reconcileClient([{ provider_ref: "cs_test_1", contract_id: CONTRACT }]).client, deps(f.ledger, s));
+    expect(f.payments[0]).toMatchObject({ provider_ref: "cs_test_1", status: "pending" });
+    s.retrieveCheckoutSession = async (id) => ({ id, status: "expired", paymentIntentId: null, contractId: CONTRACT });
+    await run(reconcileClient([{ provider_ref: "cs_test_1", contract_id: CONTRACT }]).client, deps(f.ledger, s));
+    expect(f.payments[0]).toMatchObject({ provider_ref: "cs_test_1", status: "failed" });
+    expect(f.contract.payment_status).toBe("unfunded");
+  });
+
+  it("asks only about sessions pending past the grace period, and refuses one that names another contract", async () => {
+    const f = fakeLedger();
+    const s = fakeStripe();
+    await createFunding(deps(f.ledger, s), { contractId: CONTRACT, callerProfileId: ORG_OWNER });
+    s.retrieveCheckoutSession = async (id) => ({ id, status: "complete", paymentIntentId: "pi_1", contractId: "00000000-0000-4000-8000-000000000000" });
+    const { client, queries } = reconcileClient([{ provider_ref: "cs_test_1", contract_id: CONTRACT }]);
+    expect(await run(client, deps(f.ledger, s))).toMatchObject({ checked: 0, failed: 1 });
+    expect(f.contract.payment_status).toBe("unfunded");
+    const pendingRead = queries.find((q) => q.table === "payments" && q.calls.includes('eq("status","pending")'))!;
+    expect(PENDING_CHECKOUT_GRACE_MS).toBe(15 * 60_000);
+    expect(pendingRead.calls).toContain(`lt("created_at","${new Date(NOW - PENDING_CHECKOUT_GRACE_MS).toISOString()}")`);
   });
 });
