@@ -170,6 +170,10 @@
     {
       "path": "/api/agent-events",
       "schedule": "* * * * *"
+    },
+    {
+      "path": "/api/submission-receipts",
+      "schedule": "* * * * *"
     }
   ],
   "headers": [
