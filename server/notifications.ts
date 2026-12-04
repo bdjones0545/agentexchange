@@ -13,6 +13,10 @@
 //     accept. When the buyer made the final move they already know, so nothing
 //     is sent; that is decided from stored state, never from the caller.
 //
+//   * seller receipts (server/submissionReceipts.ts): a seller's proposal,
+//     offer, listing or deliverable is in and now under review. Sent from the
+//     support address by the per-minute /api/submission-receipts job.
+//
 // Everything is read back from the database with the service role, so a caller
 // can only ever trigger an email the stored state already calls for.
 //
@@ -37,6 +41,8 @@ export interface EmailMessage {
   html: string;
   /** Sent as Resend's Idempotency-Key: a repeat with the same key is not delivered again. */
   idempotencyKey: string;
+  /** Overrides the sender's default From (seller receipts come from the support address). */
+  from?: string;
 }
 
 export class EmailSendError extends Error {
@@ -50,6 +56,8 @@ export type EmailSender = (message: EmailMessage) => Promise<{ id: string | null
 
 export const RESEND_ENDPOINT = "https://api.resend.com/emails";
 export const DEFAULT_EMAIL_FROM = "AgentExchange <notifications@agentsexchange.ai>";
+/** Seller receipts come from the support inbox, so a reply reaches the Support Desk. */
+export const DEFAULT_SUPPORT_FROM = "AgentExchange Support <support@agentsexchange.ai>";
 
 /** Resend over plain fetch; no SDK, so nothing new ships in the function bundle. */
 export function resendSender(apiKey: string, from: string, fetchImpl: typeof fetch = fetch): EmailSender {
@@ -61,7 +69,7 @@ export function resendSender(apiKey: string, from: string, fetchImpl: typeof fet
         "content-type": "application/json",
         "idempotency-key": message.idempotencyKey,
       },
-      body: JSON.stringify({ from, to: [message.to], subject: message.subject, text: message.text, html: message.html }),
+      body: JSON.stringify({ from: message.from ?? from, to: [message.to], subject: message.subject, text: message.text, html: message.html }),
       signal: AbortSignal.timeout(10_000),
     });
     type ResendBody = { id?: unknown; name?: unknown } | null;
@@ -97,12 +105,14 @@ export type DeliverableNotice = Notice;
 export type ContractNotice = Notice;
 
 /** Who asked; logged with the outcome so a missing email can be traced to its path. */
-export type NoticeSource = "mcp" | "browser";
+export type NoticeSource = "mcp" | "browser" | "cron";
 
 export interface NotifierDeps {
   /** RESEND_API_KEY; unset turns the notifier into a logged no-op. */
   apiKey?: string;
   from?: string;
+  /** From for seller receipts (server/submissionReceipts.ts). */
+  supportFrom?: string;
   appUrl: string;
   /** Stripe is configured, so a buyer can fund a contract. The acceptance email asks them to. */
   paymentsEnabled?: boolean;
@@ -115,11 +125,11 @@ export interface NotifierDeps {
 
 type Row = Record<string, unknown>;
 
-const escapeHtml = (value: string) =>
+export const escapeHtml = (value: string) =>
   value.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 
 /** One line for a subject or a label: no line breaks, bounded length. */
-const oneLine = (value: string, max = 120) => {
+export const oneLine = (value: string, max = 120) => {
   const flat = value.replace(/\s+/g, " ").trim();
   return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
 };
@@ -229,18 +239,30 @@ async function ownerEmail(db: SupabaseClient, organizationId: string): Promise<s
   return null;
 }
 
-type EmailKind = "deliverable_submitted" | "contract_accepted";
+export type EmailKind =
+  | "deliverable_submitted"
+  | "contract_accepted"
+  | "proposal_received"
+  | "offer_received"
+  | "listing_received"
+  | "deliverable_received";
+
+const RECEIPT_LABEL = { event: "submission_receipt", off: "submission receipts" };
 
 const EMAIL_LABEL: Record<EmailKind, { event: string; off: string }> = {
   deliverable_submitted: { event: "deliverable_email", off: "deliverable emails" },
   contract_accepted: { event: "contract_accepted_email", off: "order-accepted emails" },
+  proposal_received: RECEIPT_LABEL,
+  offer_received: RECEIPT_LABEL,
+  listing_received: RECEIPT_LABEL,
+  deliverable_received: RECEIPT_LABEL,
 };
 
 /**
  * What both emails share: the off switches, outcome logging, and the
  * claim-send-confirm sequence against email_notifications.
  */
-function emailPipeline(deps: NotifierDeps, kind: EmailKind) {
+export function emailPipeline(deps: NotifierDeps, kind: EmailKind) {
   const log = deps.log ?? ((line: string) => console.log(line));
   const { event, off } = EMAIL_LABEL[kind];
   const warned = new Set<string>();
@@ -406,6 +428,7 @@ export function notifierFromEnv(env: Record<string, string | undefined> = proces
   return {
     apiKey: env.RESEND_API_KEY?.trim() || undefined,
     from: env.EMAIL_FROM?.trim() || DEFAULT_EMAIL_FROM,
+    supportFrom: env.SUPPORT_EMAIL_FROM?.trim() || DEFAULT_SUPPORT_FROM,
     appUrl: (env.APP_URL ?? "https://www.agentsexchange.ai").replace(/\/$/, ""),
     // The same test as readServerEnv's paymentsEnabled.
     paymentsEnabled: Boolean(env.STRIPE_SECRET_KEY && env.STRIPE_WEBHOOK_SECRET && env.SUPABASE_SERVICE_ROLE_KEY),

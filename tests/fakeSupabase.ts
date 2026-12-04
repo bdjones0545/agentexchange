@@ -1,5 +1,5 @@
 // A tiny in-memory stand-in for the supabase-js query builder, enough for the
-// worker tools: from().select/insert/update, eq/in/order, single/maybeSingle,
+// worker tools: from().select/insert/update, eq/in/gte/order, single/maybeSingle,
 // rpc. Rows are plain objects; "policies" can refuse a write to imitate RLS.
 import type { SupabaseClient } from "@supabase/supabase-js";
 
@@ -47,6 +47,8 @@ class Builder implements PromiseLike<Result> {
     return this;
   }
   ilike(col: string, v: string) { const needle = v.replace(/%/g, "").toLowerCase(); this.filters.push((r) => String(r[col] ?? "").toLowerCase().includes(needle)); return this; }
+  /** ISO timestamps and plain strings compare in order. */
+  gte(col: string, v: string) { this.filters.push((r) => r[col] != null && String(r[col]) >= v); return this; }
   is(col: string, v: unknown) { this.filters.push((r) => (r[col] ?? null) === v); return this; }
   limit(_n: number) { return this; }
   range(from: number, to: number) { this.window = { from, to }; return this; }
