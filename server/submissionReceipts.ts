@@ -53,6 +53,8 @@ export const RECEIPT_SETTLE_MS = 2 * 60 * 1000;
 export const RECEIPT_RETRY_MS = 30 * 60 * 1000;
 /** At most this many emails per run; the rest go out on the next minute's run. */
 export const RECEIPTS_PER_RUN = 20;
+/** A run stops starting new sends after this long; Vercel ends the function at 30 s. */
+export const RECEIPT_RUN_BUDGET_MS = 20_000;
 /** Rows read per kind per run. */
 const SCAN_LIMIT = 100;
 /** A list email names at most this many submissions. */
@@ -378,6 +380,8 @@ export function submissionReceipts(deps: ReceiptDeps, now: () => number = Date.n
 
     let first = true;
     for (const subs of ready.slice(0, RECEIPTS_PER_RUN)) {
+      // What is left goes out on the next run.
+      if (now() - started > RECEIPT_RUN_BUDGET_MS) break;
       let notice: Notice;
       try {
         const to = await profileEmail(db, subs[0].seller);

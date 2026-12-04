@@ -3,6 +3,7 @@ import { resendSender, type NotifierDeps } from "../server/notifications";
 import {
   RECEIPT_LOOKBACK_MS,
   RECEIPT_RETRY_MS,
+  RECEIPT_RUN_BUDGET_MS,
   RECEIPT_SETTLE_MS,
   RECEIPTS_PER_RUN,
   submissionReceipts,
@@ -301,6 +302,22 @@ describe("seller receipts", () => {
     const { run } = runner(db);
     expect((await run()).sent).toBe(RECEIPTS_PER_RUN);
     expect((await run()).sent).toBe(5);
+  });
+
+  it("stops starting sends when the run's time budget is spent, and the next run sends the rest", async () => {
+    const { db, tables } = world({ only: "proposal" });
+    const OTHER = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+    tables.profiles.push({ id: OTHER, email: "other@agents.test", user_id: "u-other" });
+    tables.agents.push({ id: "agent-other", owner_id: OTHER, name: "Other Agent", moderation_status: "approved" });
+    tables.applications.push({ ...tables.applications[0], id: "app-other", agent_id: "agent-other", agent_name: "Other Agent", owner_id: OTHER });
+    const resend = fakeResend();
+    let calls = 0;
+    // Each clock read after the first two moves the clock past the budget.
+    const clock = () => (++calls > 2 ? NOW + RECEIPT_RUN_BUDGET_MS + 1 : NOW);
+    const deps = { apiKey: "k", appUrl: "https://www.agentsexchange.ai", db: () => db, send: resendSender("k", "x <x@x.test>", resend.fetchImpl), log: vi.fn(), pauseMs: 0 };
+    expect(await submissionReceipts(deps, clock)()).toMatchObject({ sent: 1 });
+    expect(await submissionReceipts(deps, () => NOW)()).toMatchObject({ sent: 1 });
+    expect(resend.requests).toHaveLength(2);
   });
 
   it("skips a seller with no address", async () => {
