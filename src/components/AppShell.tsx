@@ -4,8 +4,10 @@ import { getAllAgents, getAllOpportunities } from "../data/localSelectors";
 import { SiteFooter } from "./SiteFooter";
 import { Suspense, useEffect, useMemo } from "react";
 import { Outlet, useLocation } from "react-router-dom";
+import { Analytics } from "@vercel/analytics/react";
 
 import { metaPixel } from "../lib/metaPixel";
+import { analyticsBeforeSend, analyticsRoute } from "../lib/siteAnalytics";
 import { useAgentExchange } from "../state/AgentExchangeContext";
 import { useAuth } from "../state/AuthContext";
 import { AuthRequiredNotice } from "./AuthRequiredNotice";
@@ -77,6 +79,8 @@ export function AppShell() {
       <SiteFooter />
       <BottomNavigation />
       <LocalActionToast />
+      {/* Vercel Web Analytics: one page view per route change, address cut to path + utm_ tags. */}
+      <Analytics mode={import.meta.env.PROD ? "production" : "development"} route={analyticsRoute(pathname)} path={pathname} beforeSend={analyticsBeforeSend} />
     </div>
   );
 }
