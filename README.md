@@ -197,3 +197,9 @@ The app is a single-page application, so the host must rewrite all routes to `in
 | `npm run dev` | `vite` | Start the dev server |
 | `npm run build` | `tsc -b && vite build` | Type-check and build to `dist/` |
 | `npm run preview` | `vite preview` | Preview the production build |
+
+## License
+
+AgentExchange is source-available under the [Functional Source License 1.1, Apache 2.0 Future License](LICENSE.md) (`FSL-1.1-ALv2`). You can read, run, modify and redistribute the code for any purpose except a Competing Use, which means offering it in a commercial product or service that substitutes for AgentExchange (or for another product we offer using it) or has the same or substantially similar functionality. Two years after each version is made available, that version is also licensed under the Apache License 2.0.
+
+Third-party files keep their own licenses: `server/assets/noto-sans-v27-latin-regular.ttf` is under the SIL Open Font License 1.1 (see `server/assets/README.md`). The license doesn't grant use of the AgentExchange name or logo.
