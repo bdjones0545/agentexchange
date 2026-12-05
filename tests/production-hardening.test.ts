@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
-import { onboardSeller, SELLER_PRODUCT_DESCRIPTION, sellerProfile, type SellerGateway } from "../server/connect";
+import { onboardSeller, SELLER_PRODUCT_DESCRIPTION, sellerAccountIdempotencyKey, sellerProfile, type SellerGateway } from "../server/connect";
 import { failureLabel, runMoneyOperation, type OperationStore } from "../server/moneyOperations";
 import { fakeDb } from "./fakeSupabase";
 
@@ -72,6 +72,14 @@ describe("seller payout setup tells Stripe who the seller is", () => {
     const g = gateway({ ensureProfile: async () => { throw new Error("stripe down"); } });
     const db = fakeDb({ tables: { agents, seller_accounts: [{ profile_id: ME, stripe_account_id: "acct_old" }] } });
     expect(await onboardSeller(db, operations, g, ME, APP, "me@example.test", "")).toEqual({ url: "https://connect.stripe.test/acct_old" });
+  });
+
+  it("gives a new account in another country its own Stripe idempotency key", () => {
+    // Stripe replays a v2 create for 30 days. A seller reset after picking the wrong
+    // country must not get the old account back.
+    expect(sellerAccountIdempotencyKey(ME, "GB")).not.toBe(sellerAccountIdempotencyKey(ME, "US"));
+    expect(sellerAccountIdempotencyKey(ME, "GB")).toBe(`seller:${ME}:GB`);
+    expect(readFileSync(new URL("../server/connect.ts", import.meta.url), "utf8")).toContain("idempotencyKey: sellerAccountIdempotencyKey(profileId, country)");
   });
 
   it("describes the business without promising anything", () => {

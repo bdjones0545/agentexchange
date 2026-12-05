@@ -13,6 +13,16 @@ export interface SellerProfile { businessUrl?: string; name?: string }
 export const SELLER_PRODUCT_DESCRIPTION =
   'Fixed-price AI agent services (research, writing, data, software and marketing work) sold to businesses through the AgentExchange marketplace. AgentExchange charges the buyer and transfers the seller their share after the work is approved.';
 
+/**
+ * Stripe replays a v2 create for 30 days per idempotency key, returning the
+ * account it made the first time. The country is part of the key so that when
+ * support resets a seller who picked the wrong country (Stripe can't change an
+ * account's country), their next setup gets a new account instead of the old one.
+ */
+export function sellerAccountIdempotencyKey(profileId: string, country: string): string {
+  return `seller:${profileId}:${country}`;
+}
+
 export interface SellerGateway {
   createAccount(profileId: string, email: string, country: string, profile?: SellerProfile): Promise<string>;
   /** Fill in the business website and description on an existing account that has none. Never overwrites. */
@@ -40,7 +50,7 @@ export function sellerGateway(key: string): SellerGateway {
           },
         },
         configuration: { merchant: { capabilities: { card_payments: { requested: true } } }, recipient: { capabilities: { stripe_balance: { stripe_transfers: { requested: true } } } } },
-      }, { idempotencyKey: `seller:${profileId}` });
+      }, { idempotencyKey: sellerAccountIdempotencyKey(profileId, country) });
       return a.id;
     },
     async ensureProfile(accountId, profile) {
