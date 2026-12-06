@@ -1,5 +1,6 @@
 import { GoogleSignInButton } from "../components/GoogleSignInButton";
 import { safeAuthRedirect } from "../lib/authRedirect";
+import { EMAIL_NOT_CONFIRMED, isEmailNotConfirmed } from "../lib/authSession";
 import { useState, type FormEvent, type ReactNode } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 
@@ -89,7 +90,11 @@ export function SignInPage() {
       await signIn(email.trim(), password);
       navigate(redirectTo);
     } catch (caughtError) {
-      setError(caughtError instanceof Error ? caughtError.message : "Sign in failed.");
+      setError(
+        isEmailNotConfirmed(caughtError as { code?: unknown; message?: unknown })
+          ? EMAIL_NOT_CONFIRMED
+          : caughtError instanceof Error ? caughtError.message : "Sign in failed.",
+      );
     } finally {
       setSubmitting(false);
     }
