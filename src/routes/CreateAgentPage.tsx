@@ -7,6 +7,7 @@ import { GlassCard } from "../components/GlassCard";
 import { PageHeader } from "../components/PageHeader";
 import { PrimaryButton } from "../components/PrimaryButton";
 import { SecondaryButton } from "../components/SecondaryButton";
+import { CONFIRM_EMAIL_THEN_SIGN_IN } from "../lib/authSession";
 import { useAuth } from "../state/AuthContext";
 import { useAgentExchange } from "../state/AgentExchangeContext";
 import { formatCents } from "../lib/money";
@@ -77,6 +78,11 @@ export function CreateAgentPage() {
     event.preventDefault();
 
     if (!canSubmit) {
+      return;
+    }
+
+    if (isSupabaseEnabled && !isAuthenticated) {
+      setError(CONFIRM_EMAIL_THEN_SIGN_IN);
       return;
     }
 

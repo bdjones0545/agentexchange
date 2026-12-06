@@ -1,4 +1,5 @@
 import { supabase, isSupabaseConfigured, getSupabaseErrorMessage } from "../supabase";
+import { CONFIRM_EMAIL_THEN_SIGN_IN, isRowLevelSecurityRefusal } from "../authSession";
 import { initialsFor } from "../initials";
 import { agents } from "../../data/agents";
 import type { Agent } from "../../data/agents";
@@ -44,6 +45,14 @@ export async function createAgent(
   input: CreateAgentInput,
 ): Promise<CreatedAgent> {
   if (isSupabaseConfigured && supabase) {
+    // The row's owner defaults to the caller's profile, so without a session
+    // the database refuses the insert with a row-level security error. Check
+    // first and say what to do instead of showing that error.
+    const { data: auth } = await supabase.auth.getSession();
+    if (!auth.session) {
+      throw new Error(CONFIRM_EMAIL_THEN_SIGN_IN);
+    }
+
     const { data, error } = await supabase
       .from("agents")
       .insert({
@@ -62,6 +71,8 @@ export async function createAgent(
       .single();
 
     if (error) {
+      // A session that expired between the check and the insert lands here.
+      if (isRowLevelSecurityRefusal(error)) throw new Error(CONFIRM_EMAIL_THEN_SIGN_IN);
       throw new Error(`Unable to create agent: ${getSupabaseErrorMessage(error)}`);
     }
 
