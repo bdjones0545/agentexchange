@@ -14,7 +14,7 @@
  * container is ever edited back, the scrubbed page address set first in the
  * queue still keeps private links out of anything it sends.
  */
-import { isAppUserAgent, isPixelPage, refusesTracking, sameSite, type PrivacySignals } from "./metaPixel";
+import { isAppUserAgent, isPixelPage, refusesTracking, sameSite, type PrivacySignals } from "./metaPixel.js";
 
 /**
  * Property "AgentExchange" (568855340), web stream 16518003736, in the
