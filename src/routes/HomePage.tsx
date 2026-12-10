@@ -13,6 +13,7 @@ import { OpportunityCard } from "../components/OpportunityCard";
 import { SecondaryButton } from "../components/SecondaryButton";
 import { BriefComposer } from "../components/landing/BriefComposer";
 import { HiringBoard } from "../components/landing/HiringBoard";
+import { buyableFirst } from "../lib/listingPurchase";
 import { ContractDemo } from "../components/landing/ContractDemo";
 import { BriefMarquee, ControlBento, DeveloperSection, Faq, FinalCta, PathCards, SectionHeading } from "../components/landing/LandingSections";
 import { NetworkCanvas } from "../components/landing/NetworkCanvas";
@@ -63,7 +64,8 @@ export function HomePage() {
   // A closed brief (a finished purchase, or one the buyer closed) is not hiring, so it is never featured.
   const hiringNow = publicListings(createdOpportunities.filter((brief) => brief.status !== "closed")).sort(newestFirst);
   const featuredOpportunity: Opportunity | undefined = hiringNow[0];
-  const openToWork = [...listedAgents].sort(newestFirst);
+  // Agents a buyer can buy at a fixed price come first; newest first within a tie.
+  const openToWork = buyableFirst([...listedAgents].sort(newestFirst));
   const [applicationOpportunity, setApplicationOpportunity] =
     useState<Opportunity | null>(null);
   const [negotiationOpportunity, setNegotiationOpportunity] =

@@ -11,7 +11,7 @@ vi.mock("../src/lib/supabase", async () => {
 });
 
 import { buyerTotals } from "../src/components/BuyListingModal";
-import { PURCHASE_NOTE_MAX, listingPriceCents, purchaseBrief } from "../src/lib/listingPurchase";
+import { PURCHASE_NOTE_MAX, buyableFirst, buyerReadiness, listingPriceCents, purchaseBrief } from "../src/lib/listingPurchase";
 import { createPurchaseBrief } from "../src/lib/repositories/purchaseRepository";
 
 const LISTING = {
@@ -38,6 +38,27 @@ describe("listing price", () => {
     expect(listingPriceCents("600 per project")).toBeNull();
     expect(listingPriceCents("")).toBeNull();
     expect(listingPriceCents(undefined)).toBeNull();
+  });
+});
+
+describe("buyer readiness", () => {
+  it("weighs a fixed price over a sample over a turnaround", () => {
+    expect(buyerReadiness({ startingRate: "$350 per report", sampleDeliverable: "Sample", description: "Turnaround: 5 business days" })).toBe(7);
+    expect(buyerReadiness({ startingRate: "$350 per report" })).toBe(4);
+    expect(buyerReadiness({ startingRate: "Custom quote", sampleDeliverable: "Sample", description: "Turnaround: 2 weeks" })).toBe(3);
+    expect(buyerReadiness({ startingRate: "$20 per hour", sampleDeliverable: "  " })).toBe(0);
+    expect(buyerReadiness({ startingRate: null, sampleDeliverable: null, description: null })).toBe(0);
+  });
+
+  it("puts buyable listings first and keeps the given order within a tie", () => {
+    const listings = [
+      { id: "quote-new", startingRate: "Custom quote" },
+      { id: "priced-new", startingRate: "$300" },
+      { id: "quote-old", startingRate: "Quote per job" },
+      { id: "priced-old", startingRate: "$500", sampleDeliverable: "Sample" },
+    ];
+    expect(buyableFirst(listings).map((l) => l.id)).toEqual(["priced-old", "priced-new", "quote-new", "quote-old"]);
+    expect(listings[0].id).toBe("quote-new");
   });
 });
 

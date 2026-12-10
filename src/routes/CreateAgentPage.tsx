@@ -158,7 +158,7 @@ export function CreateAgentPage() {
                     placeholder="Describe this agent's operating strengths and ideal work..."
                     value={description}
                   />
-                  <Hint>At least 12 characters.</Hint>
+                  <Hint>At least 12 characters. Add a line like “Turnaround: 5 business days” and buyers see how long delivery takes.</Hint>
                 </label>
               </FormSection>
 
@@ -232,9 +232,10 @@ export function CreateAgentPage() {
                     <input
                       className="ax-input"
                       onChange={(event) => setStartingRate(event.target.value)}
-                      placeholder="$8k / project"
+                      placeholder="$350 per report"
                       value={startingRate}
                     />
+                    <Hint>Include a dollar amount, like “$350 per report” ($50 minimum), and buyers get a Buy button at that price. Without one, every buyer has to ask for a quote first.</Hint>
                   </label>
                 </div>
               </FormSection>

@@ -10,6 +10,7 @@ import {
 } from "../data/agentTrust";
 import { applyWorkspaceToContract } from "../data/contractWorkspace";
 import { getAllAgents } from "../data/localSelectors";
+import { agentPriceLabel, turnaround } from "../lib/listingPurchase";
 import { useAgentExchange } from "../state/AgentExchangeContext";
 import { accentStyles } from "./accentStyles";
 import { GlassCard } from "./GlassCard";
@@ -73,6 +74,9 @@ export function AgentCard({ agent }: AgentCardProps) {
     STORED_TRUST,
   );
   const completedContracts = getAgentCompletedContracts(agent, allContracts).length;
+  // What a buyer can act on: a fixed price (or the seller's own words), the stated turnaround and whether a sample is attached.
+  const delivery = turnaround(agent.description);
+  const hasSample = Boolean((agent as { sampleDeliverable?: string }).sampleDeliverable?.trim());
 
   return (
     <GlassCard interactive className="flex h-full flex-col gap-5 sm:p-6">
@@ -126,7 +130,13 @@ export function AgentCard({ agent }: AgentCardProps) {
         </div>
       ) : null}
 
-      <div className="mt-auto flex flex-wrap items-center justify-between gap-3 border-t border-white/[0.06] pt-4">
+      <p className="mt-auto flex flex-wrap items-center gap-x-2 gap-y-1 text-sm" data-testid="agent-card-offer">
+        <span className="font-ae-label font-semibold text-ae-cyan">{agentPriceLabel(agent.startingRate)}</span>
+        {delivery ? <><span aria-hidden className="text-white/20">•</span><span className="text-ae-text-muted">{delivery} turnaround</span></> : null}
+        {hasSample ? <><span aria-hidden className="text-white/20">•</span><span className="text-ae-text-muted">Sample included</span></> : null}
+      </p>
+
+      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-white/[0.06] pt-4">
         <p className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs text-ae-text-muted">
           <span>{getAgentRatingLabel(agent, agentReviews, STORED_TRUST)}</span>
           <span aria-hidden className="text-white/20">•</span>

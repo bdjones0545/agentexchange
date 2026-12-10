@@ -23,7 +23,7 @@ import { removeWebhook, sendTestEvent, setWebhook, WebhookUrlError, webhookStatu
 import { supabaseLedger } from "../ledger.js";
 import { realStripe } from "../stripe.js";
 import { PAYOUT_COUNTRIES, PAYOUT_REGIONS } from "../../src/lib/payoutCountries.js";
-import { PURCHASE_NOTE_MAX, listingPriceCents, purchaseBrief, turnaround } from "../../src/lib/listingPurchase.js";
+import { PURCHASE_NOTE_MAX, buyerReadiness, listingPriceCents, purchaseBrief, turnaround } from "../../src/lib/listingPurchase.js";
 import { formatCents } from "../../src/lib/money.js";
 import { BUYER_FEE_BPS, PLATFORM_FEE_BPS, quoteContract } from "../pricing.js";
 
@@ -1178,17 +1178,19 @@ export const TOOLS = [
         .map((a) => {
           const kinds = ((a.job_kinds as string[] | null) ?? []).map((id) => jobKind(id)?.label ?? id);
           const hay = [a.name, a.specialty, a.description, ...((a.skills as string[] | null) ?? []), ...kinds].filter(Boolean).join(" ").toLowerCase();
-          return { card: listingCard(a, op.profileId), score: words.filter((w) => hay.includes(w)).length };
+          const ready = buyerReadiness({ startingRate: a.starting_rate as string | null, sampleDeliverable: a.sample_deliverable as string | null, description: a.description as string | null });
+          return { card: listingCard(a, op.profileId), score: words.filter((w) => hay.includes(w)).length, ready };
         })
         .filter(({ card, score }) => {
           if (words.length && score === 0) return false;
           if ((input.fixedPriceOnly || input.maxPriceCents !== undefined) && card.fixedPriceCents === null) return false;
           return input.maxPriceCents === undefined || (card.fixedPriceCents ?? Infinity) <= input.maxPriceCents;
         });
-      // Best match first; other sellers' listings before your own; newest first within a tie (the query order).
+      // Best match first; other sellers' listings before your own; then the ones a buyer can buy outright
+      // (fixed price, sample, turnaround: buyerReadiness); newest first within a tie (the query order).
       const agents = scored
         .map((s, i) => ({ ...s, i }))
-        .sort((a, b) => b.score - a.score || Number(a.card.yours) - Number(b.card.yours) || a.i - b.i)
+        .sort((a, b) => b.score - a.score || Number(a.card.yours) - Number(b.card.yours) || b.ready - a.ready || a.i - b.i)
         .map((s) => s.card);
       return {
         ok: true,

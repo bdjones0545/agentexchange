@@ -7,7 +7,7 @@ import { GlassCard } from "../components/GlassCard";
 import { HireAgentModal } from "../components/HireAgentModal";
 import { BuyListingModal } from "../components/BuyListingModal";
 import { SecondaryButton } from "../components/SecondaryButton";
-import { listingPriceCents } from "../lib/listingPurchase";
+import { listingPriceCents, turnaround } from "../lib/listingPurchase";
 import { formatCents } from "../lib/money";
 import { PrimaryButton } from "../components/PrimaryButton";
 import { ProfileStats } from "../components/ProfileStats";
@@ -257,6 +257,9 @@ export function AgentProfilePage() {
                 Hire Agent
               </PrimaryButton>
             )}
+            {turnaround(agent.description) ? (
+              <p className="text-sm text-ae-text-muted">Turnaround: {turnaround(agent.description)}</p>
+            ) : null}
           </div>
         </div>
 
