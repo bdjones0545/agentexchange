@@ -25,8 +25,29 @@ export const GA_MEASUREMENT_ID = "G-EMQ9ZRTF44";
 
 export const GA_SCRIPT = "https://www.googletagmanager.com/gtag/js";
 
-/** Query parameters Google Analytics reads for campaigns and Google Ads. Everything else is dropped. */
-const ATTRIBUTION_PARAMS = new Set(["gclid", "gbraid", "wbraid", "dclid", "gad_source", "gad_campaignid"]);
+/**
+ * Query parameters Google Analytics reads for campaigns and Google Ads: the nine
+ * utm_ keys GA4 knows and the ad click IDs. Everything else is dropped, and so is
+ * any of these whose value holds an "@", so a campaign tag with an email in it
+ * (utm_content=jane@example.com) never hands Google that email.
+ */
+const ATTRIBUTION_PARAMS = new Set([
+  "utm_source",
+  "utm_medium",
+  "utm_campaign",
+  "utm_term",
+  "utm_content",
+  "utm_id",
+  "utm_source_platform",
+  "utm_creative_format",
+  "utm_marketing_tactic",
+  "gclid",
+  "gbraid",
+  "wbraid",
+  "dclid",
+  "gad_source",
+  "gad_campaignid",
+]);
 
 function normalizePath(pathname: string): string {
   return pathname.replace(/\/+$/, "") || "/";
@@ -48,8 +69,8 @@ export function gaAllowed(configured: string, signals: PrivacySignals): boolean 
 }
 
 /**
- * The page address Google receives: origin and path, plus only utm_ tags and
- * Google Ads click IDs. The rest of the query string and the #fragment stay
+ * The page address Google receives: origin and path, plus only campaign tags and
+ * Google Ads click IDs, none holding an "@". The rest of the query string and the #fragment stay
  * out, so /sign-up?redirect=%2Fcontracts%2F<id>%3Fpay%3D1 arrives as /sign-up
  * and a ?code= from a sign-in link never arrives at all.
  */
@@ -57,7 +78,7 @@ export function pageLocation(href: string): string {
   try {
     const url = new URL(href);
     const kept = new URLSearchParams();
-    for (const [key, value] of url.searchParams) if (key.startsWith("utm_") || ATTRIBUTION_PARAMS.has(key)) kept.append(key, value);
+    for (const [key, value] of url.searchParams) if (ATTRIBUTION_PARAMS.has(key) && !value.includes("@")) kept.append(key, value);
     const search = kept.toString();
     return `${url.origin}${normalizePath(url.pathname)}${search ? `?${search}` : ""}`;
   } catch {

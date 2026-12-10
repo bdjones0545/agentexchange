@@ -37,6 +37,12 @@ describe('redactAnalyticsUrl', () => {
       .toBe('https://www.agentsexchange.ai/?utm_source=facebook&utm_campaign=next_hire');
   });
 
+  it('drops a utm_ tag whose value holds an email', () => {
+    expect(redactAnalyticsUrl('https://www.agentsexchange.ai/?utm_source=newsletter&utm_content=jane%40example.com'))
+      .toBe('https://www.agentsexchange.ai/?utm_source=newsletter');
+    expect(redactAnalyticsUrl('https://www.agentsexchange.ai/pricing?utm_term=jane@example.com')).toBe('https://www.agentsexchange.ai/pricing');
+  });
+
   it('returns null for an address it cannot read', () => {
     expect(redactAnalyticsUrl('not a url')).toBeNull();
   });

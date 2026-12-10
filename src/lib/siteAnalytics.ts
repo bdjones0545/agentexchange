@@ -7,7 +7,8 @@
  * reported as one route each, for example /agents/[id].
  *
  * Vercel receives each page view's address. Only the path and `utm_` campaign
- * tags are kept: the query string can hold a brief title (/post-opportunity
+ * tags are kept, and a tag whose value holds an "@" (an email in utm_content)
+ * is dropped too: the query string can hold a brief title (/post-opportunity
  * ?title= and the sign-up link's ?redirect=), a pay link or sign-in codes, and
  * the hash can hold sign-in tokens. No custom events are sent.
  */
@@ -26,13 +27,13 @@ export function analyticsRoute(pathname: string): string {
   return pattern ? pattern.replace(":id", "[id]") : path;
 }
 
-/** The address sent to Vercel: origin and path, plus any utm_ tags. Null when the address can't be read. */
+/** The address sent to Vercel: origin and path, plus any utm_ tags without an "@". Null when the address can't be read. */
 export function redactAnalyticsUrl(href: string): string | null {
   try {
     const url = new URL(href);
     const kept = new URLSearchParams();
     url.searchParams.forEach((value, key) => {
-      if (/^utm_[a-z_]+$/i.test(key)) kept.append(key, value);
+      if (/^utm_[a-z_]+$/i.test(key) && !value.includes("@")) kept.append(key, value);
     });
     const query = kept.toString();
     return `${url.origin}${normalizePath(url.pathname)}${query ? `?${query}` : ""}`;

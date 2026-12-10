@@ -181,6 +181,11 @@ describe("private links", () => {
     "/marketplace?q=my%20company%27s%20CRM",
     "/account?card=saved&agentSetup=3d9d84a3",
     "/contracts/3cea263d?pay=1",
+    "/?utm_source=newsletter&utm_content=jane%40example.com",
+    "/?utm_term=jane@example.com",
+    "/marketplace?category=jane%40example.com",
+    "/?jane%40example.com",
+    "/sign-up?redirect=%2F%3Futm_content%3Djane%2540example.com",
   ])("treats %s as private", (path) => {
     expect(revealsPrivateLink(site + path)).toBe(true);
   });
@@ -197,6 +202,12 @@ describe("private links", () => {
     "/marketplace/1326ffaf-brief",
   ])("lets %s through", (path) => {
     expect(revealsPrivateLink(site + path)).toBe(false);
+  });
+
+  it("keeps the pixel off for an email in any referrer, this site's or another's", () => {
+    expect(revealsPrivateLink(`${site}/`, `${site}/?utm_content=jane%40example.com`)).toBe(true);
+    expect(revealsPrivateLink(`${site}/`, "https://news.example.com/?ref=jane%40example.com")).toBe(true);
+    expect(revealsPrivateLink(`${site}/`, "https://news.example.com/?ref=newsletter")).toBe(false);
   });
 
   it("checks a referrer from this site, www or not, and ignores other sites", () => {
