@@ -66,19 +66,63 @@ export function pixelAllowed(id: string, signals: PrivacySignals): boolean {
   return isPixelId(id) && !isAppUserAgent(signals.userAgent) && !refusesTracking(signals);
 }
 
-/**
- * Meta receives the page address with every event. A brief title can sit in
- * the post page's `?title=` and, through it, in the sign-up link's `redirect`,
- * so nothing is sent while the address holds one.
- */
-export function urlCarriesBriefText(href: string): boolean {
+/** Query parameters that say nothing about the visitor: campaign tags, ad click IDs and the marketplace's category filter. */
+const SHAREABLE_PARAM = /^(utm_[a-z_]+|fbclid|gclid|gbraid|wbraid|dclid|gad_source|gad_campaignid|msclkid|srsltid|category)$/i;
+
+/** Signed-in pages whose address names one account's contract or organization. */
+const ID_PAGES = [/^\/contracts\/[^/]+/, /^\/organization\/[^/]+/];
+
+/** www.agentsexchange.ai and agentsexchange.ai are one site. */
+export function sameSite(a: URL, b: URL): boolean {
+  const host = (url: URL) => url.hostname.replace(/^www\./, "");
+  return a.protocol === b.protocol && host(a) === host(b);
+}
+
+/** Whether a sign-in or sign-up `redirect` value would carry something private, such as a pay link or a brief title. */
+function redirectRevealsPrivate(value: string): boolean {
+  if (!value.startsWith("/") || value.startsWith("//")) return true;
   try {
-    const url = new URL(href, "https://www.agentsexchange.ai");
-    if (url.searchParams.has("title")) return true;
-    const redirect = url.searchParams.get("redirect");
-    return redirect !== null && new URL(redirect, url.origin).searchParams.has("title");
+    const target = new URL(value, "https://www.agentsexchange.ai");
+    return target.searchParams.has("redirect") || addressRevealsPrivate(target);
   } catch {
     return true;
+  }
+}
+
+function addressRevealsPrivate(url: URL): boolean {
+  if (ID_PAGES.some((page) => page.test(normalizePath(url.pathname)))) return true;
+  // A plain in-page anchor (#main-content) is fine; anything else after # could be a sign-in result.
+  if (url.hash && !/^#[A-Za-z][\w-]*$/.test(url.hash)) return true;
+  for (const [key, value] of url.searchParams) {
+    if (key === "redirect" ? redirectRevealsPrivate(value) : !SHAREABLE_PARAM.test(key)) return true;
+  }
+  return false;
+}
+
+/**
+ * Meta's script reports the full page address and referrer with every event
+ * and has no setting to trim them. So nothing is sent while either one could
+ * carry something private: a brief title (`?title=`, also inside a sign-up
+ * link's `redirect`), a payment link (`/contracts/<id>?pay=1`), an agent key
+ * setup link (`?agentSetup=`), a Stripe return, a sign-in code (`?code=`), or a
+ * contract or organization address. Only campaign tags, ad click IDs and the
+ * marketplace category may be in the query string. A referrer from another site
+ * is that site's address, not ours to judge.
+ */
+export function revealsPrivateLink(href: string, referrer = ""): boolean {
+  let page: URL;
+  try {
+    page = new URL(href);
+  } catch {
+    return true;
+  }
+  if (addressRevealsPrivate(page)) return true;
+  if (!referrer) return false;
+  try {
+    const from = new URL(referrer);
+    return sameSite(from, page) && addressRevealsPrivate(from);
+  } catch {
+    return false;
   }
 }
 
@@ -89,6 +133,26 @@ export function urlCarriesBriefText(href: string): boolean {
  */
 export function isNewSignUp(user: { identities?: unknown[] | null } | null | undefined): boolean {
   return Boolean(user && Array.isArray(user.identities) && user.identities.length > 0);
+}
+
+export type SessionUser = {
+  created_at?: string | null;
+  last_sign_in_at?: string | null;
+  app_metadata?: { provider?: unknown } | null;
+};
+
+/**
+ * Whether the session /auth/callback just got belongs to an account that this
+ * Google sign-in created: the account was first made with Google within the
+ * last ten minutes, and this is its first sign-in. Signing in again later
+ * moves last_sign_in_at away from created_at, so it never counts twice.
+ */
+export function isNewGoogleSignUp(user: SessionUser | null | undefined, now: number): boolean {
+  if (!user || user.app_metadata?.provider !== "google") return false;
+  const created = Date.parse(user.created_at ?? "");
+  const firstSignIn = Date.parse(user.last_sign_in_at ?? "");
+  if (Number.isNaN(created) || Number.isNaN(firstSignIn)) return false;
+  return now - created >= -60_000 && now - created <= 10 * 60_000 && Math.abs(firstSignIn - created) <= 60_000;
 }
 
 type Fbq = {
@@ -108,6 +172,8 @@ export type PixelHost = {
   addScript(src: string): void;
   signals(): PrivacySignals;
   href(): string;
+  /** document.referrer: the page that loaded this one. It stays the same across in-app route changes. */
+  referrer(): string;
 };
 
 /** Meta's standard base code, written out so it runs only when allowed. */
@@ -152,7 +218,7 @@ export function createMetaPixel(id: string, host: () => PixelHost | null) {
 
   function send(event: PixelEvent) {
     const h = host();
-    if (!h || urlCarriesBriefText(h.href())) return;
+    if (!h || revealsPrivateLink(h.href(), h.referrer())) return;
     ready(h)?.("track", event);
   }
 
@@ -164,7 +230,7 @@ export function createMetaPixel(id: string, host: () => PixelHost | null) {
       lastPath = path;
       if (path !== previous && isPixelPage(path)) send("PageView");
     },
-    /** After an email sign-up created a new account. */
+    /** After an email sign-up or a Google sign-in created a new account. */
     completeRegistration() {
       send("CompleteRegistration");
     },
@@ -192,6 +258,7 @@ function browserHost(): PixelHost | null {
       doNotTrack: nav.doNotTrack ?? (window as unknown as { doNotTrack?: unknown }).doNotTrack,
     }),
     href: () => window.location.href,
+    referrer: () => document.referrer,
   };
 }
 

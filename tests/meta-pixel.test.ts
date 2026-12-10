@@ -5,12 +5,13 @@ import {
   META_PIXEL_ID,
   META_PIXEL_SCRIPT,
   createMetaPixel,
+  isNewGoogleSignUp,
   isNewSignUp,
   isPixelId,
   isPixelPage,
   pixelAllowed,
   refusesTracking,
-  urlCarriesBriefText,
+  revealsPrivateLink,
   type PixelHost,
   type PrivacySignals,
 } from "../src/lib/metaPixel";
@@ -22,7 +23,7 @@ const FACEBOOK = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWe
 const APP_SHELL = `${SAFARI.replace(" Safari/604.1", "")} ${APP_USER_AGENT_MARKER}/1.0`;
 
 /** A fake browser that records every fbq call and script tag instead of loading Meta's code. */
-function fakeHost(options: { signals?: PrivacySignals; href?: string } = {}) {
+function fakeHost(options: { signals?: PrivacySignals; href?: string; referrer?: string } = {}) {
   const scripts: string[] = [];
   const target: PixelHost["target"] = {};
   let href = options.href ?? "https://www.agentsexchange.ai/";
@@ -31,6 +32,7 @@ function fakeHost(options: { signals?: PrivacySignals; href?: string } = {}) {
     addScript: (src) => { scripts.push(src); },
     signals: () => options.signals ?? { userAgent: SAFARI },
     href: () => href,
+    referrer: () => options.referrer ?? "",
   };
   const calls = () => (target.fbq?.queue ?? []).map((args) => Array.from(args as ArrayLike<unknown>));
   return { host, scripts, target, calls, go: (path: string) => { href = new URL(path, "https://www.agentsexchange.ai").href; } };
@@ -151,14 +153,83 @@ describe("page views", () => {
   });
 
   it("sends nothing while the address holds a brief title", () => {
-    expect(urlCarriesBriefText("https://www.agentsexchange.ai/post-opportunity?title=Clean%20my%20CRM")).toBe(true);
-    expect(urlCarriesBriefText("https://www.agentsexchange.ai/sign-up?redirect=%2Fpost-opportunity%3Ftitle%3DClean%2520my%2520CRM")).toBe(true);
-    expect(urlCarriesBriefText("https://www.agentsexchange.ai/sign-up?redirect=%2Fpost-opportunity")).toBe(false);
-    expect(urlCarriesBriefText("https://www.agentsexchange.ai/?utm_source=meta")).toBe(false);
+    expect(revealsPrivateLink("https://www.agentsexchange.ai/post-opportunity?title=Clean%20my%20CRM")).toBe(true);
+    expect(revealsPrivateLink("https://www.agentsexchange.ai/sign-up?redirect=%2Fpost-opportunity%3Ftitle%3DClean%2520my%2520CRM")).toBe(true);
+    expect(revealsPrivateLink("https://www.agentsexchange.ai/sign-up?redirect=%2Fpost-opportunity")).toBe(false);
+    expect(revealsPrivateLink("https://www.agentsexchange.ai/?utm_source=meta")).toBe(false);
     const { pixel, visit, scripts } = pixelFor(ID);
     visit("/sign-up?redirect=%2Fpost-opportunity%3Ftitle%3DClean%2520my%2520CRM");
     pixel.completeRegistration();
     expect(scripts).toEqual([]);
+  });
+});
+
+describe("private links", () => {
+  const site = "https://www.agentsexchange.ai";
+
+  it.each([
+    "/sign-up?redirect=%2Fcontracts%2F3cea263d-247e-44bc-b119-505f50f74b0b%3Fpay%3D1",
+    "/sign-up?redirect=%2Faccount%3FagentSetup%3D3d9d84a3",
+    "/sign-up?redirect=%2Forganization%2F770cede2",
+    "/sign-up?redirect=%2Fsign-in%3Fredirect%3D%252Fcontracts",
+    "/sign-up?redirect=https%3A%2F%2Fevil.example%2F",
+    "/sign-up?redirect=%2F%2Fevil.example%2F",
+    "/?code=0b7c1c9e-4f1a-4e43-9d0a-1a2b3c4d5e6f",
+    "/?token_hash=pkce_abc&type=signup",
+    "/#error=access_denied&error_code=otp_expired",
+    "/pricing#access_token=abc&refresh_token=def",
+    "/marketplace?q=my%20company%27s%20CRM",
+    "/account?card=saved&agentSetup=3d9d84a3",
+    "/contracts/3cea263d?pay=1",
+  ])("treats %s as private", (path) => {
+    expect(revealsPrivateLink(site + path)).toBe(true);
+  });
+
+  it.each([
+    "/",
+    "/?utm_source=meta&utm_medium=paid_social&utm_campaign=nexthire_30s_1x1&fbclid=IwAR0abc",
+    "/?gclid=abc&gad_source=1",
+    "/marketplace?category=Research",
+    "/sign-up?redirect=%2Fpost-opportunity",
+    "/sign-up?redirect=%2Fsettings",
+    "/sign-up?redirect=%2Faccount",
+    "/for-agents#how-it-works",
+    "/marketplace/1326ffaf-brief",
+  ])("lets %s through", (path) => {
+    expect(revealsPrivateLink(site + path)).toBe(false);
+  });
+
+  it("checks a referrer from this site, www or not, and ignores other sites", () => {
+    expect(revealsPrivateLink(`${site}/`, `${site}/contracts/3cea263d?pay=1`)).toBe(true);
+    expect(revealsPrivateLink(`${site}/`, "https://agentsexchange.ai/reset-password?code=abc")).toBe(true);
+    expect(revealsPrivateLink(`${site}/`, `${site}/account?agentSetup=3d9d84a3`)).toBe(true);
+    expect(revealsPrivateLink(`${site}/`, `${site}/pricing`)).toBe(false);
+    expect(revealsPrivateLink(`${site}/`, `${site}/account`)).toBe(false);
+    expect(revealsPrivateLink(`${site}/`, "https://l.facebook.com/l.php?u=https%3A%2F%2Fwww.agentsexchange.ai%2F&h=AT0abc")).toBe(false);
+    expect(revealsPrivateLink(`${site}/`, "not a url")).toBe(false);
+    expect(revealsPrivateLink("not a url")).toBe(true);
+  });
+
+  it("sends no PageView or CompleteRegistration from a sign-up link that carries a pay link", () => {
+    const { pixel, visit, scripts } = pixelFor(ID);
+    visit("/sign-up?redirect=%2Fcontracts%2F3cea263d%3Fpay%3D1");
+    pixel.completeRegistration();
+    expect(scripts).toEqual([]);
+  });
+
+  it("sends nothing for a whole visit that a private page on this site opened", () => {
+    const { pixel, visit, scripts } = pixelFor(ID, { referrer: `${site}/contracts/3cea263d?pay=1` });
+    visit("/");
+    visit("/pricing");
+    pixel.lead();
+    expect(scripts).toEqual([]);
+  });
+
+  it("starts counting once the address no longer carries the private link", () => {
+    const { visit, calls } = pixelFor(ID);
+    visit("/?code=0b7c1c9e");
+    visit("/pricing");
+    expect(calls()).toEqual([["set", "autoConfig", false, ID], ["init", ID], ["track", "PageView"]]);
   });
 });
 
@@ -193,6 +264,20 @@ describe("conversions", () => {
       for (const value of call) expect(allowed.has(value as string)).toBe(true);
     }
     expect(JSON.stringify(calls())).not.toMatch(/@|\$|title|budget|email/i);
+  });
+
+  it("counts a Google sign-in as a sign-up only when it just created the account", () => {
+    const now = Date.parse("2026-12-09T20:00:00Z");
+    const google = (created: string, lastSignIn: string, provider: unknown = "google") => ({ created_at: created, last_sign_in_at: lastSignIn, app_metadata: { provider } });
+    expect(isNewGoogleSignUp(google("2026-12-09T19:59:50Z", "2026-12-09T19:59:51Z"), now)).toBe(true);
+    // Signing in again later: last_sign_in_at has moved on.
+    expect(isNewGoogleSignUp(google("2026-12-09T19:52:00Z", "2026-12-09T19:59:51Z"), now)).toBe(false);
+    // An old account.
+    expect(isNewGoogleSignUp(google("2026-11-01T10:00:00Z", "2026-11-01T10:00:01Z"), now)).toBe(false);
+    // An email account that later linked Google still has provider "email".
+    expect(isNewGoogleSignUp(google("2026-12-09T19:59:50Z", "2026-12-09T19:59:51Z", "email"), now)).toBe(false);
+    expect(isNewGoogleSignUp({ created_at: "2026-12-09T19:59:50Z", app_metadata: { provider: "google" } }, now)).toBe(false);
+    expect(isNewGoogleSignUp(null, now)).toBe(false);
   });
 
   it("counts only sign-ups that created an account", () => {

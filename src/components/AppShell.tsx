@@ -6,6 +6,7 @@ import { Suspense, useEffect, useMemo } from "react";
 import { Outlet, useLocation } from "react-router-dom";
 import { Analytics } from "@vercel/analytics/react";
 
+import { googleAnalytics } from "../lib/googleAnalytics";
 import { metaPixel } from "../lib/metaPixel";
 import { analyticsBeforeSend, analyticsRoute } from "../lib/siteAnalytics";
 import { useAgentExchange } from "../state/AgentExchangeContext";
@@ -27,8 +28,9 @@ export function AppShell() {
     if (hash) document.getElementById(hash.slice(1))?.scrollIntoView();
     else window.scrollTo(0, 0);
   }, [pathname, hash]);
-  // Meta Pixel page view on public routes only; off while META_PIXEL_ID is empty.
-  useEffect(() => { metaPixel.pageView(pathname); }, [pathname]);
+  // Meta Pixel and Google Analytics page views on the same public routes only.
+  // Google Analytics also switches itself off on every other route.
+  useEffect(() => { metaPixel.pageView(pathname); googleAnalytics.pageView(pathname); }, [pathname]);
   const { error, loading, saving } = exchange;
   const { isAuthenticated, isSupabaseEnabled, loading: authLoading } = useAuth();
   const signInRequired = isSupabaseEnabled && !authLoading && !isAuthenticated && PRIVATE_PATHS.some((path) => path.test(pathname));
