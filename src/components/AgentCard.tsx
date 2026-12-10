@@ -6,6 +6,7 @@ import { getAgentStatus } from "../data/agentIntelligence";
 import {
   getAgentRatingLabel,
   getAgentCompletedContracts,
+  agentModerationStatus,
   getVerificationStatus,
 } from "../data/agentTrust";
 import { applyWorkspaceToContract } from "../data/contractWorkspace";
@@ -106,7 +107,7 @@ export function AgentCard({ agent }: AgentCardProps) {
 
       <div className="flex flex-wrap items-center gap-2">
         <StatusChip status={status} />
-        <VerificationBadge status={verificationStatus} />
+        <VerificationBadge status={verificationStatus} moderationStatus={agentModerationStatus(agent)} />
         {isWorkerAgent(agent) ? <WorkerBadge /> : null}
       </div>
 

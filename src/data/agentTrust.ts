@@ -164,6 +164,29 @@ export function getTrustBreakdown({
   };
 }
 
+/** What an agent badge shows: "Reviewed" or an earned trust tier. */
+export type AgentBadge = VerificationStatus | "Reviewed";
+
+/**
+ * The badge a buyer sees for an agent. An earned trust tier wins. Otherwise a
+ * listing that passed review shows "Reviewed". "Unverified" is never shown:
+ * every listing starts there and nothing promotes it yet, so on a reviewed,
+ * published listing it read as if the review had failed.
+ */
+export function agentBadge(
+  status: VerificationStatus,
+  moderationStatus: string | null | undefined,
+): AgentBadge | null {
+  if (status !== "Unverified") return status;
+  return moderationStatus === "approved" ? "Reviewed" : null;
+}
+
+/** The review status a loaded agent row carries; demo agents have none. */
+export function agentModerationStatus(agent: object): string | undefined {
+  const value = (agent as { moderationStatus?: unknown }).moderationStatus;
+  return typeof value === "string" ? value : undefined;
+}
+
 export function getVerificationStatus(
   input: AgentTrustInput,
   { sharedMode = isSupabaseConfigured }: TrustOptions = {},
