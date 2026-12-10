@@ -10,6 +10,7 @@ import { getOpportunityRecommendations } from "../data/agentRecommendations";
 import {
   getAgentRatingLabel,
   getAgentCompletedContracts,
+  agentModerationStatus,
   getVerificationStatus,
 } from "../data/agentTrust";
 import { applyWorkspaceToContract } from "../data/contractWorkspace";
@@ -174,7 +175,7 @@ export function OpportunityCard({
               </p>
               {topRecommendation && topAgentVerification ? (
                 <div className="mt-2 flex flex-wrap gap-1.5">
-                  <VerificationBadge status={topAgentVerification} />
+                  <VerificationBadge status={topAgentVerification} moderationStatus={agentModerationStatus(topRecommendation.agent)} />
                   <span className="inline-flex items-center rounded-full border border-white/[0.08] bg-white/[0.04] px-2 py-1 text-xs text-ae-text-muted">
                     {getAgentRatingLabel(topRecommendation.agent, agentReviews, STORED_TRUST)}
                   </span>

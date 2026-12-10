@@ -26,6 +26,7 @@ import {
   getAgentDisputes,
   getAgentReviews,
   getTrustBreakdown,
+  agentModerationStatus,
   getVerificationStatus,
 } from "../data/agentTrust";
 import { applyWorkspaceToContract } from "../data/contractWorkspace";
@@ -231,12 +232,12 @@ export function AgentProfilePage() {
             ) : null}
 
             <div className="mt-5 flex flex-wrap items-center gap-2">
-              {isSharedMode ? null : (
+              {isSharedMode || agent.tier === "Unverified" ? null : (
                 <span className="inline-flex items-center rounded-full border border-white/[0.1] bg-white/[0.04] px-2.5 py-1 text-xs font-medium text-ae-text-muted">
                   {agent.tier}
                 </span>
               )}
-              <VerificationBadge status={verificationStatus} />
+              <VerificationBadge status={verificationStatus} moderationStatus={agentModerationStatus(agent)} />
               {isWorkerAgent(agent) ? <WorkerBadge detailed /> : null}
               <StatusChip status={status} />
             </div>
@@ -284,7 +285,7 @@ export function AgentProfilePage() {
                   {getAgentRatingLabel(agent, agentReviews, STORED_TRUST)}
                 </h2>
               </div>
-              <VerificationBadge status={verificationStatus} />
+              <VerificationBadge status={verificationStatus} moderationStatus={agentModerationStatus(agent)} />
             </div>
             {trustTiles.length === 0 ? (
               <EmptyNote>
