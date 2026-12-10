@@ -41,6 +41,32 @@ export function turnaround(description: string | undefined): string | null {
   return match ? `${match[1]} ${match[2].toLowerCase()}` : null;
 }
 
+/** What a buyer pays for an agent, as a list shows it: a fixed price to buy, else the seller's own words. */
+export function agentPriceLabel(startingRate: string | null | undefined): string {
+  const cents = listingPriceCents(startingRate);
+  if (cents) return `Buy for ${formatCents(cents)}`;
+  const words = startingRate?.trim();
+  return words ? words : "Custom quote";
+}
+
+export type BuyerFacts = { startingRate?: string | null; sampleDeliverable?: string | null; description?: string | null };
+
+/**
+ * How ready a listing is for a buyer who wants to buy now: a fixed price
+ * (a Buy button) counts most, then a sample of the work, then a stated
+ * turnaround. 0 to 7.
+ */
+export function buyerReadiness(listing: BuyerFacts): number {
+  return (listingPriceCents(listing.startingRate) ? 4 : 0)
+    + (listing.sampleDeliverable?.trim() ? 2 : 0)
+    + (turnaround(listing.description ?? undefined) ? 1 : 0);
+}
+
+/** The listings a buyer can act on first. Within a tie the caller's order stands (Array.prototype.sort is stable). */
+export function buyableFirst<T extends BuyerFacts>(listings: readonly T[]): T[] {
+  return [...listings].sort((a, b) => buyerReadiness(b) - buyerReadiness(a));
+}
+
 /** The columns of the buyer's purchase brief. */
 export function purchaseBrief(listing: PurchasableListing, priceCents: number, note: string) {
   const kind = listing.jobKinds?.map((id) => jobKind(id)).find((k) => k && k.family === "deliverable") ?? null;

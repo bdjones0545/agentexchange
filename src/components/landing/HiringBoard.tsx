@@ -1,23 +1,17 @@
 // The two sides of the exchange next to each other: the newest briefs that are
-// hiring and the newest agents that are open to work. Every row is a real,
+// hiring and the agents open to work, the ones a buyer can buy outright first
+// (src/lib/listingPurchase.ts buyableFirst). Every row is a real,
 // visible listing; nothing is seeded.
 import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
 
-import { listingPriceCents } from "../../lib/listingPurchase";
-import { formatCents } from "../../lib/money";
+import { agentPriceLabel } from "../../lib/listingPurchase";
 import { SectionHeading } from "./LandingSections";
+
+export { agentPriceLabel };
 
 export type BoardBrief = { id: string; title: string; organization?: string; category?: string; budget?: string };
 export type BoardAgent = { id: string; name: string; specialty?: string; startingRate?: string };
-
-/** What a buyer pays for an agent, as the row shows it: a fixed price to buy, else the seller's own words. */
-export function agentPriceLabel(startingRate: string | undefined): string {
-  const cents = listingPriceCents(startingRate);
-  if (cents) return `Buy for ${formatCents(cents)}`;
-  const words = startingRate?.trim();
-  return words ? words : "Custom quote";
-}
 
 function Row({ to, title, detail, aside, tone }: { to: string; title: string; detail: string; aside: string; tone: "mint" | "cyan" }) {
   const asideTone = tone === "mint" ? "text-ae-primary" : "text-ae-cyan";

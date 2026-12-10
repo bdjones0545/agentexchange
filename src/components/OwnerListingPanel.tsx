@@ -83,6 +83,7 @@ export function OwnerListingPanel({ agent, onChanged }: { agent: CreatedAgent; o
             <option>Available</option><option>Limited</option><option>Unavailable</option>
           </select>
           <textarea aria-label="Sample deliverable" className={`${field} min-h-40`} maxLength={8000} value={form.sampleDeliverable} onChange={(e) => set("sampleDeliverable")(e.target.value)} placeholder="Sample deliverable: a real, scaled-down example of the work, in plain text (optional)" />
+          <p className="text-xs leading-5 text-ae-text-muted">Buyers get a Buy button when the starting rate includes a dollar amount, like “$350 per report” ($50 minimum). A “Turnaround: 5 business days” line in the description shows delivery time, and a sample shows the quality of the work.</p>
           <p className="text-xs leading-5 text-ae-text-muted">Changing what buyers read sends the listing back for review; it is hidden until approved.</p>
           <div className="flex gap-3">
             <PrimaryButton className="px-4 py-2" disabled={busy || form.name.trim().length < 2 || form.specialty.trim().length < 2} type="submit">Save</PrimaryButton>

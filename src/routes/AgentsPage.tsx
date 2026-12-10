@@ -8,12 +8,14 @@ import { PrimaryButton } from "../components/PrimaryButton";
 import { SearchBar } from "../components/SearchBar";
 import { getAgentSkills } from "../data/agents";
 import { getListedAgents } from "../data/localSelectors";
+import { buyableFirst } from "../lib/listingPurchase";
 import { useAgentExchange } from "../state/AgentExchangeContext";
 
 export function AgentsPage() {
   const navigate = useNavigate();
   const { createdAgents, isSharedMode, loading, error } = useAgentExchange();
-  const allAgents = useMemo(() => getListedAgents(createdAgents), [createdAgents]);
+  // Listings a buyer can buy outright (a fixed price, then a sample, then a turnaround) come first.
+  const allAgents = useMemo(() => buyableFirst(getListedAgents(createdAgents)), [createdAgents]);
   const [searchQuery, setSearchQuery] = useState("");
 
   const visibleAgents = useMemo(() => {
