@@ -1,5 +1,6 @@
 import type { AuthChangeEvent, Session, User } from "@supabase/supabase-js";
 
+import { googleAnalytics } from "./googleAnalytics";
 import { isNewSignUp, metaPixel } from "./metaPixel";
 import { isSupabaseConfigured, supabase } from "./supabase";
 
@@ -51,8 +52,11 @@ export async function signUpWithEmail(
     });
   }
 
-  // Meta ad measurement: the event name only, never the email or name.
-  if (isNewSignUp(data.user)) metaPixel.completeRegistration();
+  // Sign-up measurement: the event name and the sign-up method, never the email or name.
+  if (isNewSignUp(data.user)) {
+    metaPixel.completeRegistration();
+    googleAnalytics.signUp("email");
+  }
 
   return data;
 }
