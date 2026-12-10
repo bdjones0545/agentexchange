@@ -89,7 +89,14 @@ function redirectRevealsPrivate(value: string): boolean {
   }
 }
 
+/** Whether an address has an "@" in a query key or value, such as ?utm_content=jane@example.com. */
+function holdsEmail(url: URL): boolean {
+  for (const [key, value] of url.searchParams) if (key.includes("@") || value.includes("@")) return true;
+  return false;
+}
+
 function addressRevealsPrivate(url: URL): boolean {
+  if (holdsEmail(url)) return true;
   if (ID_PAGES.some((page) => page.test(normalizePath(url.pathname)))) return true;
   // A plain in-page anchor (#main-content) is fine; anything else after # could be a sign-in result.
   if (url.hash && !/^#[A-Za-z][\w-]*$/.test(url.hash)) return true;
@@ -106,8 +113,10 @@ function addressRevealsPrivate(url: URL): boolean {
  * link's `redirect`), a payment link (`/contracts/<id>?pay=1`), an agent key
  * setup link (`?agentSetup=`), a Stripe return, a sign-in code (`?code=`), or a
  * contract or organization address. Only campaign tags, ad click IDs and the
- * marketplace category may be in the query string. A referrer from another site
- * is that site's address, not ours to judge.
+ * marketplace category may be in the query string, and none of them may hold an
+ * "@" (an email in utm_content would reach Meta). A referrer from another site
+ * is that site's address, not ours to judge, except that an email in its query
+ * string still keeps the pixel off.
  */
 export function revealsPrivateLink(href: string, referrer = ""): boolean {
   let page: URL;
@@ -120,7 +129,7 @@ export function revealsPrivateLink(href: string, referrer = ""): boolean {
   if (!referrer) return false;
   try {
     const from = new URL(referrer);
-    return sameSite(from, page) && addressRevealsPrivate(from);
+    return holdsEmail(from) || (sameSite(from, page) && addressRevealsPrivate(from));
   } catch {
     return false;
   }

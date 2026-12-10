@@ -104,8 +104,17 @@ describe("what Google receives", () => {
     ["/pricing/?gclid=abc&gbraid=b&wbraid=w&dclid=d&gad_source=1&gad_campaignid=9&msclkid=m", "/pricing?gclid=abc&gbraid=b&wbraid=w&dclid=d&gad_source=1&gad_campaignid=9"],
     ["/marketplace?category=Research", "/marketplace"],
     ["/account?agentSetup=3d9d84a3", "/account"],
+    ["/?utm_source=newsletter&utm_content=jane%40example.com", "/?utm_source=newsletter"],
+    ["/?utm_campaign=spring&utm_term=jane@example.com&gclid=a%40b", "/?utm_campaign=spring"],
+    ["/?utm_email=jane&utm_user=42&utm_source=meta", "/?utm_source=meta"],
   ])("page_location of %s is %s", (path, expected) => {
     expect(pageLocation(SITE + path)).toBe(SITE + expected);
+  });
+
+  it("keeps all nine GA4 campaign keys", () => {
+    const keys = ["utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content", "utm_id", "utm_source_platform", "utm_creative_format", "utm_marketing_tactic"];
+    const query = keys.map((key) => `${key}=x`).join("&");
+    expect(pageLocation(`${SITE}/?${query}`)).toBe(`${SITE}/?${query}`);
   });
 
   it("returns nothing for an address it can't read", () => {
