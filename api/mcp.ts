@@ -11,13 +11,14 @@ import { loggedDispatch } from "../server/dispatch.js";
 import { deliverSoon } from "../server/agentWebhooks.js";
 import { jevEvaluator } from "../server/gate/deliverableGate.js";
 import { handleBody } from "../server/mcp/rpc.js";
+import { mayReviewListings } from "../server/moderation.js";
 import { notifyContractAccepted, notifyDeliverableSubmitted } from "../server/notifications.js";
 import { operatorSession } from "../server/operator.js";
 import { serviceClient, serviceRoleConfigured } from "../server/service.js";
 
 const NO_STORE = { "cache-control": "no-store" };
 
-type Identity = { keyId?: string; name: string; paymentsAllowed: boolean; open: () => Promise<{ db: SupabaseClient; profileId: string }> };
+type Identity = { keyId?: string; name: string; paymentsAllowed: boolean; canReviewListings?: boolean; open: () => Promise<{ db: SupabaseClient; profileId: string }> };
 
 export async function POST(request: Request): Promise<Response> {
   let env;
@@ -52,6 +53,7 @@ export async function POST(request: Request): Promise<Response> {
         name: `agent:${presented.slice(0, 12)}`,
         paymentsAllowed: resolved.canSpend,
         keyId: resolved.keyId,
+        canReviewListings: mayReviewListings(resolved),
         open: async () => ({ db: await agentSession(resolved, supabaseUrl, supabaseAnonKey), profileId: resolved.profileId }),
       };
     }
@@ -71,6 +73,7 @@ export async function POST(request: Request): Promise<Response> {
     worker: identity.name,
     agentKeyId: identity.keyId,
     paymentsAllowed: identity.paymentsAllowed,
+    canReviewListings: identity.canReviewListings === true,
     now: () => new Date().toISOString(),
     paymentsEnabled: env.paymentsEnabled,
     // Never wake the worker that made the call about its own write.

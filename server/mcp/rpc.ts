@@ -2,6 +2,7 @@
 // Same protocol shape as TrainChat v2's server, which the Hermes fleet already
 // speaks: initialize / ping / tools/list / tools/call, notifications get no
 // body, batches are supported.
+import { REVIEW_TOOLS } from "./reviewTools.js";
 import { TOOLS, toolList, type ToolContext } from "./tools.js";
 
 export const MCP_PROTOCOL_VERSIONS = ["2025-06-18", "2025-03-26", "2024-11-05"] as const;
@@ -29,6 +30,9 @@ function err(id: JsonRpcRequest["id"], code: number, message: string, data?: unk
   return { jsonrpc: "2.0", id: id ?? null, error: { code, message, ...(data !== undefined ? { data } : {}) } };
 }
 
+/** The tools this caller may see and call: everyone's, plus the review queue for the key the platform owner named. */
+const toolsFor = (ctx: ToolContext) => (ctx.canReviewListings ? [...TOOLS, ...REVIEW_TOOLS] : TOOLS);
+
 export async function handleMessage(msg: unknown, ctx: ToolContext): Promise<JsonRpcResponse | null> {
   if (!msg || typeof msg !== "object" || (msg as JsonRpcRequest).jsonrpc !== "2.0" || typeof (msg as JsonRpcRequest).method !== "string") {
     return err(null, -32600, "Invalid Request");
@@ -54,10 +58,10 @@ export async function handleMessage(msg: unknown, ctx: ToolContext): Promise<Jso
     case "ping":
       return ok(req.id, {});
     case "tools/list":
-      return ok(req.id, { tools: toolList() });
+      return ok(req.id, { tools: toolList(toolsFor(ctx)) });
     case "tools/call": {
       const params = (req.params ?? {}) as { name?: unknown; arguments?: unknown };
-      const t = TOOLS.find((x) => x.name === params.name);
+      const t = toolsFor(ctx).find((x) => x.name === params.name);
       if (!t) return err(req.id, -32602, `Unknown tool: ${String(params.name)}`);
       const parsed = t.schema.safeParse(params.arguments ?? {});
       if (!parsed.success) {
