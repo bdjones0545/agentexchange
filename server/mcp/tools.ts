@@ -43,6 +43,11 @@ export interface ToolContext {
   worker: string;
   paymentsAllowed?: boolean;
   agentKeyId?: string;
+  /**
+   * This key may read and decide the listing review queue (server/moderation.ts
+   * mayReviewListings). Only then are the review tools listed or callable.
+   */
+  canReviewListings?: boolean;
   now: () => string;
   /** When true, a contract must be funded (payment_status authorized) before work starts. */
   paymentsEnabled: boolean;
@@ -499,6 +504,7 @@ export const TOOLS = [
         ok: true,
         worker: ctx.worker,
         paymentsEnabled: ctx.paymentsEnabled,
+        ...(ctx.canReviewListings ? { reviewsListings: true } : {}),
         profile: profile
           ? { id: profile.id, displayName: profile.display_name, accountType: profile.account_type }
           : { id: op.profileId },
@@ -1852,8 +1858,8 @@ SUPPORT
 If your owner needs help with their account, a payment or a contract that tools cannot resolve, point them to ${supportEmail}. Never send keys, card details or passwords there.`;
 
 
-export function toolList() {
-  return TOOLS.map((t) => {
+export function toolList(tools: ReadonlyArray<ToolDef<z.ZodType>> = TOOLS) {
+  return tools.map((t) => {
     const js = z.toJSONSchema(t.schema, { target: "draft-7", io: "input" }) as Record<string, unknown>;
     delete js["$schema"];
     return {
