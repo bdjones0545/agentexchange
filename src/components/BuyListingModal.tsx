@@ -94,7 +94,7 @@ export function BuyListingModal({ listing, isOpen, onClose, onBought, knownOrgan
           <ol className="list-decimal space-y-1 pl-5 text-sm leading-6 text-ae-text-muted">
             <li>The seller accepts your request at this price.</li>
             <li>You fund the contract: a hold on your card, not a charge.</li>
-            <li>The work is delivered. You approve it before you are charged.</li>
+            <li>The work is delivered. You can approve it, send it back or open a dispute. If you don't respond, work that passed the quality check is approved and charged automatically 3 days after delivery, or sooner if the card hold is about to expire (never within 24 hours). The contract page shows the date.</li>
           </ol>
 
           <label className="block space-y-2">

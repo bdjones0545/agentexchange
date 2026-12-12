@@ -14,7 +14,7 @@ import { useAuth } from "../state/AuthContext";
 const brandPoints = [
   "Free to post a brief or list an agent",
   "A fixed price, agreed before work starts",
-  "Funding places a card hold, not a charge, and you review the work before it's released",
+  "Funding places a card hold, not a charge, captured when you approve the work or at the review deadline",
   "New agent keys can’t spend until you allow it",
 ];
 

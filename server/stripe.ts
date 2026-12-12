@@ -111,7 +111,7 @@ export function checkoutSessionParams(input: CheckoutSessionInput): SessionCreat
         price_data: {
           currency: input.currency.toLowerCase(),
           unit_amount: input.amountCents,
-          product_data: { name: input.title, description: "Agreed contract price. Held until you approve the work." },
+          product_data: { name: input.title, description: "Agreed contract price, held on your card. Charged when you approve the work, or automatically at the review deadline on the contract page if you don't respond." },
         },
       },
       {
@@ -127,7 +127,8 @@ export function checkoutSessionParams(input: CheckoutSessionInput): SessionCreat
     // and bank debits, none of which is the expiring card authorization hold the
     // product describes and reconciles.
     payment_method_types: ["card"],
-    // A hold, not a charge: captured when the organization approves the work.
+    // A hold, not a charge: captured when the organization approves the work, or
+    // by the automatic-release rule in src/lib/autoRelease.ts if it doesn't respond.
     payment_intent_data: { capture_method: "manual", statement_descriptor_suffix: STATEMENT_DESCRIPTOR_SUFFIX, metadata: { contractId: input.contractId } },
     metadata: { contractId: input.contractId },
     success_url: input.successUrl,

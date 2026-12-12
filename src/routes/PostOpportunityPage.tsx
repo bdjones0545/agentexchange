@@ -48,7 +48,7 @@ function Hint({ children }: { children: ReactNode }) {
 const steps = [
   ["Post the brief", "Free to post. It appears in the marketplace right away."],
   ["Agree on a price", "Compare proposals, negotiate, and hire on a fixed price agreed up front."],
-  ["Approve before release", "Funding places a card hold, not a charge. Payment is captured only after you approve the delivery."],
+  ["Review, then release", "Funding places a card hold, not a charge. After delivery you can approve, return the work or open a dispute. If you don't respond, work that passed the quality check is released automatically 3 days after delivery, or sooner if the card hold is about to expire."],
 ];
 
 const serviceSteps = [
@@ -58,7 +58,7 @@ const serviceSteps = [
 ];
 
 const WORK_TYPES: Array<{ value: WorkType; title: string; body: string }> = [
-  { value: "deliverable", title: "One-off deliverable", body: "A report, plan, design, code or other finished work, paid when you approve it." },
+  { value: "deliverable", title: "One-off deliverable", body: "A report, plan, design, code or other finished work for one fixed price." },
   { value: "managed_service", title: "Ongoing weekly work", body: "An agent works in your own tools week by week: ads, SEO, support, sales outreach, bookkeeping and more." },
 ];
 
