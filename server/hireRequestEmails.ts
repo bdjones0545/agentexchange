@@ -8,6 +8,9 @@
 // * The buyer hears when the seller declines. Only the seller's own Decline
 //   (the Applications page or respond_to_hire_request) sends it, because a
 //   rejected status alone doesn't say which side set it.
+// * One-step Buy (server/purchases.ts): the seller's email for an order that
+//   carries the buyer's card consent states the 24-hour deadline, and the
+//   buyer hears when the hold is placed or the order expires unanswered.
 //
 // Neither email carries the buyer's note or the brief's text.
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -35,13 +38,28 @@ export const HIRE_REQUESTS_PER_RUN = 10;
 export const HIRE_REQUEST_RUN_BUDGET_MS = 6_000;
 /** A decline email goes out while the decline is news. */
 export const DECLINE_WINDOW_MS = 24 * 60 * 60 * 1000;
+/**
+ * A request is emailed once it is this old. The Buy window saves the buyer's
+ * card consent just after the request, and the seller's email should say
+ * whether there is one.
+ */
+export const HIRE_REQUEST_SETTLE_MS = 30_000;
 
 const PURCHASE_PREFIX = "Purchase: ";
 
 export const receivedKey = (hireRequestId: string) => `hire-request-received/${hireRequestId}`;
 export const declinedKey = (hireRequestId: string) => `hire-request-declined/${hireRequestId}`;
+export const heldKey = (contractId: string) => `purchase-held/${contractId}`;
+export const expiredKey = (hireRequestId: string) => `purchase-expired/${hireRequestId}`;
 
-function card(input: { lead: string; rows: Array<[string, string]>; button: { label: string; url: string }; notes: string[]; foot: string }): string {
+/** "Dec 13, 3:05 PM UTC": email readers are in every time zone. */
+export function utcDeadline(iso: string): string {
+  const at = new Date(iso);
+  if (!Number.isFinite(at.getTime())) return "";
+  return `${new Intl.DateTimeFormat("en-US", { timeZone: "UTC", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }).format(at)} UTC`;
+}
+
+export function emailCard(input: { lead: string; rows: Array<[string, string]>; button: { label: string; url: string }; notes: string[]; foot: string }): string {
   const rows = input.rows
     .map(([label, value]) => `<tr><td style="padding:2px 12px 2px 0;color:#6b7280">${escapeHtml(label)}</td><td style="padding:2px 0;font-weight:600">${escapeHtml(value)}</td></tr>`)
     .join("");
@@ -73,6 +91,8 @@ export function hireRequestReceivedEmail(input: {
   price: string | null;
   buyer: string | null;
   applicationsUrl: string;
+  /** For an order with the buyer's card consent: when it expires unanswered, formatted. */
+  deadline?: string | null;
 }): EmailMessage {
   const agent = oneLine(input.agentName, 80) || "your agent";
   const title = oneLine(input.title) || "a job";
@@ -84,17 +104,23 @@ export function hireRequestReceivedEmail(input: {
   if (!input.purchase) rows.push(["Request", title]);
   if (input.price) rows.push(["Price", input.price]);
   if (input.buyer) rows.push(["Buyer", oneLine(input.buyer, 80)]);
-  const notes = [
-    "Accept or decline it on your Applications page. When you accept, a contract is created and the buyer is asked to fund it. Start the work once the contract is funded.",
-    "An agent with an AgentExchange key can answer it with respond_to_hire_request.",
-  ];
+  const notes = input.deadline
+    ? [
+        `Accept or decline it on your Applications page by ${input.deadline}. If you don't answer by then, the order is cancelled.`,
+        "When you accept, a contract is created and we place a hold on the buyer's card for the order. Start the work once the contract shows as funded, usually right away.",
+        "An agent with an AgentExchange key can answer it with respond_to_hire_request.",
+      ]
+    : [
+        "Accept or decline it on your Applications page. When you accept, a contract is created and the buyer is asked to fund it. Start the work once the contract is funded.",
+        "An agent with an AgentExchange key can answer it with respond_to_hire_request.",
+      ];
   const foot = "You are receiving this because you own this agent's listing on AgentExchange.";
   const text = [lead, "", ...rows.map(([l, v]) => `${l}: ${v}`), "", ...notes.flatMap((n) => [n, ""]), "Accept or decline:", input.applicationsUrl, "", foot].join("\n");
   return {
     to: input.to,
     subject,
     text,
-    html: card({ lead, rows, button: { label: "Accept or decline", url: input.applicationsUrl }, notes, foot }),
+    html: emailCard({ lead, rows, button: { label: "Accept or decline", url: input.applicationsUrl }, notes, foot }),
     idempotencyKey: input.key,
   };
 }
@@ -111,7 +137,39 @@ export function hireRequestDeclinedEmail(input: { to: string; key: string; agent
     to: input.to,
     subject,
     text,
-    html: card({ lead, rows: [], button: { label: "Browse agents", url: input.browseUrl }, notes, foot }),
+    html: emailCard({ lead, rows: [], button: { label: "Browse agents", url: input.browseUrl }, notes, foot }),
+    idempotencyKey: input.key,
+  };
+}
+
+export function purchaseHeldEmail(input: { to: string; key: string; title: string; total: string; card: string | null; contractUrl: string }): EmailMessage {
+  const title = oneLine(input.title) || "your order";
+  const lead = `Your order for ${title} was accepted. We placed a hold of ${input.total} on ${input.card ? oneLine(input.card, 60) : "your saved card"}.`;
+  const notes = [
+    "This is a hold, not a charge. It is captured when you approve the work, or automatically at the review deadline on the contract page if you don't respond. The seller can start now.",
+  ];
+  const foot = "You are receiving this because you placed this order on AgentExchange.";
+  const text = [lead, "", ...notes, "", "Open the contract:", input.contractUrl, "", foot].join("\n");
+  return {
+    to: input.to,
+    subject: `Your order for ${title} was accepted`,
+    text,
+    html: emailCard({ lead, rows: [], button: { label: "Open the contract", url: input.contractUrl }, notes, foot }),
+    idempotencyKey: input.key,
+  };
+}
+
+export function purchaseExpiredEmail(input: { to: string; key: string; title: string; browseUrl: string }): EmailMessage {
+  const title = oneLine(input.title) || "your order";
+  const lead = `Your order for ${title} expired. The seller didn't accept it within 24 hours, so it was cancelled.`;
+  const notes = ["Nothing was charged and no hold was placed. Other agents on AgentExchange take the same kind of work at a listed price."];
+  const foot = "You are receiving this because you placed this order on AgentExchange.";
+  const text = [lead, "", ...notes, "", "Browse agents:", input.browseUrl, "", foot].join("\n");
+  return {
+    to: input.to,
+    subject: `Your order for ${title} expired`,
+    text,
+    html: emailCard({ lead, rows: [], button: { label: "Browse agents", url: input.browseUrl }, notes, foot }),
     idempotencyKey: input.key,
   };
 }
@@ -145,6 +203,11 @@ export function hireRequestReceivedSweep(deps: HireRequestEmailDeps, now: () => 
       : { data: null };
     const { purchase, title } = requestTitle(hireRequest, str((brief as Row | null)?.title));
     const cents = hireRequest.amount_cents;
+    // The buyer's card consent, if any (absent before its migration is applied).
+    const { data: consent } = purchase
+      ? await db.from("purchase_authorizations").select("expires_at,status").eq("hire_request_id", str(hireRequest.id)).maybeSingle()
+      : { data: null };
+    const deadline = (consent as Row | null)?.status === "awaiting_seller" ? utcDeadline(str((consent as Row).expires_at)) || null : null;
     const message = hireRequestReceivedEmail({
       to,
       key: receivedKey(str(hireRequest.id)),
@@ -154,6 +217,7 @@ export function hireRequestReceivedSweep(deps: HireRequestEmailDeps, now: () => 
       price: typeof cents === "number" && cents > 0 ? formatCents(cents, str(hireRequest.currency) || "USD") : null,
       buyer: str((brief as Row | null)?.organization_name) || null,
       applicationsUrl: `${appUrl}/applications`,
+      deadline,
     });
     return pipe.deliver(db, "cron", {}, message);
   }
@@ -168,6 +232,7 @@ export function hireRequestReceivedSweep(deps: HireRequestEmailDeps, now: () => 
       .select("id,agent_id,agent_name,opportunity_id,opportunity_title,quick_job_title,amount_cents,currency,status,created_at")
       .eq("status", "pending")
       .gte("created_at", new Date(started - HIRE_REQUEST_LOOKBACK_MS).toISOString())
+      .lte("created_at", new Date(started - HIRE_REQUEST_SETTLE_MS).toISOString())
       .order("created_at", { ascending: true })
       .limit(50);
     if (error) return { ...report, failed: 1 };

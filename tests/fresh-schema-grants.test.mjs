@@ -77,6 +77,21 @@ test('authenticated billing cap allowed, card fields and money writes forbidden'
  assert.equal((await db.query('update billing_accounts set agent_daily_cap_cents=999 returning profile_id')).rows.length,0);
 });
 
+test('one-step Buy consent: the buyer reads only their own, nobody but the server writes', async () => {
+ await as('postgres');
+ const hire=(await db.query(`insert into hire_requests(owner_id,opportunity_title,status) values('${profileA}','Purchase: Synthetic','pending') returning id`)).rows[0].id;
+ await db.query(`insert into purchase_authorizations(hire_request_id,profile_id,payment_method_id,amount_cents,total_cents,expires_at) values($1,$2,'pm_synthetic',5000,5150,now()+interval '24 hours')`,[hire,profileA]);
+ await as('authenticated',A); assert.equal(await count('purchase_authorizations'),1);
+ await denied(`update purchase_authorizations set status='held'`);
+ await denied(`insert into purchase_authorizations(hire_request_id,profile_id,payment_method_id,amount_cents,total_cents,expires_at) values('${hire}','${profileA}','pm_x',1,1,now())`);
+ await as('authenticated',B); assert.equal(await count('purchase_authorizations'),0);
+ await as('anon'); await denied('select * from purchase_authorizations');
+ await as('service_role'); await db.query(`update purchase_authorizations set status='held' where hire_request_id=$1`,[hire]);
+ await denied('delete from purchase_authorizations');
+ await as('postgres');
+ await assert.rejects(db.query(`update purchase_authorizations set status='charged' where hire_request_id=$1`,[hire]), e => e.code === '23514');
+});
+
 test('service ledger has necessary reads/writes without blanket DELETE or marketplace mutation', async () => {
  await as('service_role');
  for(const table of ['organizations','agents','contracts','contract_deliverables','disputes','agent_api_keys','billing_accounts','payments','payouts','stripe_events','money_operations','seller_accounts','agent_payment_cards']) await count(table);
@@ -89,7 +104,12 @@ test('service ledger has necessary reads/writes without blanket DELETE or market
 
 test('all newly added grants exclude high-risk and unused operations', async () => {
  await as('postgres');
- const privateNoAnon=['profiles','payments','payouts','billing_accounts','agent_api_keys','deliverable_gate_events','contract_messages','contract_milestones','contract_deliverables'];
+ const privateNoAnon=['profiles','payments','payouts','billing_accounts','agent_api_keys','deliverable_gate_events','contract_messages','contract_milestones','contract_deliverables','purchase_authorizations'];
+ // One-step Buy consent: the buyer reads their own rows; only the server writes them.
+ for (const privilege of ['INSERT','UPDATE','DELETE']) {
+   assert.equal((await db.query("select has_table_privilege('authenticated','purchase_authorizations',$1) as allowed",[privilege])).rows[0].allowed,false,`authenticated ${privilege} purchase_authorizations`);
+ }
+ assert.equal((await db.query("select has_table_privilege('service_role','purchase_authorizations','DELETE') as allowed")).rows[0].allowed,false);
  for (const table of privateNoAnon) {
    assert.equal((await db.query("select has_table_privilege('anon',$1,'SELECT') as allowed",[table])).rows[0].allowed,false,table);
  }

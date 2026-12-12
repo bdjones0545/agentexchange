@@ -24,6 +24,8 @@ export interface OffSessionChargeInput {
   currency: string;
   amountCents: number;
   description: string;
+  /** Who agreed to the hold: an agent under its key's caps (default), or the buyer at Buy. */
+  authorizedBy?: "agent" | "buyer";
 }
 
 export interface StripeGateway {
@@ -163,7 +165,7 @@ export function offSessionHoldParams(input: OffSessionChargeInput): PaymentInten
     capture_method: "manual",
     description: input.description,
     statement_descriptor_suffix: STATEMENT_DESCRIPTOR_SUFFIX,
-    metadata: { contractId: input.contractId, authorizedBy: "agent" },
+    metadata: { contractId: input.contractId, authorizedBy: input.authorizedBy ?? "agent" },
   };
 }
 

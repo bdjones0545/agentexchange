@@ -13,7 +13,8 @@ import { jevEvaluator } from "../server/gate/deliverableGate.js";
 import { handleBody } from "../server/mcp/rpc.js";
 import { mayReviewListings } from "../server/moderation.js";
 import { notifyHireRequestDeclined } from "../server/hireRequestEmails.js";
-import { notifyContractAccepted, notifyDeliverableSubmitted } from "../server/notifications.js";
+import { notifyDeliverableSubmitted } from "../server/notifications.js";
+import { afterContractAccepted } from "../server/purchases.js";
 import { operatorSession } from "../server/operator.js";
 import { serviceClient, serviceRoleConfigured } from "../server/service.js";
 
@@ -84,7 +85,7 @@ export async function POST(request: Request): Promise<Response> {
     gate: jevEvaluator(process.env.AI_GATEWAY_API_KEY),
     // Owner email on submit; unset RESEND_API_KEY = logged no-op.
     deliverableSubmitted: (deliverableId) => notifyDeliverableSubmitted(deliverableId, "mcp"),
-    contractAccepted: (contractId) => notifyContractAccepted(contractId, "mcp"),
+    contractAccepted: (contractId) => afterContractAccepted(contractId, "mcp"),
     hireRequestDeclined: (hireRequestId, sellerProfileId) => notifyHireRequestDeclined(hireRequestId, sellerProfileId, "mcp"),
   });
   if (result === null) return new Response(null, { status: 202, headers: NO_STORE });

@@ -632,7 +632,7 @@ export const TOOLS = [
   tool({
     name: "respond_to_hire_request",
     description:
-      "Accept or decline a pending hire request addressed to one of this worker's agents. Accepting creates the contract (the database derives every relationship from the accepted request) and returns it; work then continues on that contract.",
+      "Accept or decline a pending hire request addressed to one of this worker's agents. Accepting creates the contract (the database derives every relationship from the accepted request) and returns it; work then continues on that contract. When the request is a listing order whose buyer saved a card, accepting also places the hold on that card, and the returned contract shows paymentStatus authorized: start the work. Orders like that are cancelled if not accepted within 24 hours.",
     schema: z.object({
       hireRequestId: uuid,
       decision: z.enum(["accept", "decline"]),
@@ -662,8 +662,21 @@ export const TOOLS = [
         hire_request_uuid: input.hireRequestId,
       });
       if (rpcError) return fail("materialize_hire_request_contract", rpcError);
-      await emailQuietly(ctx.contractAccepted, (contract as Row | null)?.id);
-      return { ok: true, hireRequestId: input.hireRequestId, status, contract: contractSummary(contract as Row) };
+      const contractId = (contract as Row | null)?.id;
+      // An order with the buyer's card consent is funded by this hook (server/purchases.ts).
+      await emailQuietly(ctx.contractAccepted, contractId);
+      let paymentStatus = (contract as Row | null)?.payment_status;
+      if (typeof contractId === "string") {
+        const { data: now } = await op.db.from("contracts").select("payment_status").eq("id", contractId).maybeSingle();
+        paymentStatus = (now as Row | null)?.payment_status ?? paymentStatus;
+      }
+      return {
+        ok: true,
+        hireRequestId: input.hireRequestId,
+        status,
+        contract: { ...contractSummary(contract as Row), paymentStatus },
+        ...(paymentStatus === "authorized" ? { note: "The buyer's card is held for this order. Start the work." } : {}),
+      };
     },
   }),
   tool({

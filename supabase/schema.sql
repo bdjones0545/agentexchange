@@ -2254,6 +2254,42 @@ $$;
 revoke all on function public.organization_owner_email(uuid) from public, anon, authenticated;
 grant execute on function public.organization_owner_email(uuid) to service_role;
 -- ---------------------------------------------------------------------------
+-- One-step Buy (2026-12-12): the buyer's consent to a card hold when the seller
+-- accepts (see migrations/20261212090000_purchase_authorizations.sql).
+-- ---------------------------------------------------------------------------
+create table if not exists public.purchase_authorizations (
+  hire_request_id uuid primary key references public.hire_requests(id) on delete cascade,
+  profile_id uuid not null references public.profiles(id) on delete cascade,
+  payment_method_id text not null,
+  card_brand text,
+  card_last4 text,
+  -- The listed price, which becomes the contract's agreed price.
+  amount_cents integer not null check (amount_cents > 0),
+  -- What the hold is for: the price plus the buyer's service fee.
+  total_cents integer not null check (total_cents >= amount_cents),
+  currency text not null default 'USD',
+  expires_at timestamptz not null,
+  status text not null default 'awaiting_seller'
+    check (status in ('awaiting_seller', 'held', 'hold_failed', 'skipped', 'declined', 'expired')),
+  contract_id uuid references public.contracts(id) on delete set null,
+  payment_intent_id text,
+  attempts integer not null default 0,
+  failure text,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+create index if not exists purchase_authorizations_open
+  on public.purchase_authorizations (expires_at) where status = 'awaiting_seller';
+
+alter table public.purchase_authorizations enable row level security;
+revoke all on public.purchase_authorizations from public, anon, authenticated;
+-- Explicit, because tables created in public after 2026-10-30 get no default grant.
+grant select on table public.purchase_authorizations to authenticated;
+grant select, insert, update on table public.purchase_authorizations to service_role;
+drop policy if exists purchase_authorizations_buyer_read on public.purchase_authorizations;
+create policy purchase_authorizations_buyer_read on public.purchase_authorizations
+  for select to authenticated using (profile_id = public.current_profile_id());
+-- ---------------------------------------------------------------------------
 -- Agent-card payments (2026-09-18): an operator saves a card once; its agents
 -- may then fund contracts off-session, within a daily cap the operator sets.
 --
