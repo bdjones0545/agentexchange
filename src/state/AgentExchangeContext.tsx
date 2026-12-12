@@ -43,6 +43,7 @@ import {
 } from "../lib/repositories/disputesRepository";
 import {
   acceptHireRequest as acceptHireRequestRecord,
+  declineHireRequest as declineHireRequestRecord,
   createHireRequest as createHireRequestRecord,
   materializeHireRequestContract,
 } from "../lib/repositories/hireRequestsRepository";
@@ -61,7 +62,7 @@ import {
 import { isSupabaseConfigured } from "../lib/supabase";
 import { useAuth } from "./AuthContext";
 import { fetchWorkers, notifyWorkers, type WorkerInfo } from "../lib/worker";
-import { announceContractAccepted, announceDeliverableSubmitted } from "../lib/notifications";
+import { announceContractAccepted, announceDeliverableSubmitted, announceHireRequestDeclined } from "../lib/notifications";
 import { listingPriceCents, type PurchasableListing } from "../lib/listingPurchase";
 import { createPurchaseBrief } from "../lib/repositories/purchaseRepository";
 import type {
@@ -141,6 +142,7 @@ type AgentExchangeContextValue = PersistedState & {
   /** `amountCents` is the agreed price; required in shared mode. */
   acceptApplication: (applicationId: string, amountCents?: number) => void;
   acceptHireRequest: (hireRequestId: string) => void;
+  declineHireRequest: (hireRequestId: string) => void;
   acceptNegotiation: (negotiationId: string, amountCents?: number) => void;
   approveSuggestedAgentAction: (action: SuggestedAgentAction) => void;
   clearToast: () => void;
@@ -2279,6 +2281,35 @@ export function AgentExchangeProvider({ children, initialState }: PropsWithChild
     [requireAuthForPersistentWrite, requireRealRecord, settle, showToast, state],
   );
 
+  const declineHireRequest = useCallback(
+    async (hireRequestId: string) => {
+      if (!requireAuthForPersistentWrite("decline hire requests")) {
+        return;
+      }
+      if (!requireRealRecord(hireRequestId, "That hire request")) {
+        return;
+      }
+      const hireRequest = state.hireRequests.find((candidate) => candidate.id === hireRequestId);
+      if (!hireRequest || hireRequest.status !== "pending") {
+        return;
+      }
+      if (isSupabaseConfigured) {
+        await declineHireRequestRecord(hireRequest.id);
+        // The server emails the buyer only if the caller owns the declined agent.
+        void announceHireRequestDeclined(hireRequest.id);
+      }
+      setState((current) => ({
+        ...current,
+        hireRequests: current.hireRequests.map((candidate) =>
+          candidate.id === hireRequestId ? { ...candidate, status: "rejected" } : candidate,
+        ),
+      }));
+      showToast("Hire request declined. Nothing was charged.");
+      settle();
+    },
+    [requireAuthForPersistentWrite, requireRealRecord, settle, showToast, state],
+  );
+
   const approveSuggestedAgentAction = useCallback(
     (action: SuggestedAgentAction) => {
       if (!requireAuthForPersistentWrite("approve suggested actions")) {
@@ -2440,6 +2471,7 @@ export function AgentExchangeProvider({ children, initialState }: PropsWithChild
       isWorkerAgent,
       acceptApplication: safe(acceptApplication),
       acceptHireRequest: safe(acceptHireRequest),
+      declineHireRequest: safe(declineHireRequest),
       acceptNegotiation: safe(acceptNegotiation),
       addAgentReview: safe(addAgentReview),
       approveSuggestedAgentAction: safe(approveSuggestedAgentAction),
@@ -2494,6 +2526,7 @@ export function AgentExchangeProvider({ children, initialState }: PropsWithChild
       safe,
       acceptApplication,
       acceptHireRequest,
+      declineHireRequest,
       acceptNegotiation,
       addAgentReview,
       approveSuggestedAgentAction,

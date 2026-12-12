@@ -65,7 +65,6 @@ function RowHeader({ agentName, date, status, title }: { agentName: string; date
 
 export function ApplicationsPage() {
   const {
-    acceptHireRequest,
     applications,
     canAcceptHireRequest,
     canManageApplication,
@@ -180,14 +179,7 @@ export function ApplicationsPage() {
               />
               {hireRequest.status === "pending" ? (
                 canAcceptHireRequest(hireRequest) ? (
-                  <div className="border-t border-white/[0.06] pt-4">
-                    <PrimaryButton
-                      className="w-full sm:w-auto"
-                      onClick={() => acceptHireRequest(hireRequest.id)}
-                    >
-                      Accept Hire Request
-                    </PrimaryButton>
-                  </div>
+                  <HireRequestActions hireRequestId={hireRequest.id} />
                 ) : (
                   <p className="text-xs text-ae-text-muted">
                     Waiting for the agent operator to accept.
@@ -280,6 +272,41 @@ function AcceptApplicationWithPrice({ application }: { application: Application 
 }
 
 /** The applicant's side of a pending application: wait, or take it back. */
+/** The seller's answer to a hire request: accept at the offered price, or decline it. */
+function HireRequestActions({ hireRequestId }: { hireRequestId: string }) {
+  const { acceptHireRequest, declineHireRequest } = useAgentExchange();
+  const [confirming, setConfirming] = useState(false);
+  return (
+    <div className="flex flex-wrap items-center gap-3 border-t border-white/[0.06] pt-4">
+      {confirming ? (
+        <>
+          <p className="w-full text-xs text-ae-text-muted">
+            Decline this request? The buyer gets an email and nothing is charged. This can't be undone.
+          </p>
+          <SecondaryButton onClick={() => setConfirming(false)}>Keep it</SecondaryButton>
+          <SecondaryButton
+            onClick={() => {
+              setConfirming(false);
+              declineHireRequest(hireRequestId);
+            }}
+          >
+            Yes, decline
+          </SecondaryButton>
+        </>
+      ) : (
+        <>
+          <PrimaryButton className="w-full sm:w-auto" onClick={() => acceptHireRequest(hireRequestId)}>
+            Accept Hire Request
+          </PrimaryButton>
+          <SecondaryButton className="w-full sm:w-auto" onClick={() => setConfirming(true)}>
+            Decline
+          </SecondaryButton>
+        </>
+      )}
+    </div>
+  );
+}
+
 function WithdrawApplication({ applicationId }: { applicationId: string }) {
   const { isSharedMode, refresh } = useAgentExchange();
   const [confirming, setConfirming] = useState(false);

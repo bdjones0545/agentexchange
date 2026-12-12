@@ -72,6 +72,12 @@ export interface ToolContext {
    * the notifier re-checks from stored state. Awaited; never fails the tool.
    */
   contractAccepted?: (contractId: string) => Promise<unknown>;
+  /**
+   * Tell the buyer the seller declined their hire request (server/hireRequestEmails.ts).
+   * sellerProfileId is the operator who declined; the notifier sends only when
+   * that is the agent's owner. Awaited; never fails the tool.
+   */
+  hireRequestDeclined?: (hireRequestId: string, sellerProfileId: string) => Promise<unknown>;
 }
 
 /** Run an owner-email hook without letting it fail or delay the tool's answer beyond its own timeout. */
@@ -644,7 +650,14 @@ export const TOOLS = [
         .maybeSingle();
       if (error) return fail("respond_to_hire_request", error);
       if (!updated) return { ok: false, error: "hire request not found, not pending, or not addressed to this worker" };
-      if (status !== "accepted") return { ok: true, hireRequestId: input.hireRequestId, status };
+      if (status !== "accepted") {
+        try {
+          await ctx.hireRequestDeclined?.(input.hireRequestId, op.profileId);
+        } catch {
+          // Email is best-effort; the decline already happened.
+        }
+        return { ok: true, hireRequestId: input.hireRequestId, status };
+      }
       const { data: contract, error: rpcError } = await op.db.rpc("materialize_hire_request_contract", {
         hire_request_uuid: input.hireRequestId,
       });

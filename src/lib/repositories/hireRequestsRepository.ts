@@ -73,6 +73,25 @@ export async function acceptHireRequest(hireRequestId: string) {
   }
 }
 
+/** The seller declines a pending request. Only a pending request changes; the database refuses anything else. */
+export async function declineHireRequest(hireRequestId: string) {
+  if (isSupabaseConfigured && supabase) {
+    const { data, error } = await supabase
+      .from("hire_requests")
+      .update({ status: "rejected" })
+      .eq("id", hireRequestId)
+      .eq("status", "pending")
+      .select("id")
+      .maybeSingle();
+    if (error) {
+      throw new Error(`Unable to decline hire request: ${getSupabaseErrorMessage(error)}`);
+    }
+    if (!data) {
+      throw new Error("This hire request is no longer pending.");
+    }
+  }
+}
+
 /**
  * Materializes the contract for an already-accepted hire request.
  *

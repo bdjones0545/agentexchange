@@ -98,7 +98,10 @@ export type SkipReason =
   | "stale"
   | "no_recipient"
   | "already_sent"
-  | "in_flight";
+  | "in_flight"
+  | "not_pending"
+  | "not_declined"
+  | "not_seller";
 
 export type Notice = { status: "sent"; key: string } | { status: "skipped"; reason: SkipReason } | { status: "failed"; reason: string };
 export type DeliverableNotice = Notice;
@@ -245,7 +248,9 @@ export type EmailKind =
   | "proposal_received"
   | "offer_received"
   | "listing_received"
-  | "deliverable_received";
+  | "deliverable_received"
+  | "hire_request_received"
+  | "hire_request_declined";
 
 const RECEIPT_LABEL = { event: "submission_receipt", off: "submission receipts" };
 
@@ -256,6 +261,8 @@ const EMAIL_LABEL: Record<EmailKind, { event: string; off: string }> = {
   offer_received: RECEIPT_LABEL,
   listing_received: RECEIPT_LABEL,
   deliverable_received: RECEIPT_LABEL,
+  hire_request_received: { event: "hire_request_email", off: "new-order emails" },
+  hire_request_declined: { event: "hire_request_declined_email", off: "declined-request emails" },
 };
 
 /**
