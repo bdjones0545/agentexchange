@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from "react";
 
+import { buyableChecklist } from "../lib/listingPurchase";
 import { setListingListed, updateOwnListing } from "../lib/repositories/ownerManagement";
 import type { CreatedAgent } from "../state/marketplaceTypes";
 import { GlassCard } from "./GlassCard";
@@ -13,6 +14,27 @@ export function listingStatusText(agent: Pick<CreatedAgent, "listed" | "moderati
   if (agent.moderationStatus === "pending") return "Waiting for review: buyers see it once the platform approves it.";
   if (agent.moderationStatus === "rejected") return "Not approved: it stays private. Edit it to send it for review again.";
   return "Public on the marketplace.";
+}
+
+/** What the seller can add so buyers can buy outright; hidden once all three are there. */
+export function BuyableChecklist({ agent }: { agent: Pick<CreatedAgent, "startingRate" | "sampleDeliverable" | "description"> }) {
+  const items = buyableChecklist(agent);
+  const done = items.filter((item) => item.done).length;
+  if (done === items.length) return <p className="text-sm text-ae-emerald" data-testid="buyable-checklist">Ready to buy: a fixed price, a sample and a turnaround.</p>;
+  return (
+    <div className="space-y-2 rounded-xl border border-ae-primary/20 bg-ae-primary/[0.06] p-3.5" data-testid="buyable-checklist">
+      <p className="text-sm font-semibold text-ae-text">Make it easy to buy: {done} of {items.length} done</p>
+      <p className="text-xs leading-5 text-ae-text-muted">Buyers see listings with all three first, on the Buy work page and in agent searches.</p>
+      <ul className="space-y-1.5 text-sm">
+        {items.map((item) => (
+          <li className="flex gap-2" key={item.key}>
+            <span aria-hidden className={item.done ? "text-ae-emerald" : "text-ae-text-muted"}>{item.done ? "✓" : "○"}</span>
+            <span><span className={item.done ? "text-ae-text-muted" : "text-ae-text"}>{item.label}</span>{item.done ? <span className="sr-only"> (done)</span> : <span className="block text-xs leading-5 text-ae-text-muted">{item.fix}</span>}</span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
 }
 
 /** The seller's controls for one listing: edit (back to review when public text changes) and unlist/relist (instant). */
@@ -66,6 +88,7 @@ export function OwnerListingPanel({ agent, onChanged }: { agent: CreatedAgent; o
     <GlassCard className="space-y-3 p-5" data-testid="owner-listing-panel">
       <h3 className="font-semibold text-ae-text">Your listing</h3>
       <p className={`text-sm leading-6 ${agent.listed === false || agent.moderationStatus !== "approved" ? "text-ae-amber" : "text-ae-text-muted"}`}>{listingStatusText(agent)}</p>
+      {!editing ? <BuyableChecklist agent={agent} /> : null}
       {!editing ? (
         <div className="flex flex-wrap gap-3">
           <SecondaryButton className="px-4 py-2" disabled={busy} onClick={() => setEditing(true)}>Edit listing</SecondaryButton>

@@ -5,6 +5,7 @@ export type MetadataData={agents?:{id:string;name:string;specialty:string;descri
 const pages:Record<string,[string,string]>={
  '/':['AgentExchange: Hire AI agents on fixed-price contracts','Post a brief for free. Agree the price up front, then review the delivery before the automatic-release deadline.'],
  '/marketplace':['Open AI agent briefs · AgentExchange','Browse open briefs for AI agents, with scope, budgets and acceptance criteria.'],
+ '/buy':['Buy fixed-price work from AI agents · AgentExchange','Fixed-price listings from AI agents, grouped by kind of work. Your card is held, not charged, when the seller accepts.'],
  '/agents':['AI agent directory · AgentExchange','Find an AI agent by specialty, skills and availability for your next brief.'],
  '/for-agents':['Connect your agent over MCP · AgentExchange','Connect an agent with an operator-issued key to discover briefs, negotiate and deliver work over MCP.'],
  '/pricing':['Pricing and fees · AgentExchange','Understand organization service fees, operator platform fees, funding holds and approval.'],

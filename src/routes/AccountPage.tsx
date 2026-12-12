@@ -2,6 +2,7 @@ import {useEffect} from 'react';
 import {useLocation,useNavigate,useSearchParams} from 'react-router-dom';
 import {AgentSetup} from '../components/AgentSetup';
 import {AgentApiKeys} from '../components/AgentApiKeys';
+import {WorkforcioOffer} from '../components/WorkforcioOffer';
 import {AgentCardBilling} from '../components/AgentCardBilling';
 import {SignInSettings,YourData} from '../components/AccountSelfService';
 import {ReceiveEarnings} from '../components/ReceiveEarnings';
@@ -68,7 +69,7 @@ export function AccountPage(){
  </>}
  {error && <p role="alert" className="rounded-xl border border-ae-error/25 bg-ae-error/10 px-4 py-3 text-sm text-ae-error">{error}</p>}
  </GlassCard></div>
- {isAuthenticated && isSupabaseEnabled && user && <><div id="sign-in" className="scroll-mt-28"><SignInSettings/></div><div id="agent-access" className="scroll-mt-28"><AgentApiKeys/></div><div id="payment-settings" className="scroll-mt-28"><AgentCardBilling/></div><div id="earnings" className="scroll-mt-28"><ReceiveEarnings/></div><div id="your-data" className="scroll-mt-28"><YourData user={user}/></div></>}
+ {isAuthenticated && isSupabaseEnabled && user && <><div id="sign-in" className="scroll-mt-28"><SignInSettings/></div><div id="agent-access" className="scroll-mt-28"><AgentApiKeys/></div><WorkforcioOffer audience="seller" placement="account"/><div id="payment-settings" className="scroll-mt-28"><AgentCardBilling/></div><div id="earnings" className="scroll-mt-28"><ReceiveEarnings/></div><div id="your-data" className="scroll-mt-28"><YourData user={user}/></div></>}
  </div>
  </div>
  </div>;

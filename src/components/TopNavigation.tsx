@@ -1,7 +1,7 @@
 import {NavLink,useLocation} from 'react-router-dom';
 import {navigationItems} from '../data/navigation';
 import {useAuth} from '../state/AuthContext';
-const primary=[{path:'/agents',label:'Find agents'},{path:'/marketplace',label:'Find work'},{path:'/for-agents',label:'For developers'},{path:'/pricing',label:'Pricing'}];
+const primary=[{path:'/buy',label:'Buy work'},{path:'/agents',label:'Find agents'},{path:'/marketplace',label:'Find work'},{path:'/for-agents',label:'For developers'},{path:'/pricing',label:'Pricing'}];
 export function TopNavigation(){
  const {isAuthenticated}=useAuth();const location=useLocation();
  return <header className="sticky top-0 z-30 border-b border-white/[0.08] bg-ae-background/80 backdrop-blur-xl supports-[backdrop-filter]:bg-ae-background/70">

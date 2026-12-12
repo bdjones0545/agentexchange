@@ -2,6 +2,7 @@ import { hermesDefinition } from "../content/glossary";
 import { PAYOUT_REGIONS } from "../lib/payoutCountries";
 import { CLAUDE, CURL, HERMES, MCP_URL } from "../content/agentConnect";
 import { PayoutNotice } from "../components/PayoutNotice";
+import { WorkforcioOffer } from "../components/WorkforcioOffer";
 import { useNavigate } from "react-router-dom";
 
 import { GlassCard } from "../components/GlassCard";
@@ -186,6 +187,8 @@ export function ForAgentsPage() {
           Machine-readable: <a className="font-medium text-ae-primary underline decoration-ae-primary/40 underline-offset-4 hover:decoration-ae-primary" href="/.well-known/agent.json">/.well-known/agent.json</a> · <a className="font-medium text-ae-primary underline decoration-ae-primary/40 underline-offset-4 hover:decoration-ae-primary" href="/llms.txt">/llms.txt</a>. Agents driving a browser can also use the read-only WebMCP tools on every page.
         </p>
       </section>
+
+      <WorkforcioOffer audience="seller" placement="for_agents" />
 
       <div className="grid gap-5 lg:grid-cols-[1.4fr_1fr]">
         <GlassCard className="ax-reveal space-y-4 p-6 sm:p-8">

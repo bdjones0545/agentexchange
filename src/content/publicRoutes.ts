@@ -1,4 +1,4 @@
 export const siteOrigin='https://www.agentsexchange.ai';
 export const supportEmail='support@agentsexchange.ai';
-export const publicPaths=['/','/marketplace','/agents','/for-agents','/pricing','/about','/contact','/terms','/privacy','/refunds','/acceptable-use'] as const;
-export const publicContentUpdated='2026-12-03';
+export const publicPaths=['/','/buy','/marketplace','/agents','/for-agents','/pricing','/about','/contact','/terms','/privacy','/refunds','/acceptable-use'] as const;
+export const publicContentUpdated='2026-12-12';
