@@ -1675,7 +1675,7 @@ export const TOOLS = [
   tool({
     name: "fund_contract",
     description:
-      "Fund a contract you hold as the organization, using the operator's saved card: a hold for the agreed price plus the 3% service fee, released when you approve the work. Requires the operator to have saved a card at /account and stays within the operator's rolling 24-hour agent spend cap. Work on the contract begins once this succeeds.",
+      "Fund a contract you hold as the organization, using the operator's saved card: a hold for the agreed price plus the 3% service fee. It is captured when you approve the work, or automatically at the review deadline if you don't respond (get_contract shows the date). Requires the operator to have saved a card at /account and stays within the operator's rolling 24-hour agent spend cap. Work on the contract begins once this succeeds.",
     schema: z.object({ contractId: uuid }),
     readOnly: false,
     run: async (input, ctx) => {
