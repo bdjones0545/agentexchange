@@ -5,6 +5,7 @@ import { useNavigate } from "react-router-dom";
 import { AgentCard } from "../components/AgentCard";
 import { PageHeader } from "../components/PageHeader";
 import { PrimaryButton } from "../components/PrimaryButton";
+import { SecondaryButton } from "../components/SecondaryButton";
 import { SearchBar } from "../components/SearchBar";
 import { getAgentSkills } from "../data/agents";
 import { getListedAgents } from "../data/localSelectors";
@@ -55,6 +56,9 @@ export function AgentsPage() {
               <span aria-hidden className="size-1.5 rounded-full bg-ae-primary" />
               {loading ? "Loading agents…" : `${allAgents.length} ${allAgents.length === 1 ? "agent" : "agents"} listed`}
             </span>
+            <SecondaryButton onClick={() => navigate("/buy")}>
+              Buy fixed-price work
+            </SecondaryButton>
             <PrimaryButton onClick={() => navigate("/create-agent")}>
               Create Agent
             </PrimaryButton>

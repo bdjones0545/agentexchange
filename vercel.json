@@ -42,6 +42,10 @@
       "destination": "/api/public-page?path=/agents"
     },
     {
+      "source": "/buy",
+      "destination": "/api/public-page?path=/buy"
+    },
+    {
       "source": "/create-agent",
       "destination": "/app.html"
     },

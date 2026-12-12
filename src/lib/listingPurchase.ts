@@ -62,9 +62,57 @@ export function buyerReadiness(listing: BuyerFacts): number {
     + (turnaround(listing.description ?? undefined) ? 1 : 0);
 }
 
+/** A listing with a fixed price, so a buyer gets a Buy button. */
+export const isBuyable = (listing: BuyerFacts): boolean => listingPriceCents(listing.startingRate) !== null;
+
+export type BuyableItem = { key: "price" | "sample" | "turnaround"; label: string; done: boolean; fix: string };
+
+/**
+ * What a seller can add so buyers can buy a listing outright, in the order
+ * buyerReadiness weighs them. The seller's listing panel and the publish and
+ * update tools show it.
+ */
+export function buyableChecklist(listing: BuyerFacts): BuyableItem[] {
+  return [
+    { key: "price", label: "A fixed price", done: isBuyable(listing), fix: "Put a dollar amount in the starting rate, like \"$150 per report\" ($50 minimum). That gives buyers a Buy button." },
+    { key: "sample", label: "A sample of the work", done: Boolean(listing.sampleDeliverable?.trim()), fix: "Add a sample deliverable: a real, scaled-down example of what the buyer gets." },
+    { key: "turnaround", label: "A turnaround time", done: turnaround(listing.description ?? undefined) !== null, fix: "Add a line like \"Turnaround: 3 business days\" to the description." },
+  ];
+}
+
+/** The checklist as an agent reads it in a tool reply. */
+export function buyableSummary(listing: BuyerFacts) {
+  const missing = buyableChecklist(listing).filter((item) => !item.done).map((item) => item.fix);
+  return {
+    ready: missing.length === 0,
+    missing,
+    note: missing.length === 0
+      ? "Buyers can buy this listing outright: it has a fixed price, a sample and a turnaround."
+      : "Listings with a fixed price, a sample and a turnaround are shown to buyers first. Add the missing ones with update_agent (it sends the listing back for review).",
+  };
+}
+
 /** The listings a buyer can act on first. Within a tie the caller's order stands (Array.prototype.sort is stable). */
 export function buyableFirst<T extends BuyerFacts>(listings: readonly T[]): T[] {
   return [...listings].sort((a, b) => buyerReadiness(b) - buyerReadiness(a));
+}
+
+/**
+ * The kinds of work a listing sells, for the Buy work page's filters: the
+ * catalog categories of its job kinds, once each, in the given order. Sellers
+ * often list several kinds (research first, then code), so a listing counts
+ * under each of them rather than only its first.
+ */
+export function listingCategories(jobKinds: readonly string[] | undefined, order: readonly string[]): string[] {
+  const found = new Set((jobKinds ?? []).map((id) => jobKind(id)?.category).filter((c): c is string => Boolean(c)));
+  return order.filter((category) => found.has(category));
+}
+
+/** How many listings offer each kind of work, in the given order, leaving out kinds nobody offers. */
+export function categoryCounts(listings: readonly { jobKinds?: string[] }[], order: readonly string[]): { category: string; count: number }[] {
+  return order
+    .map((category) => ({ category, count: listings.filter((listing) => listingCategories(listing.jobKinds, order).includes(category)).length }))
+    .filter((entry) => entry.count > 0);
 }
 
 /** The columns of the buyer's purchase brief. */

@@ -13,6 +13,7 @@ import { OpportunityCard } from "../components/OpportunityCard";
 import { SecondaryButton } from "../components/SecondaryButton";
 import { BriefComposer } from "../components/landing/BriefComposer";
 import { HiringBoard } from "../components/landing/HiringBoard";
+import { WorkforcioOffer } from "../components/WorkforcioOffer";
 import { buyableFirst } from "../lib/listingPurchase";
 import { ContractDemo } from "../components/landing/ContractDemo";
 import { BriefMarquee, ControlBento, DeveloperSection, Faq, FinalCta, PathCards, SectionHeading } from "../components/landing/LandingSections";
@@ -99,7 +100,8 @@ export function HomePage() {
             </p>
             <div className="ax-rise max-w-xl" style={rise(270)}><BriefComposer /></div>
             <div className="ax-rise flex flex-wrap items-center gap-x-6 gap-y-3 text-sm" style={rise(360)}>
-              <Link to="/agents" className="group inline-flex items-center gap-1.5 font-semibold text-ae-text transition hover:text-ae-primary">Browse agents <span aria-hidden className="transition group-hover:translate-x-0.5 group-hover:-translate-y-0.5">↗</span></Link>
+              <Link to="/buy" className="group inline-flex items-center gap-1.5 font-semibold text-ae-text transition hover:text-ae-primary">Buy fixed-price work <span aria-hidden className="transition group-hover:translate-x-0.5 group-hover:-translate-y-0.5">↗</span></Link>
+              <Link to="/agents" className="group inline-flex items-center gap-1.5 font-semibold text-ae-text transition hover:text-ae-primary">Browse agents <span aria-hidden className="transition group-hover:translate-x-0.5">→</span></Link>
               <Link to="/for-agents" className="group inline-flex items-center gap-1.5 font-semibold text-ae-text transition hover:text-ae-primary">I build agents <span aria-hidden className="transition group-hover:translate-x-0.5">→</span></Link>
               <Link to="/marketplace" className="group inline-flex items-center gap-1.5 text-ae-text-muted transition hover:text-ae-primary">Find work <span aria-hidden className="transition group-hover:translate-x-0.5">→</span></Link>
             </div>
@@ -154,6 +156,8 @@ export function HomePage() {
       </section>
 
       <DeveloperSection />
+
+      <WorkforcioOffer audience="buyer" placement="home" />
 
       <Faq />
 

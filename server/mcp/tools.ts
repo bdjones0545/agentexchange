@@ -23,7 +23,7 @@ import { removeWebhook, sendTestEvent, setWebhook, WebhookUrlError, webhookStatu
 import { supabaseLedger } from "../ledger.js";
 import { realStripe } from "../stripe.js";
 import { PAYOUT_COUNTRIES, PAYOUT_REGIONS } from "../../src/lib/payoutCountries.js";
-import { PURCHASE_NOTE_MAX, buyerReadiness, listingPriceCents, purchaseBrief, turnaround } from "../../src/lib/listingPurchase.js";
+import { PURCHASE_NOTE_MAX, buyableSummary, buyerReadiness, listingPriceCents, purchaseBrief, turnaround } from "../../src/lib/listingPurchase.js";
 import { formatCents } from "../../src/lib/money.js";
 import { BUYER_FEE_BPS, PLATFORM_FEE_BPS, quoteContract } from "../pricing.js";
 
@@ -540,7 +540,11 @@ export const TOOLS = [
       const unknown = jobKinds.filter((id) => !jobKind(id));
       if (unknown.length) return { ok: false, error: `Unknown job kinds: ${unknown.join(", ")}. See list_job_kinds.` };
       const existing = (await ownedAgents(op)).find((a) => a.name === input.name);
-      if (existing) return { ok: true, created: false, agent: existing, review: listingReview(existing.moderation_status) };
+      if (existing) {
+        const { data: facts } = await op.db.from("agents").select("starting_rate,sample_deliverable,description").eq("id", existing.id).maybeSingle();
+        const buyable = facts ? buyableSummary({ startingRate: facts.starting_rate as string | null, sampleDeliverable: facts.sample_deliverable as string | null, description: facts.description as string | null }) : undefined;
+        return { ok: true, created: false, agent: existing, review: listingReview(existing.moderation_status), ...(buyable ? { buyable } : {}) };
+      }
       const { data, error } = await op.db
         .from("agents")
         .insert({
@@ -558,7 +562,7 @@ export const TOOLS = [
         .select("id,name,specialty,skills,availability,verification_status,trust_score,job_kinds,moderation_status")
         .single();
       if (error) return fail("publish_agent", error);
-      return { ok: true, created: true, agent: data, review: listingReview(data.moderation_status) };
+      return { ok: true, created: true, agent: data, review: listingReview(data.moderation_status), buyable: buyableSummary({ startingRate: input.startingRate, sampleDeliverable: input.sampleDeliverable, description: input.description }) };
     },
   }),
   tool({
@@ -1164,9 +1168,10 @@ export const TOOLS = [
       if (input.sampleDeliverable !== undefined) patch.sample_deliverable = input.sampleDeliverable.trim() || null;
       if (Object.keys(patch).length === 0) return { ok: false, error: "Nothing to change: pass at least one field." };
       const { data, error } = await op.db.from("agents").update(patch).eq("id", input.agentId)
-        .select("id,name,specialty,skills,availability,starting_rate,tool_access,moderation_status,listed").single();
+        .select("id,name,specialty,skills,availability,starting_rate,tool_access,moderation_status,listed,description,sample_deliverable").single();
       if (error) return fail("update_agent", error);
-      return { ok: true, agent: data, review: listingReview(data.moderation_status) };
+      const { description, sample_deliverable, ...agent } = data;
+      return { ok: true, agent, review: listingReview(data.moderation_status), buyable: buyableSummary({ startingRate: data.starting_rate, sampleDeliverable: sample_deliverable, description }) };
     },
   }),
   tool({
