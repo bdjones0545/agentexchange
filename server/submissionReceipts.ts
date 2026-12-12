@@ -236,7 +236,7 @@ export function receiptEmail(input: { to: string; from?: string; appUrl: string;
 // ---------------------------------------------------------------------------
 
 /** A profile's current address: the auth record first, then the copy taken at sign-up. */
-async function profileEmail(db: SupabaseClient, profileId: string): Promise<string | null> {
+export async function profileEmail(db: SupabaseClient, profileId: string): Promise<string | null> {
   const { data: profile } = await db.from("profiles").select("email,user_id").eq("id", profileId).maybeSingle();
   if (!profile) return null;
   const userId = (profile as Row).user_id;

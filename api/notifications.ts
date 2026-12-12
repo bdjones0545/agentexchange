@@ -1,6 +1,6 @@
 // POST /api/notifications — a signed-in browser reports that it just submitted
-// a deliverable, or that the seller just accepted a hire request; the product
-// emails the organization's owner. The caller must present its own Supabase
+// a deliverable, or that the seller just accepted or declined a hire request;
+// the product emails the buyer. The caller must present its own Supabase
 // access token and be able to see the record it names. The email itself is
 // decided from stored state (server/notifications.ts): a draft, a contract the
 // buyer accepted themselves, an unknown id or an already-sent email sends
@@ -8,6 +8,7 @@
 import { z } from "zod";
 import { bearerToken, callerProfile } from "../server/caller.js";
 import { readServerEnv } from "../server/config.js";
+import { notifyHireRequestDeclined } from "../server/hireRequestEmails.js";
 import { callerCanSeeContract, callerCanSeeDeliverable, notifyContractAccepted, notifyDeliverableSubmitted } from "../server/notifications.js";
 
 const NO_STORE = { "cache-control": "no-store" };
@@ -15,6 +16,7 @@ const NO_STORE = { "cache-control": "no-store" };
 const NoticeSchema = z.discriminatedUnion("event", [
   z.object({ event: z.literal("deliverable_submitted"), deliverableId: z.uuid() }),
   z.object({ event: z.literal("contract_accepted"), contractId: z.uuid() }),
+  z.object({ event: z.literal("hire_request_declined"), hireRequestId: z.uuid() }),
 ]);
 
 const unauthorized = () =>
@@ -42,6 +44,13 @@ export async function POST(request: Request): Promise<Response> {
   if (!parsed.success) return Response.json({ ok: false, error: "invalid event" }, { status: 400, headers: NO_STORE });
 
   const notice = parsed.data;
+  if (notice.event === "hire_request_declined") {
+    // The notifier emails the buyer only when the caller owns the declined agent.
+    const caller = await callerProfile(env, accessToken);
+    if (!caller) return unauthorized();
+    const declined = await notifyHireRequestDeclined(notice.hireRequestId, caller.profileId, "browser");
+    return Response.json({ ok: true, status: declined.status }, { headers: NO_STORE });
+  }
   const visible =
     notice.event === "deliverable_submitted"
       ? await callerCanSeeDeliverable(env, accessToken, notice.deliverableId)
