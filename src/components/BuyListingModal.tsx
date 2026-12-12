@@ -2,7 +2,7 @@ import { useEffect, useId, useState, type FormEvent } from "react";
 
 import { PURCHASE_NOTE_MAX, listingPriceCents, type PurchasableListing } from "../lib/listingPurchase";
 import { formatCents } from "../lib/money";
-import { fetchPaymentsConfig } from "../lib/payments";
+import { fetchPaymentsConfig, fetchSavedCard, startListingCardSetup, type SavedCard } from "../lib/payments";
 import { useAgentExchange } from "../state/AgentExchangeContext";
 import { PrimaryButton } from "./PrimaryButton";
 import { SecondaryButton } from "./SecondaryButton";
@@ -20,51 +20,147 @@ type BuyListingModalProps = {
   onBought?: () => void;
   /** Organization names the buyer already uses, newest first. */
   knownOrganizations?: string[];
+  /** Back from Stripe's card setup, started from this window. */
+  cardSetup?: "saved" | "cancelled" | null;
 };
 
+/** What the buyer typed, kept across the trip to Stripe's card page. */
+const draftKey = (listingId: string) => `ax-buy-draft:${listingId}`;
+
+function readDraft(listingId: string): { organization?: string; note?: string } {
+  try {
+    const raw = window.sessionStorage.getItem(draftKey(listingId));
+    return raw ? (JSON.parse(raw) as { organization?: string; note?: string }) : {};
+  } catch {
+    return {};
+  }
+}
+
+const cardName = (card: SavedCard) =>
+  `${card.brand ? card.brand.charAt(0).toUpperCase() + card.brand.slice(1) : "Card"} ending ${card.last4 ?? "····"}`;
+
 /**
- * Buy a fixed-price listing at its listed price in one step. The buyer names
- * their organization and, optionally, what the seller should know; nothing is
- * charged until the seller accepts and the buyer funds the contract.
+ * Buy a fixed-price listing at its listed price in one visit. With payments on,
+ * the buyer picks a saved card (or saves one through Stripe and comes back
+ * here) and agrees to a hold when the seller accepts within 24 hours; nothing
+ * is held before that. With payments off, it is a request the buyer funds
+ * after acceptance.
  */
-export function BuyListingModal({ listing, isOpen, onClose, onBought, knownOrganizations = [] }: BuyListingModalProps) {
+export function BuyListingModal({ listing, isOpen, onClose, onBought, knownOrganizations = [], cardSetup = null }: BuyListingModalProps) {
   const titleId = useId();
   const { buyListing } = useAgentExchange();
-  const [organization, setOrganization] = useState(knownOrganizations[0] ?? "");
-  const [note, setNote] = useState("");
+  const [organization, setOrganization] = useState(() => readDraft(listing.id).organization ?? knownOrganizations[0] ?? "");
+  const [note, setNote] = useState(() => readDraft(listing.id).note ?? "");
   const [busy, setBusy] = useState(false);
   const [buyerFeeBps, setBuyerFeeBps] = useState(300);
+  const [paymentsOn, setPaymentsOn] = useState(false);
+  // undefined: not known (loading, signed out, offline); null: no saved card.
+  const [card, setCard] = useState<SavedCard | null | undefined>(undefined);
+  // True until the window knows whether this buyer can buy in one step: payments
+  // config read and, with payments on, the saved card looked up.
+  const [cardLoading, setCardLoading] = useState(true);
+  const [cardError, setCardError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!isOpen) return;
     let live = true;
     void fetchPaymentsConfig()
       .then((config) => {
-        if (live && Number.isFinite(config.buyerFeeBps)) setBuyerFeeBps(config.buyerFeeBps);
+        if (!live) return;
+        if (Number.isFinite(config.buyerFeeBps)) setBuyerFeeBps(config.buyerFeeBps);
+        setPaymentsOn(config.enabled);
+        if (!config.enabled) setCardLoading(false);
       })
-      .catch(() => undefined);
+      .catch(() => {
+        if (live) setCardLoading(false);
+      });
     return () => {
       live = false;
     };
   }, [isOpen]);
 
+  useEffect(() => {
+    if (!isOpen || !paymentsOn) return;
+    let live = true;
+    setCardLoading(true);
+    // Back from Stripe, the webhook that saves the card can trail the redirect by a few seconds.
+    const tries = cardSetup === "saved" ? 8 : 1;
+    void (async () => {
+      let found: SavedCard | null | undefined;
+      for (let attempt = 0; attempt < tries && live; attempt += 1) {
+        if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, 1500));
+        found = await fetchSavedCard();
+        if (found) break;
+      }
+      if (!live) return;
+      setCard(found);
+      setCardLoading(false);
+      if (cardSetup === "saved" && !found) setCardError("Stripe hasn't confirmed your card yet. Wait a moment and reopen this window.");
+      if (cardSetup === "cancelled") setCardError("Card setup was cancelled. Nothing was saved.");
+    })();
+    return () => {
+      live = false;
+    };
+  }, [isOpen, paymentsOn, cardSetup]);
+
   const priceCents = listingPriceCents(listing.startingRate);
   if (!isOpen || !priceCents) return null;
   const totals = buyerTotals(priceCents, buyerFeeBps);
-  const canSubmit = organization.trim().length >= 2 && !busy;
+  // One-step Buy needs payments on and a readable card state; otherwise the plain request.
+  const oneStep = paymentsOn && card !== undefined;
+  const needsCard = oneStep && card === null;
+  // While that is being worked out, show the one-step terms rather than flash the old ones.
+  const showOneStep = cardLoading || oneStep;
+  const canSubmit = organization.trim().length >= 2 && !busy && !cardLoading;
+
+  async function addCard() {
+    setBusy(true);
+    setCardError(null);
+    try {
+      window.sessionStorage.setItem(draftKey(listing.id), JSON.stringify({ organization, note }));
+    } catch {
+      // Private mode: the buyer types it again after the card page.
+    }
+    const setup = await startListingCardSetup(`/agents/${listing.id}`);
+    if (setup.url) {
+      window.location.assign(setup.url);
+      return;
+    }
+    setBusy(false);
+    setCardError(setup.error ?? "Could not open the card page. Try again.");
+  }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!canSubmit) return;
+    if (needsCard) {
+      await addCard();
+      return;
+    }
     setBusy(true);
-    const sent = await buyListing({ listing, organizationName: organization, note });
+    const sent = await buyListing({ listing, organizationName: organization, note, holdTotalCents: oneStep ? totals.totalCents : undefined });
     setBusy(false);
     if (sent) {
       setNote("");
+      try {
+        window.sessionStorage.removeItem(draftKey(listing.id));
+      } catch {
+        // nothing to clear
+      }
       onClose();
       onBought?.();
     }
   }
+
+  const submitLabel = busy
+    ? needsCard
+      ? "Opening Stripe…"
+      : "Sending…"
+    : needsCard
+      ? "Add a card to continue"
+      : showOneStep
+        ? `Buy for ${formatCents(totals.priceCents)}`
+        : `Send request for ${formatCents(totals.priceCents)}`;
 
   return (
     <div aria-labelledby={titleId} aria-modal="true" className="fixed inset-0 z-[60] overflow-y-auto bg-ae-background-deep/70 backdrop-blur-md" role="dialog">
@@ -88,12 +184,51 @@ export function BuyListingModal({ listing, isOpen, onClose, onBought, knownOrgan
           <dl className="space-y-2 rounded-2xl border border-white/[0.08] bg-white/[0.03] p-4 text-sm">
             <div className="flex justify-between gap-4"><dt className="text-ae-text-muted">Price</dt><dd className="tabular-nums text-ae-text">{formatCents(totals.priceCents)}</dd></div>
             <div className="flex justify-between gap-4"><dt className="text-ae-text-muted">Service fee ({buyerFeeBps / 100}%)</dt><dd className="tabular-nums text-ae-text">{formatCents(totals.feeCents)}</dd></div>
-            <div className="flex justify-between gap-4 border-t border-white/[0.08] pt-2 font-semibold"><dt className="text-ae-text">Held on your card when you fund</dt><dd className="tabular-nums text-ae-text">{formatCents(totals.totalCents)}</dd></div>
+            <div className="flex justify-between gap-4 border-t border-white/[0.08] pt-2 font-semibold"><dt className="text-ae-text">{showOneStep ? "Held on your card when the seller accepts" : "Held on your card when you fund"}</dt><dd className="tabular-nums text-ae-text">{formatCents(totals.totalCents)}</dd></div>
           </dl>
 
+          {paymentsOn || cardLoading ? (
+            <div className="space-y-2 rounded-2xl border border-white/[0.08] bg-white/[0.03] p-4 text-sm">
+              <div className="flex items-center justify-between gap-4">
+                <span className="text-ae-text-muted">Card</span>
+                {cardLoading ? (
+                  <span className="text-ae-text-muted">Checking your saved card…</span>
+                ) : card ? (
+                  <span className="flex items-center gap-3">
+                    <span className="font-semibold text-ae-text">{cardName(card)}</span>
+                    <button className="text-xs font-semibold text-ae-primary underline-offset-2 hover:underline disabled:opacity-50" disabled={busy} onClick={() => void addCard()} type="button">
+                      Use a different card
+                    </button>
+                  </span>
+                ) : card === null ? (
+                  <span className="text-ae-text">None saved yet</span>
+                ) : (
+                  <span className="text-ae-text-muted">Sign in to use a saved card</span>
+                )}
+              </div>
+              {card ? (
+                <p className="leading-6 text-ae-text-muted">
+                  When the seller accepts, we place a hold of {formatCents(totals.totalCents)} on this card. If they don't accept within 24 hours, the order is cancelled and nothing is held.
+                </p>
+              ) : card === null ? (
+                <p className="leading-6 text-ae-text-muted">Stripe saves your card and brings you back here. Nothing is held or charged when you save it.</p>
+              ) : null}
+              {cardError ? <p className="leading-6 text-amber-300" role="status">{cardError}</p> : null}
+            </div>
+          ) : null}
+
           <ol className="list-decimal space-y-1 pl-5 text-sm leading-6 text-ae-text-muted">
-            <li>The seller accepts your request at this price.</li>
-            <li>You fund the contract: a hold on your card, not a charge.</li>
+            {showOneStep ? (
+              <>
+                <li>The seller has 24 hours to accept at this price. If they don't, the order is cancelled.</li>
+                <li>When they accept, we place the hold on your card (a hold, not a charge) and the seller starts the work.</li>
+              </>
+            ) : (
+              <>
+                <li>The seller accepts your request at this price.</li>
+                <li>You fund the contract: a hold on your card, not a charge.</li>
+              </>
+            )}
             <li>The work is delivered. You can approve it, send it back or open a dispute. If you don't respond, work that passed the quality check is approved and charged automatically 3 days after delivery, or sooner if the card hold is about to expire (never within 24 hours). The contract page shows the date.</li>
           </ol>
 
@@ -133,7 +268,7 @@ export function BuyListingModal({ listing, isOpen, onClose, onBought, knownOrgan
           <div className="flex flex-col-reverse gap-3 border-t border-white/[0.06] pt-5 sm:flex-row sm:justify-end">
             <SecondaryButton onClick={onClose}>Cancel</SecondaryButton>
             <PrimaryButton disabled={!canSubmit} type="submit">
-              {busy ? "Sending…" : `Send request for ${formatCents(totals.priceCents)}`}
+              {submitLabel}
             </PrimaryButton>
           </div>
         </form>

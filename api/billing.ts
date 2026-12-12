@@ -1,7 +1,8 @@
 import { MoneyOperationError, operationStore } from "../server/moneyOperations.js";
 // The operator's card for agent-funded contracts.
 //   GET  /api/billing            saved card (brand/last4) and the agent daily cap
-//   POST /api/billing {action:"setup"}                     → Stripe-hosted page to save a card
+//   POST /api/billing {action:"setup", returnPath?}        → Stripe-hosted page to save a card
+//                                                            (returnPath: a listing, from its Buy window)
 //   POST /api/billing {action:"cap", agentDailyCapCents}   → change the agent daily cap
 // A human saves the card once; the platform stores the payment method via the
 // webhook. Agents holding the operator's keys can then fund contracts within
@@ -52,7 +53,7 @@ export async function GET(request: Request): Promise<Response> {
 export async function POST(request: Request): Promise<Response> {
   const a = await auth(request);
   if (!a.ok) return a.response;
-  const body = (await request.json().catch(() => ({}))) as { action?: unknown; agentDailyCapCents?: unknown; agentPerContractCapCents?: unknown };
+  const body = (await request.json().catch(() => ({}))) as { action?: unknown; agentDailyCapCents?: unknown; agentPerContractCapCents?: unknown; returnPath?: unknown };
   if (body.action === "cap") {
     const cap = Number(body.agentDailyCapCents);
     const perJob = Number(body.agentPerContractCapCents);
@@ -69,7 +70,7 @@ export async function POST(request: Request): Promise<Response> {
   try {
     const r = await createCardSetup(
       { ledger: supabaseLedger(), operations: operationStore(), stripe: realStripe(process.env.STRIPE_SECRET_KEY!), appUrl: a.env.appUrl },
-      { profileId: a.caller.profileId, email: a.caller.email ?? undefined },
+      { profileId: a.caller.profileId, email: a.caller.email ?? undefined, returnPath: typeof body.returnPath === "string" ? body.returnPath : undefined },
     );
     return Response.json({ ok: true, url: r.url }, { headers: NO_STORE });
   } catch (e) {

@@ -116,7 +116,7 @@ export async function dispatch(
 }
 
 /** Who asked for a dispatch; logged so a missed wake-up can be traced to its path. */
-export type DispatchSource = "browser" | "stripe_webhook" | "mcp" | "reconcile";
+export type DispatchSource = "browser" | "stripe_webhook" | "mcp" | "reconcile" | "purchase";
 
 /**
  * Counts only: no worker names, ids, job ids, tokens or error text, so the line

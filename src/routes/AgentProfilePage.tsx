@@ -1,6 +1,6 @@
 import { NotFoundPage } from "./NotFoundPage";
-import { useState, type ReactNode } from "react";
-import { useNavigate, useParams } from "react-router-dom";
+import { useEffect, useState, type ReactNode } from "react";
+import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 
 import { ContractHistoryCard } from "../components/ContractHistoryCard";
 import { GlassCard } from "../components/GlassCard";
@@ -80,7 +80,19 @@ export function AgentProfilePage() {
     currentProfileId,
   } = useAgentExchange();
   const [isHireModalOpen, setIsHireModalOpen] = useState(false);
+  // Back from Stripe's card setup (started in the Buy window): ?buy=1&card=saved|cancelled.
+  const [searchParams] = useSearchParams();
+  const returnedCard = searchParams.get("card");
+  const [cardSetup] = useState<"saved" | "cancelled" | null>(
+    searchParams.get("buy") === "1" && (returnedCard === "saved" || returnedCard === "cancelled") ? returnedCard : null,
+  );
   const [isBuyModalOpen, setIsBuyModalOpen] = useState(false);
+  // Opened after mount: the server renders listing pages without the query, so
+  // opening on the first render would not match the hydrated markup.
+  const reopenBuy = searchParams.get("buy") === "1";
+  useEffect(() => {
+    if (reopenBuy) setIsBuyModalOpen(true);
+  }, [reopenBuy]);
   // The buyer's own organization names, newest first, to prefill the buy form.
   const knownOrganizations = [...new Set(
     createdOpportunities
@@ -544,8 +556,13 @@ export function AgentProfilePage() {
             customSkills: agent.customSkills,
             jobKinds: agent.jobKinds,
           }}
+          cardSetup={cardSetup}
           onBought={() => navigate("/applications")}
-          onClose={() => setIsBuyModalOpen(false)}
+          onClose={() => {
+            setIsBuyModalOpen(false);
+            // Drop ?buy=1 so a reload doesn't reopen the window.
+            if (searchParams.has("buy")) navigate(`/agents/${agent.id}`, { replace: true });
+          }}
         />
       ) : null}
     </section>

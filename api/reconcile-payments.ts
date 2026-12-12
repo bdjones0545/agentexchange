@@ -8,6 +8,7 @@ import { reconcileMoney } from '../server/reconcile.js';
 import { serviceClient } from '../server/service.js';
 import { realStripe } from '../server/stripe.js';
 import { reportReconciliationHeartbeat } from '../server/reconciliationHeartbeat.js';
+import { sweepPurchasesFromEnv } from '../server/purchases.js';
 export async function GET(request:Request) {
   const expected=process.env.CRON_SECRET;
   const supplied=request.headers.get('authorization') ?? '';
@@ -26,6 +27,11 @@ export async function GET(request:Request) {
     // Counts only: never log journal payloads, credentials or provider errors.
     const log=JSON.stringify({event:'payment_reconciliation',ok,...result});
     if(ok) console.info(log); else console.error(log);
+    // One-step Buy: holds an acceptance call missed, and orders unanswered for 24 hours.
+    try {
+      const purchases=await sweepPurchasesFromEnv();
+      if(purchases && purchases.checked>0) console.info(JSON.stringify({event:'purchase_sweep',...purchases}));
+    } catch { console.error(JSON.stringify({event:'purchase_sweep',ok:false,reason:'runner_failed'})); }
     await reportReconciliationHeartbeat(ok,result);
     return Response.json({ok,...result},{status:ok?200:503,headers:{'cache-control':'no-store'}});
   } catch {

@@ -290,6 +290,7 @@ describe("POST /api/notifications with contract_accepted", () => {
     vi.doUnmock("../server/config.js");
     vi.doUnmock("../server/notifications.js");
     vi.doUnmock("../server/caller.js");
+    vi.doUnmock("../server/purchases.js");
   });
 
   async function route(canSee: boolean, signedIn = true) {
@@ -303,6 +304,8 @@ describe("POST /api/notifications with contract_accepted", () => {
       notifyDeliverableSubmitted: deliverable,
     }));
     vi.doMock("../server/caller.js", async (importActual) => ({ ...(await importActual<typeof import("../server/caller.js")>()), callerProfile: async () => (signedIn ? { profileId: "p" } : null) }));
+    // An acceptance goes through the one-step Buy handler, which sends this email when no hold applies.
+    vi.doMock("../server/purchases.js", () => ({ afterContractAccepted: async (id: string, source: string) => ({ hold: "none", email: await notify(id, source) }) }));
     const { POST } = await import("../api/notifications");
     return { POST, notify, deliverable };
   }
@@ -313,7 +316,7 @@ describe("POST /api/notifications with contract_accepted", () => {
     const { POST, notify, deliverable } = await route(true);
     const res = await POST(req({ event: "contract_accepted", contractId: CONTRACT }));
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ ok: true, status: "sent" });
+    expect(await res.json()).toEqual({ ok: true, status: "sent", hold: "none" });
     expect(notify).toHaveBeenCalledWith(CONTRACT, "browser");
     expect(deliverable).not.toHaveBeenCalled();
   });

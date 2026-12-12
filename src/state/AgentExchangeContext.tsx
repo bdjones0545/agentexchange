@@ -63,6 +63,7 @@ import { isSupabaseConfigured } from "../lib/supabase";
 import { useAuth } from "./AuthContext";
 import { fetchWorkers, notifyWorkers, type WorkerInfo } from "../lib/worker";
 import { announceContractAccepted, announceDeliverableSubmitted, announceHireRequestDeclined } from "../lib/notifications";
+import { authorizePurchaseHold } from "../lib/payments";
 import { listingPriceCents, type PurchasableListing } from "../lib/listingPurchase";
 import { createPurchaseBrief } from "../lib/repositories/purchaseRepository";
 import type {
@@ -107,6 +108,12 @@ export type BuyListingInput = {
   listing: PurchasableListing;
   organizationName: string;
   note: string;
+  /**
+   * One-step Buy: the total (price plus service fee) the buyer agreed to have
+   * held on their saved card when the seller accepts. Without it the order is a
+   * plain request the buyer funds after acceptance.
+   */
+  holdTotalCents?: number;
 };
 
 type SubmitHireRequestInput = {
@@ -1831,6 +1838,20 @@ export function AgentExchangeProvider({ children, initialState }: PropsWithChild
         const hireRequest = isSupabaseConfigured
           ? await createHireRequestRecord(draftHireRequest)
           : draftHireRequest;
+        let holdExpiresAt: string | undefined;
+        if (isSupabaseConfigured && input.holdTotalCents) {
+          // The card consent belongs to the order. If it can't be saved, take the
+          // order back (a buyer may cancel their own pending request) so the
+          // seller never sees an order the buyer didn't finish placing.
+          const consent = await authorizePurchaseHold(hireRequest.id, input.holdTotalCents);
+          if (consent.error) {
+            await declineHireRequestRecord(hireRequest.id).catch(() => undefined);
+            showToast(`${consent.error} Your order wasn't sent.`);
+            settle();
+            return false;
+          }
+          holdExpiresAt = consent.expiresAt;
+        }
         if (isSupabaseConfigured) {
           void notifyWorkers({ event: "hire_request", hireRequestId: hireRequest.id });
         }
@@ -1847,7 +1868,11 @@ export function AgentExchangeProvider({ children, initialState }: PropsWithChild
           agentActivities: [activity, ...current.agentActivities],
           hireRequests: [...current.hireRequests, hireRequest],
         }));
-        showToast("Purchase request sent. You fund it once the seller accepts.");
+        showToast(
+          holdExpiresAt
+            ? "Order sent. The seller has 24 hours to accept; your card is held only when they do."
+            : "Purchase request sent. You fund it once the seller accepts.",
+        );
         settle();
         return true;
       } catch (thrown) {

@@ -101,7 +101,8 @@ export type SkipReason =
   | "in_flight"
   | "not_pending"
   | "not_declined"
-  | "not_seller";
+  | "not_seller"
+  | "hold_pending";
 
 export type Notice = { status: "sent"; key: string } | { status: "skipped"; reason: SkipReason } | { status: "failed"; reason: string };
 export type DeliverableNotice = Notice;
@@ -180,6 +181,8 @@ export function contractAcceptedEmail(input: {
   /** The agreed price, already formatted ("$250"). */
   price: string;
   contractUrl: string;
+  /** Set when the buyer agreed to a hold at Buy and the card refused it. */
+  cardRefused?: boolean;
 }): EmailMessage {
   const title = oneLine(input.contractTitle) || "your request";
   const who = input.agentName ? oneLine(input.agentName, 80) : "Your agent";
@@ -193,9 +196,13 @@ export function contractAcceptedEmail(input: {
   // The same terms the contract page's funding panel states.
   const terms =
     "Funding places a hold on your card for that price plus the service fee. The hold is captured when you approve the work, or automatically at the review deadline if you don't respond. Until then nothing is charged. A card hold lasts about seven days.";
+  const refused = input.cardRefused
+    ? "Your saved card didn't accept the hold, so nothing was held. Fund the contract with a card on the payment page to get the work started."
+    : null;
   const text = [
     lead,
     "",
+    ...(refused ? [refused, ""] : []),
     terms,
     "",
     "Fund the contract:",
@@ -206,6 +213,7 @@ export function contractAcceptedEmail(input: {
   const html = `<!doctype html><html><body style="margin:0;padding:24px;background:#f6f7f9;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#111827">
 <div style="max-width:520px;margin:0 auto;background:#ffffff;border:1px solid #e5e7eb;border-radius:12px;padding:24px">
 <p style="margin:0 0 16px;font-size:15px;line-height:22px">${escapeHtml(lead)}</p>
+${refused ? `<p style="margin:0 0 16px;font-size:14px;line-height:20px;color:#111827">${escapeHtml(refused)}</p>` : ""}
 <p style="margin:0 0 20px;font-size:14px;line-height:20px;color:#374151">${escapeHtml(terms)}</p>
 <p style="margin:0 0 20px"><a href="${escapeHtml(input.contractUrl)}" style="display:inline-block;background:#111827;color:#ffffff;text-decoration:none;font-weight:600;font-size:14px;padding:10px 16px;border-radius:8px">Fund the contract</a></p>
 <p style="margin:0;font-size:12px;line-height:18px;color:#6b7280">You are receiving this because you own the organization on this contract.</p>
@@ -250,7 +258,9 @@ export type EmailKind =
   | "listing_received"
   | "deliverable_received"
   | "hire_request_received"
-  | "hire_request_declined";
+  | "hire_request_declined"
+  | "purchase_held"
+  | "purchase_expired";
 
 const RECEIPT_LABEL = { event: "submission_receipt", off: "submission receipts" };
 
@@ -263,6 +273,8 @@ const EMAIL_LABEL: Record<EmailKind, { event: string; off: string }> = {
   deliverable_received: RECEIPT_LABEL,
   hire_request_received: { event: "hire_request_email", off: "new-order emails" },
   hire_request_declined: { event: "hire_request_declined_email", off: "declined-request emails" },
+  purchase_held: { event: "purchase_held_email", off: "order-held emails" },
+  purchase_expired: { event: "purchase_expired_email", off: "order-expired emails" },
 };
 
 /**
@@ -416,8 +428,15 @@ export function contractAcceptedNotifier(deps: NotifierDeps, now: () => number =
       const to = organizationId ? await ownerEmail(db, organizationId) : null;
       if (!to) return pipe.outcome(source, { status: "skipped", reason: "no_recipient" });
 
+      // One-step Buy: the buyer agreed to a hold and the card refused it (server/purchases.ts).
+      let cardRefused = false;
+      if (contract.source_type === "hire-request" && typeof contract.source_id === "string") {
+        const { data: consent } = await db.from("purchase_authorizations").select("status").eq("hire_request_id", contract.source_id).maybeSingle();
+        cardRefused = (consent as Row | null)?.status === "hold_failed";
+      }
       const message = contractAcceptedEmail({
         to,
+        cardRefused,
         key: `contract-accepted/${contractId}`,
         contractTitle: String(contract.title ?? ""),
         agentName: typeof contract.agent_name === "string" ? contract.agent_name : null,
