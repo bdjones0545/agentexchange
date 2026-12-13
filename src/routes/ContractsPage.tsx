@@ -55,7 +55,7 @@ export function ContractsPage() {
       <PageHeader
         actions={
           <div className="flex flex-wrap items-center gap-3">
-            {profile && <Link className="py-3 text-sm font-semibold text-ae-primary hover:underline" to="/contracts/agency">{agency ? "Agency workspace" : "Agency plan"} →</Link>}
+            {(profile || isSharedMode) && <Link className="py-3 text-sm font-semibold text-ae-primary hover:underline" to="/contracts/agency">{isSharedMode || agency ? "Agency workspace" : "Agency plan"} →</Link>}
             <Link className="rounded-xl border border-white/15 px-4 py-3 text-sm font-semibold text-ae-primary hover:bg-white/5" to="/contracts/recurring">Recurring orders</Link>
             <Link className="rounded-xl bg-ae-primary px-4 py-3 text-sm font-semibold text-ae-primary-ink hover:bg-ae-primary-container" to="/contracts/reports">Client reports <span aria-hidden>→</span></Link>
             <span className="inline-flex items-center gap-2 rounded-full border border-ae-primary/25 bg-ae-primary/10 px-4 py-2 font-ae-label text-xs font-semibold uppercase tracking-[0.1em] text-ae-primary">

@@ -72,7 +72,7 @@ export function RunAgain({ contract, hasDispute }: { contract: LocalContract; ha
         <BuyListingModal
           isOpen
           listing={listing}
-          repeatDraft={client === "same" ? { organization, note } : { organization: "", note: "" }}
+          repeatDraft={client === "same" ? { organization, organizationId: contract.organizationId, note } : { organization: "", note: "" }}
           onClose={() => setClient(null)}
           onBought={() => navigate("/applications")}
         />

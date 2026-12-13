@@ -1,15 +1,13 @@
+import { Overview } from "./AgencyWorkspacePage";
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { GlassCard } from "../components/GlassCard";
 import { PrimaryButton } from "../components/PrimaryButton";
 import { SecondaryButton } from "../components/SecondaryButton";
-import { savedAccess } from "../components/ClientPortal";
 import { agencyPrices, renewalDay, type AgencyAction, type Interval, type Plan } from "../lib/agency";
-import { clientWorkspaces, type ClientWorkspace } from "../lib/clientReports";
 import { formatCents } from "../lib/money";
-import { dayLabel, localDay, readSchedules, scheduleKey, type Schedule } from "../lib/recurring";
+import { dayLabel, localDay } from "../lib/recurring";
 import { useAgencyPlan } from "../lib/useAgencyPlan";
-import { usePortal } from "../lib/usePortal";
 import { useAgentExchange } from "../state/AgentExchangeContext";
 
 const hint = "text-sm leading-6 text-ae-text-muted";
@@ -17,64 +15,6 @@ const link = "text-sm font-semibold text-ae-primary hover:underline";
 const label = "font-ae-label text-xs font-semibold uppercase tracking-[.12em] text-ae-primary";
 const savings = agencyPrices.monthly * 12 - agencyPrices.yearly;
 const rate = (interval: Interval) => formatCents(agencyPrices[interval]) + (interval === "yearly" ? " per year" : " per month");
-
-function ClientRow({ client, profile, schedules }: {
-  client: ClientWorkspace; profile: string; schedules: Schedule[] | null;
-}) {
-  const key = JSON.stringify(["ax-portal", "ax-report-brand:" + profile, client.id]);
-  const guest = savedAccess(key)?.guest;
-  const { portal, unavailable, offline } = usePortal(guest);
-  const status = !guest ? "No link" : unavailable ? "Link inactive" : offline ? "Offline" : !portal ? "Checking…" :
-    !portal.reply ? "Awaiting review" : portal.reply.decision === "changes" ? "Changes requested" : "Approved";
-  const orders = new Set(client.orders.map(order => order.id));
-  const rows = schedules?.filter(row => orders.has(row.order)).sort((a,b) => a.next.localeCompare(b.next));
-  const next = rows?.find(row => !row.paused);
-  const report = client.items[0]?.contractId ?? client.orders[0].id;
-  return (
-    <li className="grid items-center gap-3 py-4 sm:grid-cols-[1.1fr_1fr_1fr]">
-      <div className="min-w-0 [overflow-wrap:anywhere]">
-        <h3 className="font-semibold">{client.name}</h3>
-        <p className={hint}>{client.items.length} approved {client.items.length === 1 ? "delivery" : "deliveries"}</p>
-      </div>
-      <div className="flex justify-between gap-2 sm:block">
-        <p className={status === "Changes requested" ? "text-sm text-amber-300" : hint}>{status}</p>
-        <Link className={link} to={"/contracts/reports?order=" + encodeURIComponent(report)}>Client report →</Link>
-      </div>
-      <div className="flex justify-between gap-2 sm:block">
-        <p className={hint}>{!rows ? "Storage unavailable" : !next ? rows.length ? "Paused" : "No schedule" :
-          next.sending ? "Check request" : next.next <= localDay() ? "Review due" : dayLabel(next.next)}</p>
-        <Link className={link} to={next ? "/contracts/recurring?order=" + encodeURIComponent(next.order) : "/contracts/recurring"}>Recurring orders →</Link>
-      </div>
-    </li>
-  );
-}
-
-function Overview({ profile }: { profile: string }) {
-  const { localContracts, contractWorkspaces, contractDisputes, canDecideContract } = useAgentExchange();
-  const clients = clientWorkspaces(localContracts, contractWorkspaces, contractDisputes, canDecideContract);
-  const [schedules, setSchedules] = useState<Schedule[] | null>(null);
-  useEffect(() => {
-    function refresh() {
-      try { setSchedules(readSchedules(localStorage, scheduleKey(profile))); }
-      catch { setSchedules(null); }
-    }
-    refresh();
-    window.addEventListener("focus", refresh);
-    window.addEventListener("storage", refresh);
-    return () => {
-      window.removeEventListener("focus", refresh);
-      window.removeEventListener("storage", refresh);
-    };
-  }, [profile]);
-  return (
-    <GlassCard className="sm:px-7">
-      <h2 className="mb-1 text-xl font-semibold">Clients <span className="ml-1 text-ae-text-muted">{clients.length}</span></h2>
-      {clients.length ? <ul className="divide-y divide-white/10">
-        {clients.map(client => <ClientRow key={client.id} client={client} schedules={schedules} profile={profile}/>)}
-      </ul> : <p className={hint}>Client organizations appear here after their first purchase. <Link className={link} to="/buy">Buy work →</Link></p>}
-    </GlassCard>
-  );
-}
 
 type Choice = { action: AgencyAction; title: string; detail: string; confirm: string; expected: Plan };
 

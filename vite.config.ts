@@ -29,10 +29,13 @@ function localReview(): Plugin {
   };
 }
 
-export default defineConfig(({ command, mode }) => {
+export default defineConfig(({ command, mode, isSsrBuild }) => {
   const demo = command === "serve" && mode === "agency-demo";
   return {
-    build: { chunkSizeWarningLimit: 700 },
+    build: {
+      chunkSizeWarningLimit: 700,
+      ...(!isSsrBuild ? { rolldownOptions: { input: { app: "index.html", review: "review.html" } } } : {}),
+    },
     ssr: { noExternal: true },
     server: demo ? { port: 5195 } : undefined,
     define: demo ? {

@@ -174,8 +174,9 @@ function ReportEditor({ client, draft, updateDraft, storageKey, brand, updateBra
             <PrimaryButton disabled={!ready} onClick={download}>Download HTML</PrimaryButton>
           </div>
         </div>
-        {import.meta.env.DEV && ["127.0.0.1", "localhost"].includes(window.location.hostname) && (
-          <ClientPortal storageKey={JSON.stringify(["ax-portal", storageKey, client.id])}
+        {(import.meta.env.PROD || ["127.0.0.1", "localhost"].includes(window.location.hostname)) && (
+          <ClientPortal selection={{ organizationId: client.id, deliveryIds: chosen.map(item => JSON.parse(item.key)[1]) }}
+            storageKey={JSON.stringify(["ax-portal", storageKey, client.id])}
             ready={ready} draft={{ client: client.name, brand, title, intro, items: chosen }}
             restore={report => {
               const selected = restoreSelection(client, report);

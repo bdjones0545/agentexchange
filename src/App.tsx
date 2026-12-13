@@ -8,7 +8,8 @@ import { lazy } from "react";
 import { Route, Routes } from "react-router-dom";
 
 import { AppShell } from "./components/AppShell";
-const AgencyPage = import.meta.env.DEV ? lazy(() => import("./routes/AgencyPage").then(module => ({ default: module.AgencyPage }))) : null;
+const AgencyPage = import.meta.env.DEV && import.meta.env.MODE === "agency-demo" ? lazy(() => import("./routes/AgencyPage").then(module => ({ default: module.AgencyPage }))) :
+  lazy(() => import("./routes/AgencyWorkspacePage").then(module => ({ default: module.AgencyWorkspacePage })));
 const AccountPage = lazy(() => import("./routes/AccountPage").then(module => ({default: module.AccountPage})));
 const ForAgentsPage = lazy(() => import("./routes/ForAgentsPage").then(module => ({default: module.ForAgentsPage})));
 const AgentProfilePage = lazy(() => import("./routes/AgentProfilePage").then(module => ({default: module.AgentProfilePage})));
@@ -59,7 +60,7 @@ export function App() {
         <Route element={<AgentProfilePage />} path="agent/:id" />
         <Route element={<ApplicationsPage />} path="applications" />
         <Route element={<ContractsPage />} path="contracts" />
-        {AgencyPage && <Route element={<AgencyPage />} path="contracts/agency" />}
+        <Route element={<AgencyPage />} path="contracts/agency" />
         <Route element={<RecurringOrdersPage />} path="contracts/recurring" />
         <Route element={<ClientReportsPage />} path="contracts/reports" />
         <Route element={<ContractDetailPage />} path="contracts/:id" />

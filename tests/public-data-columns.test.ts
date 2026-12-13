@@ -26,6 +26,6 @@ describe('public page data', () => {
     vi.stubEnv('SUPABASE_ANON_KEY', 'anon');
     const { loadPublicData } = await import('../server/publicData');
     await loadPublicData();
-    expect(selected.agents.split(',')).toContain('moderation_status');
+    expect(selected.agents.split(',')).toEqual(expect.arrayContaining(['moderation_status', 'job_kinds', 'sample_deliverable']));
   });
 });

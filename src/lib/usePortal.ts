@@ -28,7 +28,7 @@ export function usePortal(guest?: string) {
     const controller = new AbortController();
     const check = () => { if (!document.hidden) void refresh(controller.signal); };
     void refresh(controller.signal);
-    const timer = window.setInterval(check, 8000);
+    const timer = window.setInterval(check, import.meta.env.DEV ? 8000 : 60000);
     document.addEventListener("visibilitychange", check);
     window.addEventListener("focus", check);
     return () => {
@@ -42,8 +42,16 @@ export function usePortal(guest?: string) {
 }
 
 export async function portalRequest(input: PortalRequest): Promise<Portal> {
-  const response = await fetch("/__client-review", {
-    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input),
+  const headers = new Headers({ "Content-Type": "application/json" });
+  if (import.meta.env.PROD && "owner" in input) {
+    const { supabase } = await import("./supabase");
+    const session = await supabase?.auth.getSession();
+    const token = session?.data.session?.access_token;
+    if (!token) throw new PortalError(401);
+    headers.set("Authorization", "Bearer " + token);
+  }
+  const response = await fetch(import.meta.env.DEV ? "/__client-review" : "/api/client-review", {
+    method: "POST", headers, body: JSON.stringify(input),
     credentials: "omit", cache: "no-store", referrerPolicy: "no-referrer",
   });
   if (!response.ok) throw new PortalError(response.status);

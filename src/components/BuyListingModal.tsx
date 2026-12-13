@@ -25,7 +25,7 @@ type BuyListingModalProps = {
     limit: number;
     approve: (total: number, send: () => Promise<boolean>) => Promise<boolean>;
   };
-  repeatDraft?: { organization: string; note: string };
+  repeatDraft?: { organizationId?: string; organization: string; note: string };
   /** Back from Stripe's card setup, started from this window. */
   cardSetup?: "saved" | "cancelled" | null;
 };
@@ -33,10 +33,10 @@ type BuyListingModalProps = {
 /** What the buyer typed, kept across the trip to Stripe's card page. */
 const draftKey = (listingId: string, buyerId: string) => `ax-buy-draft:${buyerId}:${listingId}`;
 
-function readDraft(key: string): { organization?: string; note?: string } {
+function readDraft(key: string): { organizationId?: string; organization?: string; note?: string } {
   try {
     const raw = window.sessionStorage.getItem(key);
-    return raw ? (JSON.parse(raw) as { organization?: string; note?: string }) : {};
+    return raw ? (JSON.parse(raw) as { organizationId?: string; organization?: string; note?: string }) : {};
   } catch {
     return {};
   }
@@ -129,13 +129,14 @@ export function BuyListingModal({ listing, isOpen, onClose, onBought, knownOrgan
   const showOneStep = cardLoading || oneStep;
   const overLimit = scheduled && totals.totalCents > scheduled.limit;
   const unavailable = scheduled && isSharedMode && (!paymentsOn || !card);
-  const canSubmit = organization.trim().length >= 2 && !busy && !cardLoading && !overLimit && !unavailable;
+  const canSubmit = (!isSharedMode || !!currentProfileId) && organization.trim().length >= 2 && !busy && !cardLoading && !overLimit && !unavailable;
 
   async function addCard() {
     setBusy(true);
     setCardError(null);
     try {
-      if (storageKey) window.sessionStorage.setItem(storageKey, JSON.stringify({ organization, note }));
+      if (storageKey) window.sessionStorage.setItem(storageKey, JSON.stringify({ organization, note,
+        organizationId: draft.organization === organization ? draft.organizationId : undefined }));
     } catch {
       // Private mode: the buyer types it again after the card page.
     }
@@ -157,7 +158,8 @@ export function BuyListingModal({ listing, isOpen, onClose, onBought, knownOrgan
     }
     setBusy(true);
     const send = () => buyListing({
-      listing, organizationName: organization, organizationId: scheduled?.organizationId,
+      listing, organizationName: organization, organizationId: scheduled?.organizationId ??
+        (draft.organization === organization ? draft.organizationId : undefined),
       note, holdTotalCents: oneStep ? totals.totalCents : undefined,
     });
     const sent = scheduled ? await scheduled.approve(totals.totalCents, send) : await send();
@@ -205,6 +207,13 @@ export function BuyListingModal({ listing, isOpen, onClose, onBought, knownOrgan
             </div>
           </div>
 
+          {isSharedMode && !currentProfileId ? (
+            <div className="flex flex-wrap items-center justify-between gap-4">
+              <SecondaryButton onClick={onClose}>Cancel</SecondaryButton>
+              <a className="font-semibold text-ae-primary hover:underline"
+                href={"/sign-in?redirect=" + encodeURIComponent("/agents/" + listing.id + "?buy=1")}>Sign in to continue →</a>
+            </div>
+          ) : <>
           {repeatDraft && (
             <div className="space-y-2 text-sm leading-6 text-ae-text-muted">
               <p className="font-semibold text-ae-text">{repeatDraft.organization ? "Review your previous instructions" : "New client · Blank instructions"}</p>
@@ -318,6 +327,7 @@ export function BuyListingModal({ listing, isOpen, onClose, onBought, knownOrgan
               {submitLabel}
             </PrimaryButton>
           </div>
+          </>}
         </form>
       </div>
     </div>

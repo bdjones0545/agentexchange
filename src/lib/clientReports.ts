@@ -60,23 +60,4 @@ export function reportDate(date: string) {
   return parsed.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
 }
 
-export const colors = {
-  Pine: "#14634e", Cobalt: "#294fa4", Copper: "#98431c", Plum: "#743e74", Ink: "#263548",
-};
-export type Brand = { name: string; color: string; logo: string };
-export const defaultBrand: Brand = { name: "", color: colors.Pine, logo: "" };
-export const maxLogoSize = 300 * 1024;
-
-export function readBrand(value: string | null): Brand {
-  try {
-    const input = JSON.parse(value ?? "null");
-    return {
-      name: typeof input?.name === "string" ? input.name.slice(0, 80) : "",
-      color: typeof input?.color === "string" && /^#[a-f0-9]{6}$/i.test(input.color) ? input.color : colors.Pine,
-      logo: typeof input?.logo === "string" && input.logo.length <= maxLogoSize * 4 / 3 + 40 &&
-        /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+=*$/.test(input.logo) ? input.logo : "",
-    };
-  } catch {
-    return defaultBrand;
-  }
-}
+export { colors, defaultBrand, maxLogoSize, readBrand, type Brand } from "./sharedReport.js";

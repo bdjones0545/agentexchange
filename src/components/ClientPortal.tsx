@@ -3,7 +3,7 @@ import { Link } from "react-router-dom";
 import { useAgencyPlan } from "../lib/useAgencyPlan";
 import { hasAgency, readPlan } from "../lib/agency";
 import { copyText } from "../lib/deliverableExport";
-import { newAccess, portalTime, PortalError, sharedReport, type Access, type SharedReport } from "../lib/portal";
+import { newAccess, portalTime, PortalError, sharedReport, type Access, type Selection, type SharedReport } from "../lib/portal";
 import { portalRequest, usePortal } from "../lib/usePortal";
 import { PrimaryButton } from "./PrimaryButton";
 import { SecondaryButton } from "./SecondaryButton";
@@ -18,9 +18,9 @@ export function savedAccess(key: string): Access | undefined {
   } catch { /* Creation checks storage before publishing. */ }
 }
 
-type Props = { storageKey: string; draft: SharedReport; ready: boolean; restore: (report: SharedReport) => boolean };
+type Props = { selection: Selection; storageKey: string; draft: SharedReport; ready: boolean; restore: (report: SharedReport) => boolean };
 
-export function ClientPortal({ storageKey, draft, ready, restore }: Props) {
+export function ClientPortal({ selection, storageKey, draft, ready, restore }: Props) {
   const { profile, agency, plan, error } = useAgencyPlan();
   const [access, setAccess] = useState(() => savedAccess(storageKey));
   const [expanded, setExpanded] = useState(!!access);
@@ -44,7 +44,7 @@ export function ClientPortal({ storageKey, draft, ready, restore }: Props) {
       }
       localStorage.setItem(storageKey, JSON.stringify(keys));
       try {
-        await portalRequest({ action: "create", ...keys, report, days });
+        await portalRequest({ action: "create", ...selection, ...keys, report, days });
       } catch (e) {
         if (e instanceof PortalError) localStorage.removeItem(storageKey);
         else setAccess(keys);
@@ -72,7 +72,7 @@ export function ClientPortal({ storageKey, draft, ready, restore }: Props) {
         </button>
       </div>
       {expanded && (access ? (
-        <ManagePortal key={access.guest} access={access} draft={draft} ready={ready} restore={restore} forget={forget} />
+        <ManagePortal selection={selection} key={access.guest} access={access} draft={draft} ready={ready} restore={restore} forget={forget} />
       ) : profile && !agency ? (
         <div className={muted}>
           {error || (!plan ? "Checking plan…" : "Create private review links and collect client feedback with Agency.")}
@@ -80,7 +80,7 @@ export function ClientPortal({ storageKey, draft, ready, restore }: Props) {
         </div>
       ) : (
         <>
-          <p className={muted}>Share the preview with {draft.client}. Anyone with the link can read, download and respond. This local link works only on this computer.</p>
+          <p className={muted}>Share the preview with {draft.client}. Anyone with the link can read, download and respond. {import.meta.env.DEV ? "This local link works only on this computer." : "Use this browser to update or revoke the link."}</p>
           <div className="flex flex-wrap items-end gap-3">
             <label className="space-y-1 text-sm font-medium">
               <span>Link expires in</span>
@@ -100,7 +100,7 @@ export function ClientPortal({ storageKey, draft, ready, restore }: Props) {
   );
 }
 
-function ManagePortal({ draft, ready, access, forget, restore }: Omit<Props, "storageKey"> & { access: Access; forget: () => void }) {
+function ManagePortal({ selection, draft, ready, access, forget, restore }: Omit<Props, "storageKey"> & { access: Access; forget: () => void }) {
   const { portal, setPortal, unavailable, offline, refresh } = usePortal(access.guest);
   const [confirm, setConfirm] = useState<"update" | "revoke" | "restore" | null>(null);
   const [busy, setBusy] = useState(false);
@@ -117,7 +117,7 @@ function ManagePortal({ draft, ready, access, forget, restore }: Omit<Props, "st
         await portalRequest({ action: "revoke", ...access });
         forget();
       } else if (ready) {
-        setPortal(await portalRequest({ action: "update", ...access, version: portal.version, report: sharedReport(draft) }));
+        setPortal(await portalRequest({ action: "update", ...selection, ...access, version: portal.version, report: sharedReport(draft) }));
         setNotice("The revised report is available at the same link.");
       }
     } catch (e) {
@@ -142,11 +142,11 @@ function ManagePortal({ draft, ready, access, forget, restore }: Omit<Props, "st
         <p>{portal.report.title}</p>
         {reply && <p className={muted}>Received {portalTime(reply.at)} · Report feedback only</p>}
         {reply?.note && <blockquote className="max-h-56 overflow-y-auto whitespace-pre-wrap rounded-lg bg-ae-background/70 p-3 leading-6">{reply.note}</blockquote>}
-        <p className={muted}>Local link · Expires {portalTime(portal.expires)}</p>
+        <p className={muted}>Expires {portalTime(portal.expires)}</p>
       </div>
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
         <a className={textLink} href={link} target="_blank" rel="noreferrer noopener">Open client view ↗</a>
-        <button className={textLink} onClick={async () => setNotice(await copyText(link) ? "Local link copied." : "Use Open client view and copy the address.")}>Copy link</button>
+        <button className={textLink} onClick={async () => setNotice(await copyText(link) ? "Link copied." : "Use Open client view and copy the address.")}>Copy link</button>
         <button className="text-sm text-ae-text-muted hover:underline" onClick={() => setConfirm("revoke")}>Revoke link</button>
       </div>
       {(changed || !ready) && !confirm && <div className="space-y-2 border-t border-white/10 pt-3">

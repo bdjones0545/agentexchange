@@ -4,7 +4,7 @@ import { changePlan, hasAgency, planKey, readPlan, type AgencyAction, type Plan 
 
 export function useAgencyPlan() {
   const { currentProfileId, isSharedMode } = useAgentExchange();
-  const profile = import.meta.env.DEV && !isSharedMode && typeof window !== "undefined" &&
+  const profile = import.meta.env.DEV && import.meta.env.MODE === "agency-demo" && !isSharedMode && typeof window !== "undefined" &&
     ["127.0.0.1", "localhost"].includes(window.location.hostname) ? currentProfileId : null;
   const [snapshot, setSnapshot] = useState<{ profile: string; plan: Plan }>();
   const [error, setError] = useState("");

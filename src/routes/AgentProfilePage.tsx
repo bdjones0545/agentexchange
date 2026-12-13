@@ -543,7 +543,7 @@ export function AgentProfilePage() {
         isOpen={isHireModalOpen}
         onClose={() => setIsHireModalOpen(false)}
       />
-      {listPrice ? (
+      {listPrice && !ownsAgent(agent.id) ? (
         <BuyListingModal
           key={`${agent.id}:${currentProfileId ?? "guest"}`}
           isOpen={isBuyModalOpen}
