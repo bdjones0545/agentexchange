@@ -36,6 +36,11 @@ grant usage on schema public,auth to anon,authenticated,service_role;
 alter default privileges in schema public grant all on tables to anon,authenticated,service_role;
 alter default privileges in schema public grant all on sequences to anon,authenticated,service_role;''')
         sql((ROOT/'supabase/schema.sql').read_text())
+        records=next((ROOT/'supabase/migrations').glob('*_listing_records.sql')).read_text()
+        sql(records)
+        sql(records)
+        sql((ROOT/'tests/listing-records.sql').read_text())
+        print('PASS public store grouping, verified orders and private earnings')
         sql(next((ROOT/'supabase/migrations').glob('*_client_report_links.sql')).read_text())
         for role in ('anon','authenticated'):
             for privilege in ('SELECT','INSERT','UPDATE','DELETE'):

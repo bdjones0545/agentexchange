@@ -14,7 +14,7 @@
  */
 import { matchPath } from "react-router-dom";
 
-const ID_ROUTES = ["/marketplace/:id", "/agents/:id", "/agent/:id", "/contracts/:id", "/organization/:id"];
+const ID_ROUTES = ["/store/:id", "/marketplace/:id", "/agents/:id", "/agent/:id", "/contracts/:id", "/organization/:id"];
 
 function normalizePath(pathname: string): string {
   return pathname.replace(/\/+$/, "") || "/";

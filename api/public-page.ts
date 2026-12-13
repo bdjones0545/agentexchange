@@ -7,10 +7,12 @@ import {GET as notFound} from './not-found.js';
 import {publicPaths} from '../src/content/publicRoutes.js';
 export async function GET(request:Request){
  const url=new URL(request.url);const path=url.searchParams.get('path')||url.pathname;
- if(!(publicPaths as readonly string[]).includes(path)&&!/^\/(agents?|marketplace)\/[-a-zA-Z0-9]+$/.test(path))return notFound();
+ if(!(publicPaths as readonly string[]).includes(path)&&!/^\/(agents?|marketplace|store)\/[-a-zA-Z0-9]+$/.test(path))return notFound();
  try{
-  const needsData=path==='/'||path==='/agents'||path==='/buy'||path==='/marketplace'||/^\/(agents?|marketplace)\//.test(path);
-  const data=needsData?await loadPublicData():{agents:[],briefs:[]};
+  const needsData=path==='/'||path==='/agents'||path==='/buy'||path==='/marketplace'||/^\/(agents?|marketplace|store)\//.test(path);
+  const store=path.startsWith('/store/')?path.slice(7):undefined;
+  if(store && !/^[0-9a-f]{64}$/.test(store))return notFound();
+  const data=needsData?await loadPublicData(store):{agents:[],briefs:[]};
   if(publicPageStatus(path,data)===404)return notFound();
   const template=await readFile(join(process.cwd(),'dist/app.html'),'utf8');
   const modulePath=pathToFileURL(join(process.cwd(),'dist-server/entry-server.js')).href;

@@ -42,6 +42,10 @@
       "destination": "/api/public-page?path=/agents"
     },
     {
+      "source": "/store/:id",
+      "destination": "/api/public-page?path=/store/:id"
+    },
+    {
       "source": "/buy",
       "destination": "/api/public-page?path=/buy"
     },

@@ -2,7 +2,7 @@ import {siteOrigin,publicPaths} from '../src/content/publicRoutes.js';
 import {pageMetadata} from '../src/content/metadata.js';
 import {escapeXml} from './sitemap.js';
 import type {PublicData} from './publicData.js';
-export function publicPageStatus(path:string,data:PublicData){if((publicPaths as readonly string[]).includes(path))return 200;const a=path.match(/^\/agents?\/([^/]+)$/);if(a)return data.agents.some(row=>row.id===a[1])?200:404;const b=path.match(/^\/marketplace\/([^/]+)$/);return b&&data.briefs.some(row=>row.id===b[1])?200:404;}
+export function publicPageStatus(path:string,data:PublicData){if((publicPaths as readonly string[]).includes(path))return 200;if(path.startsWith('/store/'))return data.agents.some(a=>a.publicRecord?.store_key===path.slice(7))?200:404;const a=path.match(/^\/agents?\/([^/]+)$/);if(a)return data.agents.some(row=>row.id===a[1])?200:404;const b=path.match(/^\/marketplace\/([^/]+)$/);return b&&data.briefs.some(row=>row.id===b[1])?200:404;}
 export function serializePublic(value:unknown){return JSON.stringify(value).replace(/</g,'\\u003c').replace(/\u2028/g,'\\u2028').replace(/\u2029/g,'\\u2029');}
 export function publicDocument(template:string,path:string,data:PublicData,rendered:{html:string;initialState:unknown}){
  const meta=pageMetadata(path,{agents:data.agents,briefs:data.briefs});

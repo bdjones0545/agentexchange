@@ -25,6 +25,8 @@ type BuyListingModalProps = {
     limit: number;
     approve: (total: number, send: () => Promise<boolean>) => Promise<boolean>;
   };
+  initialNote?: string;
+  resumeConcierge?: boolean;
   repeatDraft?: { organizationId?: string; organization: string; note: string };
   /** Back from Stripe's card setup, started from this window. */
   cardSetup?: "saved" | "cancelled" | null;
@@ -52,13 +54,28 @@ const cardName = (card: SavedCard) =>
  * is held before that. With payments off, it is a request the buyer funds
  * after acceptance.
  */
-export function BuyListingModal({ listing, isOpen, onClose, onBought, knownOrganizations = [], repeatDraft, scheduled, cardSetup = null }: BuyListingModalProps) {
+export function BuyListingModal({ listing, isOpen, onClose, onBought, knownOrganizations = [], initialNote, resumeConcierge, repeatDraft, scheduled, cardSetup = null }: BuyListingModalProps) {
   const titleId = useId();
   const { buyListing, currentProfileId, isSharedMode } = useAgentExchange();
   const storageKey = !scheduled && currentProfileId ? draftKey(listing.id, currentProfileId) : null;
   const [draft] = useState(() => repeatDraft ?? (cardSetup && storageKey ? readDraft(storageKey) : {}));
   const [organization, setOrganization] = useState(draft.organization ?? knownOrganizations[0] ?? "");
-  const [note, setNote] = useState(draft.note ?? "");
+  const handoff = "ax-concierge:" + listing.id;
+  const [note, setNote] = useState(() => {
+    if (draft.note != null || initialNote) return draft.note ?? initialNote ?? "";
+    if (resumeConcierge && currentProfileId) {
+      try {
+        const saved = JSON.parse(sessionStorage.getItem(handoff) ?? "null");
+        if (saved?.until > Date.now() && typeof saved.note === "string") return String(saved.note).slice(0,160);
+      } catch { /* Storage may be unavailable. */ }
+    }
+    return "";
+  });
+  useEffect(() => {
+    if (resumeConcierge && currentProfileId) {
+      try { sessionStorage.removeItem(handoff); } catch { /* The form still works. */ }
+    }
+  }, [resumeConcierge, currentProfileId, handoff]);
   const [busy, setBusy] = useState(false);
   const [buyerFeeBps, setBuyerFeeBps] = useState(300);
   const [paymentsOn, setPaymentsOn] = useState(false);
@@ -211,7 +228,13 @@ export function BuyListingModal({ listing, isOpen, onClose, onBought, knownOrgan
             <div className="flex flex-wrap items-center justify-between gap-4">
               <SecondaryButton onClick={onClose}>Cancel</SecondaryButton>
               <a className="font-semibold text-ae-primary hover:underline"
-                href={"/sign-in?redirect=" + encodeURIComponent("/agents/" + listing.id + "?buy=1")}>Sign in to continue →</a>
+                onClick={() => {
+                  if (initialNote) {
+                    try { sessionStorage.setItem(handoff, JSON.stringify({ note: initialNote, until: Date.now() + 1800000 })); }
+                    catch { /* Sign-in still works when storage is blocked. */ }
+                  }
+                }}
+                href={"/sign-in?redirect=" + encodeURIComponent("/agents/" + listing.id + "?buy=1" + (initialNote ? "&concierge=1" : ""))}>Sign in to continue →</a>
             </div>
           ) : <>
           {repeatDraft && (
