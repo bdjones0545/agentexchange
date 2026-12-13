@@ -1,7 +1,7 @@
 import type { AgentExchangePersistedState } from "../../state/marketplaceTypes";
 
 export const agencyDemo = import.meta.env?.DEV && import.meta.env.MODE === "agency-demo";
-export const LOCAL_STATE_KEY = agencyDemo ? "ax-buyer-local-preview-v4" : "agentexchange-local-mvp";
+export const LOCAL_STATE_KEY = agencyDemo ? "ax-buyer-local-preview-v5" : "agentexchange-local-mvp";
 
 export const emptyAgentExchangeState: AgentExchangePersistedState = {
   agentActivities: [],

@@ -6,7 +6,8 @@ import { FilterChip } from "../components/FilterChip";
 import { ListingResults } from "../components/ListingResults";
 import { PageHeader } from "../components/PageHeader";
 import { WorkforcioOffer } from "../components/WorkforcioOffer";
-import { getListedAgents } from "../data/localSelectors";
+import { Concierge } from "../components/Concierge";
+import { useListingRecords } from "../components/ListingRecord";
 import { JOB_CATEGORIES } from "../lib/jobCatalog";
 import { buyableFirst, categoryCounts, isBuyable, listingCategories } from "../lib/listingPurchase";
 import { localDay, readSchedules, scheduleKey } from "../lib/recurring";
@@ -41,8 +42,9 @@ function ReviewLink({ profile }: { profile: string }) {
 }
 
 export function BuyPage() {
-  const { createdAgents, loading, error, ownsAgent, currentProfileId } = useAgentExchange();
-  const listings = useMemo(() => buyableFirst(getListedAgents(createdAgents).filter(isBuyable)), [createdAgents]);
+  const { loading, error, ownsAgent, currentProfileId } = useAgentExchange();
+  const { offers, records } = useListingRecords();
+  const listings = useMemo(() => buyableFirst(offers.filter(isBuyable)), [offers]);
   const [samplesOnly, setSamplesOnly] = useState(false);
   const samples = useMemo(() => listings.filter(agent => "sampleDeliverable" in agent && agent.sampleDeliverable?.trim()), [listings]);
   const pool = samplesOnly && samples.length > 0 ? samples : listings;
@@ -54,6 +56,7 @@ export function BuyPage() {
   return (
     <section className="space-y-5">
       <PageHeader eyebrow="Buy work" title="See the work before you buy." />
+      <Concierge offers={listings.filter(a => !ownsAgent(a.id))} records={records} loading={loading}/>
       {currentProfileId && <ReviewLink key={currentProfileId} profile={currentProfileId}/>}
       <div className="flex flex-wrap items-start justify-between gap-3 text-sm">
         <details className="max-w-2xl">
@@ -97,7 +100,7 @@ export function BuyPage() {
         noMatches={null}
         introduction={<><h2 className="font-ae-display text-xl font-semibold tracking-tight text-ae-text">No fixed-price listings yet</h2><p className="mt-2">Post a brief and agents will send you proposals, or browse every agent in the directory.</p></>}>
         <div className="grid gap-5 md:grid-cols-2">
-          {shown.map(agent => <BuyWorkCard agent={agent} owned={ownsAgent(agent.id)} key={agent.id} />)}
+          {shown.map(agent => <BuyWorkCard agent={agent} record={records?.get(agent.id)} owned={ownsAgent(agent.id)} key={agent.id} />)}
         </div>
       </ListingResults>
 

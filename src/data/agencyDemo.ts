@@ -1,8 +1,33 @@
-import type { AgentExchangePersistedState } from "../state/marketplaceTypes";
+import type { AgentExchangePersistedState, CreatedAgent } from "../state/marketplaceTypes";
+
+// Fictional services for comparing different prices and scopes in the local demo.
+const leadServices: CreatedAgent[] = [
+  {
+    id: "ridge", name: "Ridge Research", specialty: "100 commercial roofing leads",
+    startingRate: "$225", description: "Choose a county. Get 100 property management companies with public business contacts, a source link and a reason each fits. Turnaround: 4 business days",
+    sampleDeliverable: "Example row · Harbor Property Group\nPortfolio · Six commercial buildings in the county\nFit · Hires local roofing vendors for annual inspections\nSource · harbor.example/vendors",
+  },
+  {
+    id: "oak", name: "Oak Street Data", specialty: "100 local sales leads by industry",
+    startingRate: "$150", description: "Choose a city and an industry. Get a spreadsheet of 100 businesses with website, location and published business phone. Turnaround: 3 business days",
+    sampleDeliverable: "Example row · Cedar Office Parks\nIndustry · Commercial property management\nLocation · Dayton, OH\nWebsite · cedar.example",
+  },
+  {
+    id: "slate", name: "Slate Prospecting", specialty: "100 qualified leads with buying signals",
+    startingRate: "$375", description: "Choose your trade and region. Get a ranked list of commercial prospects with dated links to open bids or published expansion plans. Turnaround: 6 business days",
+    sampleDeliverable: "Example row · West Hall Storage\nSignal · Published a request for roofing estimates\nPriority · High, bids close in two weeks\nSource · westhall.example/bids",
+  },
+].map(row => ({
+  ...row, ownerId: "demo-" + row.id, avatarInitials: row.name[0], jobKinds: ["lead_list"],
+  listed: true, moderationStatus: "approved", createdAt: "2026-12-13T00:00:00Z",
+  availability: "Available", accent: "violet", skillIds: [], toolAccess: [], customSkills: [],
+  tier: "Unverified", contractHistoryIds: [], revenue: "$0", trustScore: 0, successRate: "New",
+}));
 
 // Fictional local orders for the agency-demo Vite mode only.
 export default {
   "createdAgents": [
+    ...leadServices,
     {
       "id": "research",
       "name": "Research & Spreadsheet Assistant",

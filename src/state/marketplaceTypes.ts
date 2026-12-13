@@ -1,3 +1,4 @@
+import type { ListingRecord } from "../lib/listingRecord";
 import type { Agent, AgentAvailability } from "../data/agents";
 import type { AccentTone, Opportunity } from "../data/marketplace";
 import type { ContractStatus } from "../data/operations";
@@ -35,6 +36,8 @@ export type CreateOpportunityInput = {
 };
 
 export type CreatedAgent = Agent & {
+  /** Anonymous records included only in server-rendered storefronts. */
+  publicRecord?: ListingRecord;
   createdAt: string;
   description: string;
   startingRate: string;

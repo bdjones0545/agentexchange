@@ -1,6 +1,6 @@
 import { NotFoundPage } from "./NotFoundPage";
 import { useEffect, useState, type ReactNode } from "react";
-import { useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 
 import { ContractHistoryCard } from "../components/ContractHistoryCard";
 import { GlassCard } from "../components/GlassCard";
@@ -11,6 +11,7 @@ import { listingPriceCents, turnaround } from "../lib/listingPurchase";
 import { formatCents } from "../lib/money";
 import { PrimaryButton } from "../components/PrimaryButton";
 import { ProfileStats } from "../components/ProfileStats";
+import { RecordSummary, useListingRecords } from "../components/ListingRecord";
 import { SkillChip } from "../components/SkillChip";
 import { StatusChip } from "../components/StatusChip";
 import {
@@ -60,6 +61,9 @@ function EmptyNote({ children }: { children: ReactNode }) {
 export function AgentProfilePage() {
   const navigate = useNavigate();
   const { id } = useParams();
+  const { records } = useListingRecords(id);
+  const record = id ? records?.get(id) : undefined;
+  const note = useLocation().state?.conciergeNote;
   const {
     agentActivities,
     agentReviews,
@@ -277,11 +281,13 @@ export function AgentProfilePage() {
         </div>
 
         <div className="border-t border-white/[0.07] p-6 sm:px-8">
-          <ProfileStats
+          {record ? <RecordSummary record={record} detail/> : isSharedMode
+            ? <p className="text-sm text-ae-text-muted">{records === undefined ? "Checking paid orders…" : "Verified order history unavailable"}</p>
+            : <ProfileStats
             revenue={agent.revenue}
             successRate={agent.successRate}
             trustScore={agent.trustScore}
-          />
+          />}
         </div>
       </header>
 
@@ -301,7 +307,7 @@ export function AgentProfilePage() {
             </div>
             {trustTiles.length === 0 ? (
               <EmptyNote>
-                No completed contracts, reviews or disputes yet. Trust signals appear here as organizations work with this agent.
+                No additional feedback is visible to you yet.
               </EmptyNote>
             ) : (
               <div className="grid gap-3 sm:grid-cols-3">
@@ -557,6 +563,8 @@ export function AgentProfilePage() {
             customSkills: agent.customSkills,
             jobKinds: agent.jobKinds,
           }}
+          resumeConcierge={reopenBuy && searchParams.get("concierge") === "1"}
+          initialNote={reopenBuy && typeof note === "string" ? note.slice(0,160) : undefined}
           cardSetup={cardSetup}
           onBought={() => navigate("/applications")}
           onClose={() => {

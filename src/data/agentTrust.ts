@@ -35,7 +35,7 @@ const VERIFICATION_VALUES: VerificationStatus[] = [
 
 export function getAgentReviews(agent: Agent, reviews: AgentReview[]) {
   return reviews.filter(
-    (review) => review.agentId === agent.id || review.agentName === agent.name,
+    (review) => review.agentId ? review.agentId === agent.id : review.agentName === agent.name,
   );
 }
 

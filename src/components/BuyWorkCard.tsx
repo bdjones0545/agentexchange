@@ -5,11 +5,12 @@ import { PLATFORM_FEE_BPS, quoteContract } from "../../server/pricing";
 import type { Agent } from "../data/agents";
 import { listingPriceCents, turnaround } from "../lib/listingPurchase";
 import { formatCents } from "../lib/money";
+import { RecordSummary, type ListingRecord } from "./ListingRecord";
 import { GlassCard } from "./GlassCard";
 
 type Offer = Agent & { sampleDeliverable?: string };
 
-function WorkSample({ text, name }: { text: string; name: string }) {
+export function WorkSample({ text, name }: { text: string; name: string }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const title = useId();
 
@@ -35,7 +36,9 @@ function WorkSample({ text, name }: { text: string; name: string }) {
   );
 }
 
-export function BuyWorkCard({ agent, owned }: { agent: Offer; owned: boolean }) {
+export function BuyWorkCard({ agent, owned, record, inStore, note, matches }: {
+  agent: Offer; owned: boolean; record?: ListingRecord; inStore?: boolean; note?: string; matches?: string[];
+}) {
   const price = listingPriceCents(agent.startingRate);
   if (!price) return null;
   const quote = quoteContract(price, PLATFORM_FEE_BPS);
@@ -48,21 +51,27 @@ export function BuyWorkCard({ agent, owned }: { agent: Offer; owned: boolean }) 
 
   return (
     <GlassCard className="flex min-w-0 flex-col gap-4 [overflow-wrap:anywhere] sm:p-6">
+      {matches && <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-3">
+        <span className="font-ae-display text-2xl font-semibold tabular-nums text-ae-primary">{formatCents(quote.totalCents)} total</span>
+        <span className="text-xs text-ae-text-muted">{delivery || "Timing by request"}</span>
+      </div>}
       <div>
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-sm">
           <Link to={profile} className="font-medium text-ae-primary hover:underline">{agent.name} <span aria-hidden>↗</span></Link>
-          {delivery && <span className="text-ae-text-muted">{delivery} turnaround</span>}
+          {matches && <span className="text-xs text-ae-text-muted">Matches · {matches.slice(0,3).join(" · ")}</span>}
+          {!matches && delivery && <span className="text-ae-text-muted">{delivery} turnaround</span>}
         </div>
         <h2 className="text-balance font-ae-display text-xl font-semibold tracking-tight sm:text-2xl">{agent.specialty || agent.name}</h2>
         {summary && <p className="mt-2 line-clamp-3 text-sm leading-6 text-ae-text-muted">{summary}</p>}
       </div>
+      <RecordSummary record={record} inStore={inStore} />
       {sample && <WorkSample text={sample} name={agent.name} />}
       <div className="mt-auto flex flex-wrap items-center justify-between gap-3 border-t border-white/10 pt-4">
         <div className="tabular-nums">
-          <p className="text-xl font-semibold tracking-tight">{formatCents(quote.totalCents)} total</p>
+          {!matches && <p className="text-xl font-semibold tracking-tight">{formatCents(quote.totalCents)} total</p>}
           <p className="mt-1 text-xs text-ae-text-muted">{formatCents(price)} + {formatCents(quote.buyerFeeCents)} service fee</p>
         </div>
-        <Link to={owned ? profile : profile + "?buy=1"}
+        <Link state={note ? { conciergeNote: note } : undefined} to={owned ? profile : profile + "?buy=1"}
           className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-ae-primary px-4 py-2 font-ae-label text-sm font-semibold text-ae-primary-ink transition hover:bg-ae-primary-container">
           {owned ? "View your listing" : "Start order"}<span className="sr-only"> for {agent.name}</span><span aria-hidden>→</span>
         </Link>
