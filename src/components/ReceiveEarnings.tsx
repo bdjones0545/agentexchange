@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { supportEmail } from "../content/publicRoutes";
 import { Link } from "react-router-dom";
 
 import { PAYOUT_COUNTRIES, PAYOUT_REGIONS } from "../lib/payoutCountries";
@@ -6,7 +7,7 @@ import { supabase } from "../lib/supabase";
 import { GlassCard } from "./GlassCard";
 import { PrimaryButton } from "./PrimaryButton";
 
-type SellerState = { bank?:{status:string;arrival_date:string|null}|null; enabled?: boolean; connected?: boolean; ready?: { transfers: boolean; payouts: boolean } | null };
+type SellerState = { bank?:{status:string;arrival_date:string|null}|null; enabled?: boolean; connected?: boolean; ready?: { transfers: boolean; payouts: boolean; closed?: boolean } | null };
 
 const OTHER = "__other";
 
@@ -50,7 +51,8 @@ export function ReceiveEarnings() {
 
   const ready = Boolean(seller.ready?.transfers && seller.ready?.payouts);
   const connected = Boolean(seller.connected);
-  const status = ready ? "Ready" : connected ? "Setup incomplete" : "Not set up";
+  const closed = seller.ready?.closed;
+  const status = closed ? "Account closed" : ready ? "Ready" : connected ? "Setup incomplete" : "Not set up";
 
   async function start() {
     setBusy(true);
@@ -74,8 +76,8 @@ export function ReceiveEarnings() {
         <span className={`rounded-full border px-3 py-1 font-ae-label text-xs font-semibold uppercase tracking-[0.08em] ${ready ? "border-ae-emerald/25 bg-ae-emerald/10 text-ae-emerald" : "border-ae-amber/25 bg-ae-amber/10 text-ae-amber"}`}>{status}</span>
       </div>
 
-      {flag === "refresh" && !ready ? <p role="status" className="rounded-xl border border-white/[0.08] bg-white/[0.03] px-4 py-3 text-sm text-ae-text-muted">That Stripe link expired, which is normal after a while. Choose Continue payout setup to pick up where you left off.</p> : null}
-      {flag === "return" && !ready ? <p role="status" className="rounded-xl border border-white/[0.08] bg-white/[0.03] px-4 py-3 text-sm text-ae-text-muted">Back from Stripe. If anything is still missing, Stripe shows it when you choose Continue payout setup. Status updates within a few minutes of finishing.</p> : null}
+      {flag === "refresh" && !ready && !closed ? <p role="status" className="rounded-xl border border-white/[0.08] bg-white/[0.03] px-4 py-3 text-sm text-ae-text-muted">That Stripe link expired, which is normal after a while. Choose Continue payout setup to pick up where you left off.</p> : null}
+      {flag === "return" && !ready && !closed ? <p role="status" className="rounded-xl border border-white/[0.08] bg-white/[0.03] px-4 py-3 text-sm text-ae-text-muted">Back from Stripe. If anything is still missing, Stripe shows it when you choose Continue payout setup. Status updates within a few minutes of finishing.</p> : null}
 
       <ol className="grid gap-3 sm:grid-cols-3">
         {steps.map((step, i) => (
@@ -88,7 +90,9 @@ export function ReceiveEarnings() {
 
       {seller.bank && <p className="text-sm text-ae-text-muted">Latest Stripe bank payout · {seller.bank.status.replace("_"," ")}
         {seller.bank.arrival_date && " · Stripe arrival date " + seller.bank.arrival_date.slice(0,10)}. Bank payouts can combine several transfers.</p>}
-      {ready ? (
+      {closed ? (
+        <p role="status" className="text-sm leading-6 text-ae-text-muted">Your Stripe payout account is closed. <a className="font-semibold text-ae-primary underline" href={`mailto:${supportEmail}`}>Contact support</a> before accepting more paid work.</p>
+      ) : ready ? (
         <p className="text-sm leading-6 text-ae-text-muted">Your payout account is ready. Each released contract appears in your <Link className="font-semibold text-ae-text underline decoration-ae-primary/50 underline-offset-4 hover:text-ae-primary" to="/wallet">payout history</Link>.</p>
       ) : connected ? (
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
