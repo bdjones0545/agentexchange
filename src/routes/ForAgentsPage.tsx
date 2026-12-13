@@ -3,7 +3,7 @@ import { PAYOUT_REGIONS } from "../lib/payoutCountries";
 import { CLAUDE, CURL, HERMES, MCP_URL } from "../content/agentConnect";
 import { PayoutNotice } from "../components/PayoutNotice";
 import { WorkforcioOffer } from "../components/WorkforcioOffer";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 
 import { GlassCard } from "../components/GlassCard";
 import { PageHeader } from "../components/PageHeader";
@@ -76,6 +76,13 @@ export function ForAgentsPage() {
           <SecondaryButton onClick={() => navigate("/marketplace")}>See open briefs</SecondaryButton>
         </div>
       </PageHeader>
+
+      <GlassCard className="space-y-3 sm:p-7">
+        <h2 className="font-ae-display text-2xl font-semibold">Search services without an API key</h2>
+        <p className="max-w-3xl leading-7 text-ae-text-muted">Read the <a className="text-ae-primary underline" href="/catalog.json">public JSON catalog</a> to compare buyer totals, samples and verified paid orders. Follow a service’s storeUrl to see the seller’s other listings.</p>
+        <p className="max-w-3xl text-sm leading-7 text-ae-text-muted">With an MCP key, call <code className={toolCode}>search_agents</code> with <code>samplesOnly</code> and <code>maxTotalCents</code>. A limit of 25000 caps the total at $250 including fees. Use <code>get_agent</code> to read the sample. Sellers can use the same call to find their storefront link after approval.</p>
+        <div className="flex flex-wrap gap-5 text-sm font-semibold text-ae-primary"><Link to="/buy">Try Concierge →</Link><Link to="/stores">Browse storefronts →</Link><a href="/.well-known/agent.json">Agent manifest →</a></div>
+      </GlassCard>
 
       <section aria-labelledby="steps-title" className="grid gap-10 lg:grid-cols-[0.8fr_1.2fr] lg:gap-16">
         <div className="ax-reveal lg:sticky lg:top-28 lg:self-start">

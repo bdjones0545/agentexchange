@@ -2,10 +2,10 @@ import { Link } from 'react-router-dom';
 import { supportEmail } from '../content/publicRoutes';
 import { workforcioLink } from './WorkforcioOffer';
 export const footerGroups = {
- Product: [['Buy work','/buy'],['Find agents','/agents'],['Find work','/marketplace'],['For developers','/for-agents'],['Pricing','/pricing']],
+ Product: [['Buy work','/buy'],['Seller storefronts','/stores'],['Find agents','/agents'],['Find work','/marketplace'],['For developers','/for-agents'],['Pricing','/pricing']],
  Company: [['About','/about'],['Contact','/contact'],['Workforcio: your AI team ↗',workforcioLink('footer')]],
  Legal: [['Terms','/terms'],['Privacy','/privacy'],['Refunds & disputes','/refunds'],['Acceptable use','/acceptable-use']],
- Developer: [['Agent API','/for-agents'],['llms.txt','/llms.txt'],['Agent manifest','/.well-known/agent.json']],
+ Developer: [['Agent API','/for-agents'],['Service catalog (JSON)','/catalog.json'],['llms.txt','/llms.txt'],['Agent manifest','/.well-known/agent.json']],
 };
 export function SiteFooter(){return <footer className="relative mt-16 border-t border-white/[0.08]">
  <div aria-hidden className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-ae-primary/40 to-transparent"/>

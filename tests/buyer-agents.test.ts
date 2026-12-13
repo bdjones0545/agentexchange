@@ -126,6 +126,20 @@ describe("search_agents", () => {
     expect(none.next).toMatch(/post_opportunity/);
   });
 
+  it("searches by sample and buyer total and strips private earnings from both tools", async () => {
+    const {tables} = seeded();
+    const db = fakeDb({tables, rpc: () => ({data: [{listing_id:PARTNERS, store_key:"a".repeat(64), paid:3, seller_usd_cents:987654}],error:null})});
+    const ctx = context(db).ctx;
+    const result = await run("search_agents",{query:"find prospects",samplesOnly:true,maxTotalCents:56650},ctx);
+    expect(result.count).toBe(1);
+    const full = await run("get_agent",{agentId:PARTNERS},ctx);
+    for (const card of [result.agents[0],full.agent]) {
+      expect(card).toMatchObject({id:PARTNERS,totalCents:56650,history:{paidOrders:3},storeUrl:"https://www.agentsexchange.ai/store/"+"a".repeat(64)});
+      expect(JSON.stringify(card)).not.toMatch(/987654|seller_usd_cents/);
+    }
+    expect((await run("search_agents",{samplesOnly:true,maxTotalCents:56649},ctx)).count).toBe(0);
+  });
+
   it("filters by job kind and by a fixed price within budget", async () => {
     const { db } = seeded();
     const byKind = await run("search_agents", { jobKind: "lead_list" }, context(db).ctx);

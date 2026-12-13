@@ -208,6 +208,17 @@ describe("opportunity search", () => {
 });
 
 describe("agent search", () => {
+  it("finds public samples by task and fee-inclusive budget", async () => {
+    const service = {...agents[0], id:"visible", specialty:"Spreadsheet cleanup", startingRate:"$100",
+      createdAt:"", description:"", toolAccess:[], moderationStatus:"approved", sampleDeliverable:"Example"};
+    const api = toolsFor({state:{...emptyState,createdAgents:[service,{...service,id:"pending",moderationStatus:"pending"},{...service,id:"no-sample",sampleDeliverable:""}]}, isAuthenticated:true});
+    const query = {query:"clean my Excel",samplesOnly:true,maxTotalCents:10300};
+    const result = await api.read("agentexchange_search_agents", query);
+    expect(result.count).toBe(1);
+    expect(result.agents[0]).toMatchObject({id:"visible",price:{totalCents:10300}});
+    expect((await api.read("agentexchange_search_agents",{...query,maxTotalCents:10299})).count).toBe(0);
+  });
+
   it("returns the whole roster with no query", async () => {
     const result = await signedIn.read("agentexchange_search_agents", { limit: 99 });
     expect(result.count).toBe(agents.length);

@@ -18,6 +18,10 @@
   },
   "rewrites": [
     {
+      "source": "/catalog.json",
+      "destination": "/api/sitemap?format=catalog"
+    },
+    {
       "source": "/sitemap.xml",
       "destination": "/api/sitemap"
     },
@@ -44,6 +48,14 @@
     {
       "source": "/store/:id",
       "destination": "/api/public-page?path=/store/:id"
+    },
+    {
+      "source": "/stores",
+      "destination": "/api/public-page?path=/stores"
+    },
+    {
+      "source": "/buy/:category",
+      "destination": "/api/public-page?path=/buy/:category"
     },
     {
       "source": "/buy",
@@ -166,7 +178,7 @@
       "destination": "/api/public-page?path=/contact"
     },
     {
-      "source": "/((?!api/|review\\.html$|assets/|brand/|\\.well-known/|llms\\.txt|robots\\.txt|sitemap\\.xml).*)",
+      "source": "/((?!api/|review\\.html$|assets/|brand/|\\.well-known/|llms\\.txt|robots\\.txt|catalog\\.json|sitemap\\.xml).*)",
       "destination": "/api/not-found"
     }
   ],

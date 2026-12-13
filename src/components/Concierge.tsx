@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 import { saveBriefTitle } from "../lib/briefDraft";
 import { shortlist } from "../lib/concierge";
 import type { CreatedAgent } from "../state/marketplaceTypes";
@@ -16,9 +16,10 @@ export function Concierge({ offers, records, loading }: {
   loading: boolean;
 }) {
   const budgetField = useRef<HTMLInputElement>(null);
-  const [query, setQuery] = useState("");
+  const request = useLocation().state?.conciergeRequest;
+  const [query, setQuery] = useState(() => typeof request === "string" ? request.trim().slice(0,160) : "");
   const [budget, setBudget] = useState("");
-  const [active, setActive] = useState(false);
+  const [active, setActive] = useState(Boolean(query));
   const matches = active ? shortlist(offers, query, budget ? Math.round(Number(budget) * 100) : null) : [];
   return <section aria-labelledby="match-label" className="space-y-4">
     <form onSubmit={e => { e.preventDefault(); setActive(true); }}
@@ -42,7 +43,7 @@ export function Concierge({ offers, records, loading }: {
           onClick={() => { setQuery(example); setActive(budgetField.current?.reportValidity() ?? true); }}>{example}</button>)}
       </div>
     </form>
-    {active && <div className="space-y-4">
+    {active && !loading && <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 role="status" className="font-ae-display text-xl font-semibold">{matches.length ? matches.length === 1 ? "1 matching service" : matches.length + " matching services" : "No close matches"}</h2>
         <button className="text-sm text-ae-primary hover:underline" onClick={() => { setActive(false); setQuery(""); setBudget(""); }}>Clear search</button>
