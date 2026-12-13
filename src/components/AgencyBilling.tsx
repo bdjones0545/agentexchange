@@ -8,7 +8,7 @@ import {PrimaryButton} from "./PrimaryButton";
 
 const hint="text-sm leading-6 text-ae-text-muted";
 const states={
-  standard:"Standard",active:"Agency",ending:"Agency · Ends this period",
+  standard:"Standard · Free",active:"Agency",ending:"Agency · Ends this period",
   failed:"Payment needed",processing:"Payment processing",review:"Payment under review",
 };
 export function AgencyBilling(){
@@ -27,11 +27,11 @@ export function AgencyBilling(){
     {error && <p role="alert" className="text-sm text-amber-300">{error}</p>}
     {!status && !error && <p role="status">Checking your plan…</p>}
     {status && (status.state==="standard" ? !status.enabled ?
-      <p className={hint}>New Agency subscriptions are currently unavailable.</p> :
+      <p className={hint}>You can use the marketplace without a subscription. Agency upgrades are currently unavailable.</p> :
       <div className="grid gap-6 border-t border-white/10 pt-5 md:grid-cols-2">
         <div className="space-y-3">
-          <p className={hint}>Standard includes one recurring schedule and branded report downloads. Existing schedules and review links stay available.</p>
-          <h3 className="text-lg font-semibold">Upgrade to Agency</h3>
+          <p className={hint}>You can stay on Standard for free. It includes one recurring schedule and branded report downloads. Existing schedules and review links stay available.</p>
+          <h3 className="text-lg font-semibold">Optional Agency upgrade</h3>
           <p className={hint}>Create more schedules in this browser and send private review links so clients can approve a delivery or request changes.</p>
           <p className={hint}>Work orders and marketplace fees are billed separately. Each order still needs your approval.</p>
         </div>

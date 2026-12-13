@@ -2,7 +2,7 @@ import type Stripe from "stripe";
 import {afterEach, beforeEach, describe, expect, it, vi} from "vitest";
 import {fakeDb} from "./fakeSupabase";
 import {agencyEvent,agencyMetrics,agencyRequest,checkoutParams,entitled,publicStatus,snapshot,sync,type BillingRow} from "../server/agencyBilling";
-import {account,origin,priceParams,product,scope,setupCatalog,portalParams} from "../server/agencyCatalog";
+import {account,origin,priceParams,product,scope,setupCatalog,provisionAgency,portalParams} from "../server/agencyCatalog";
 
 const env=vi.hoisted(()=>({stripe:{} as Stripe}));
 vi.mock("../server/agencyCatalog.js",async importOriginal=>({
@@ -37,6 +37,18 @@ beforeEach(()=>vi.stubEnv("STRIPE_SECRET_KEY",""));
 afterEach(()=>vi.unstubAllEnvs());
 
 describe("Agency billing",()=>{
+  it("keeps new users on Standard without creating a customer or starting checkout",async()=>{
+    const f=fixture();
+    f.tables.agency_billing.length=0;
+    for(const action of ["status","refresh"]) {
+      expect(await agencyRequest(f.db,"buyer",null,action,origin)).toMatchObject({
+        enabled:true,state:"standard",pending:null,canManage:false,paidUntil:null,
+      });
+    }
+    expect(f.tables.agency_billing).toHaveLength(0);
+    expect(f.list).not.toHaveBeenCalled();
+    expect(f.create).not.toHaveBeenCalled();
+  });
   it("only creates recurring Checkout with the server price and a dedicated customer",()=>{
     for(const cadence of ["monthly","yearly"] as const){
       const params=checkoutParams(customer,catalog,cadence,"stable",origin);
@@ -48,6 +60,14 @@ describe("Agency billing",()=>{
     expect(priceParams("monthly").unit_amount).toBe(4900);
     expect(priceParams("yearly").unit_amount).toBe(49000);
     expect(portalParams.features.subscription_cancel.mode).toBe("at_period_end");
+  });
+  it("leaves live setup off until explicitly enabled",async()=>{
+    vi.stubEnv("VERCEL_ENV","production");
+    vi.stubEnv("STRIPE_SECRET_KEY","rk_live_fixture");
+    vi.stubEnv("STRIPE_AGENCY_SETUP",undefined);
+    const f=fixture();
+    await expect(provisionAgency(f.db)).resolves.toBeUndefined();
+    expect(f.tables.agency_catalog).toEqual([catalog]);
   });
   it("rejects a different Stripe account before provisioning",async()=>{
     await expect(setupCatalog({accounts:{retrieveCurrent:async()=>({id:"other"})}} as unknown as Stripe)).rejects.toThrow("platform");
