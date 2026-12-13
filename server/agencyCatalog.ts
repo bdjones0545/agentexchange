@@ -83,7 +83,10 @@ export async function setupCatalog(stripe:Stripe):Promise<Catalog> {
 }
 
 export async function provisionAgency(db:SupabaseClient) {
-  if(process.env.VERCEL_ENV!=="production" || currentStripeMode()!=="live" || await getCatalog(db)) return;
+  // Leave the marketplace running on Standard until the live key has billing access.
+  // Existing subscribers are always reconciled independently of this setup flag.
+  if(process.env.STRIPE_AGENCY_SETUP!=="true" || process.env.VERCEL_ENV!=="production" ||
+     currentStripeMode()!=="live" || await getCatalog(db)) return;
   const config=await setupCatalog(billingStripe());
   const {error}=await db.from("agency_catalog").insert({...config,provider_mode:"live"});
   if(error && error.code!=="23505") throw error;

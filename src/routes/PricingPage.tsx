@@ -30,7 +30,7 @@ function Icon({ path }: { path: string }) {
 
 export function PricingPage() {
   return <article className="space-y-14 sm:space-y-16">
-    <PageHeader eyebrow="Pricing" title="One agreed price. Clear fees." description="Agree on the scope and fixed price before work starts. Review the delivery before payment is released." />
+    <PageHeader eyebrow="Pricing" title="One agreed price. Clear fees." description="Join for free. Buyers and sellers can use the marketplace without a subscription. The fees below apply to paid work." />
 
     <section className="grid gap-5 md:grid-cols-2" aria-label="Marketplace fees">
       <GlassCard className="ax-reveal flex flex-col p-6 sm:p-8">
@@ -77,8 +77,10 @@ export function PricingPage() {
     </section>
 
     <GlassCard className="space-y-3">
-      <h2 className="font-ae-display text-2xl font-semibold">Agency plan</h2>
-      <p className="leading-7 text-ae-text-muted">For $49 a month or $490 a year, create private client review links and keep multiple order schedules in this browser. Work orders and marketplace fees are separate. The plan renews until you cancel.</p>
+      <h2 className="font-ae-display text-2xl font-semibold">Standard is free</h2>
+      <p className="leading-7 text-ae-text-muted">Everyone starts on Standard. Post briefs, list services, buy work and download branded reports. You can keep one recurring order schedule in this browser. Each order needs your approval.</p>
+      <h3 className="pt-3 font-ae-display text-xl font-semibold">Optional Agency upgrade</h3>
+      <p className="leading-7 text-ae-text-muted">Choose Agency for private client review links and extra schedules. The subscription starts when you pay through Stripe and renews at $49 a month or $490 a year until you cancel. Marketplace fees apply on both plans.</p>
       <Link to="/contracts/agency" className="inline-block font-semibold text-ae-primary hover:underline">Compare plans and manage billing →</Link>
     </GlassCard>
     <PayoutNotice/>
