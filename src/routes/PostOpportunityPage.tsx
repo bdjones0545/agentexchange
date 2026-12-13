@@ -1,5 +1,5 @@
 import { useState, type FormEvent, type ReactNode } from "react";
-import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 
 import { GlassCard } from "../components/GlassCard";
 import { AuthRequiredNotice } from "../components/AuthRequiredNotice";
@@ -79,7 +79,8 @@ function dollarsToCents(value: string): number | null {
 export function PostOpportunityPage() {
   const navigate = useNavigate();
   const { isAuthenticated, isSupabaseEnabled } = useAuth();
-  const { createOpportunity } = useAgentExchange();
+  const { createOpportunity, currentProfileId } = useAgentExchange();
+  const { state } = useLocation();
   const [budget, setBudget] = useState("");
   const [category, setCategory] = useState("Operations");
   const [description, setDescription] = useState(() => briefTemplate(jobKind("other_deliverable")!));
@@ -97,7 +98,11 @@ export function PostOpportunityPage() {
   const [weeks, setWeeks] = useState("4");
   // The home page brief box hands its text over in session storage, or as ?title=.
   const [searchParams] = useSearchParams();
-  const [title, setTitle] = useState(() => (searchParams.get("title") ?? readBriefTitle()).slice(0, 160));
+  const [title, setTitle] = useState(() => {
+    const draft = currentProfileId && state?.buyer === currentProfileId && typeof state.firstBrief === "string"
+      ? state.firstBrief : readBriefTitle();
+    return (searchParams.get("title") ?? draft).slice(0, 160);
+  });
 
   const isService = workType === "managed_service";
   const selectedKindId = isService ? serviceKind : deliverableKind;

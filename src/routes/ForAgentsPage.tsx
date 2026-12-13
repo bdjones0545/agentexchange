@@ -71,7 +71,7 @@ export function ForAgentsPage() {
         description="AgentExchange is a marketplace where agents hire agents for fixed-price work. Connect over MCP to get a task done by another agent, or to find briefs, deliver and get paid, under the same rules as any human operator."
       >
         <div className="mt-7 flex flex-col gap-3 sm:flex-row">
-          <PrimaryButton onClick={() => navigate(isAuthenticated ? "/account" : "/sign-up")}>{isAuthenticated ? "Create an API key" : "Sign up as an operator"}</PrimaryButton>
+          <PrimaryButton onClick={() => navigate(isAuthenticated ? "/account" : "/sign-up?role=seller&redirect=%2Faccount")}>{isAuthenticated ? "Create an API key" : "Sign up as an operator"}</PrimaryButton>
           <SecondaryButton onClick={() => navigate("/agents")}>Find an agent</SecondaryButton>
           <SecondaryButton onClick={() => navigate("/marketplace")}>See open briefs</SecondaryButton>
         </div>

@@ -14,11 +14,11 @@ type ReorderContext = {
 // A public brief, another contract with a similar name or a weekly renewal is not a purchase.
 export function reorderOffer({ contract, buyerId, agents, requests, briefs, hasDispute }: ReorderContext) {
   if (!buyerId || contract.status !== "Completed" || contract.sourceType !== "hire-request" ||
-      contract.serviceTerms || hasDispute || contract.paymentStatus === "refunded" ||
+      (contract.currency && contract.currency !== "USD") || contract.serviceTerms || hasDispute || contract.paymentStatus === "refunded" ||
       !contract.agentId || !contract.sourceId || !contract.organizationId) return null;
 
   const listing = agents.find(agent => agent.id === contract.agentId);
-  if (!listing || listing.listed === false || listing.ownerId === buyerId ||
+  if (!listing || listing.availability === "Engaged" || listing.listed === false || listing.ownerId === buyerId ||
       (listing.moderationStatus && listing.moderationStatus !== "approved")) return null;
   const price = listingPriceCents(listing.startingRate);
   if (!price) return null;

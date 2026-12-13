@@ -11,3 +11,8 @@ export function safeAuthRedirect(value: string | null | undefined): string {
 }
 
 export const authDestinationKey = "agentexchange.auth.destination";
+
+// Direct sign-ins open the workspace. Explicit checkout, setup and pay links keep their destination.
+export function afterSignIn(redirect: string | null) {
+  return safeAuthRedirect(redirect ?? "/hub");
+}

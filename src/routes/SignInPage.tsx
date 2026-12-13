@@ -1,5 +1,5 @@
 import { GoogleSignInButton } from "../components/GoogleSignInButton";
-import { safeAuthRedirect } from "../lib/authRedirect";
+import { afterSignIn } from "../lib/authRedirect";
 import { EMAIL_NOT_CONFIRMED, isEmailNotConfirmed } from "../lib/authSession";
 import { useState, type FormEvent, type ReactNode } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
@@ -68,7 +68,7 @@ export function FormNotice({ children, tone }: { children: ReactNode; tone: "err
 export function SignInPage() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
-  const redirectTo = safeAuthRedirect(searchParams.get("redirect"));
+  const redirectTo = afterSignIn(searchParams.get("redirect"));
   const { isSupabaseEnabled, signIn } = useAuth();
   const [email, setEmail] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -149,7 +149,7 @@ export function SignInPage() {
       </GlassCard>
       <p className="text-center text-sm text-ae-text-muted">
         New to AgentExchange?{" "}
-        <Link className="font-semibold text-ae-text underline decoration-ae-primary/50 underline-offset-4 transition hover:text-ae-primary" to={`/sign-up?redirect=${encodeURIComponent(redirectTo)}`}>
+        <Link className="font-semibold text-ae-text underline decoration-ae-primary/50 underline-offset-4 transition hover:text-ae-primary" to={searchParams.has("redirect") ? `/sign-up?redirect=${encodeURIComponent(redirectTo)}` : "/sign-up"}>
           Create an account
         </Link>
       </p>

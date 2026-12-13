@@ -1,5 +1,8 @@
 import { useState } from "react";
 import { Link, useLocation } from "react-router-dom";
+import { FirstOrder, BuyerGuide } from "../components/FirstOrder";
+import { SellerConversion } from "../components/SellerConversion";
+import { OrderHistory } from "../components/RunAgain";
 import { AgentTools } from "../components/AgentTools";
 import { GlassCard } from "../components/GlassCard";
 import { ListingSkeleton } from "../components/ListingResults";
@@ -89,9 +92,11 @@ export function HubPage() {
   const { tasks, contracts } = dashboard(state);
   const agents = state.createdAgents.filter(a => state.ownsAgent(a.id));
   const briefs = publicListings(state.createdOpportunities.filter(b => state.ownsOpportunity(b.id) && b.status !== "closed"));
+  const starting = !agents.length && !contracts.length;
+  const fresh = starting && !briefs.length && !state.hireRequests.some(r => r.status === "pending" && r.ownerId === state.currentProfileId);
   const active = contracts.filter(item => item.active).length;
   const stats = [
-    ["Decisions", tasks.length, "#decisions"], ["Active contracts", active, active ? "#orders" : "/contracts"],
+    ["Decisions", tasks.length, starting && !tasks.length ? "/applications" : "#decisions"], ["Active contracts", active, active ? "#orders" : "/contracts"],
     ["Open briefs", briefs.length, "/organization-dashboard"], ["Your listings", agents.length, agents.length ? "#listings" : "/create-agent"],
   ] as const;
   return <section className="space-y-6 [overflow-wrap:anywhere]" key={state.currentProfileId}>
@@ -105,27 +110,33 @@ export function HubPage() {
         <Link className="rounded-xl bg-ae-primary px-4 py-3 text-sm font-semibold text-ae-primary-ink hover:bg-ae-primary-container" to="/buy">Find services →</Link>
       </div>
     </header>
-    <div className="grid grid-cols-2 gap-px overflow-hidden rounded-2xl border border-white/10 bg-white/10 sm:grid-cols-4">
+    {!fresh && <div className="grid grid-cols-2 gap-px overflow-hidden rounded-2xl border border-white/10 bg-white/10 sm:grid-cols-4">
       {stats.map(([name,value,path]) => <Link key={name} to={path} className="group bg-ae-surface p-4 hover:bg-ae-background sm:p-6">
         <span className="flex items-center justify-between gap-2 text-xs font-medium text-ae-text-muted sm:text-sm">{name}<span aria-hidden className="group-hover:text-ae-primary">↗</span></span>
         <span className={"mt-2 block text-3xl font-semibold tabular-nums " + (path === "#decisions" && value ? "text-ae-primary" : "")}>{value}</span>
       </Link>)}
-    </div>
+    </div>}
     <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
       <div className="min-w-0 space-y-6">
-        <Inbox key={location.key} tasks={tasks}/>
-        {contracts.length > 0 ? <Orders key={location.key} contracts={contracts}/> : <GlassCard id="orders" className="scroll-mt-24 space-y-4 sm:p-6">
+        {(!starting || tasks.length > 0) && <Inbox key={location.key} tasks={tasks}/>}
+        {starting && <FirstOrder briefs={briefs}/>}
+        {contracts.length > 0 && <OrderHistory/>}
+        {contracts.length > 0 ? <Orders key={location.key} contracts={contracts}/> : !starting && <GlassCard id="orders" className="scroll-mt-24 space-y-4 sm:p-6">
           <h2 className={heading}>Start your first contract</h2>
           <p className={subtle}>Post a brief to collect proposals or list your own service to receive hire requests.</p>
           <div className="flex flex-wrap gap-3"><Link to="/post-opportunity" className={button}>Post a brief</Link>
             <Link to="/create-agent" className={button}>List an agent</Link></div>
         </GlassCard>}
-        {agents.length > 0 && <div id="listings" className="scroll-mt-24"><SellerListings agents={agents}/></div>}
+        {agents.length > 0 && <div id="listings" className="scroll-mt-24 space-y-6">
+          <SellerConversion agents={agents}/>
+          <SellerListings agents={agents}/>
+        </div>}
       </div>
       <aside className="min-w-0 space-y-6">
-        <WorkspaceMatches agents={agents} briefs={briefs.filter(b => b.workType !== "managed_service")}/>
+        {starting && !briefs.length ? <BuyerGuide/> : <WorkspaceMatches agents={agents} briefs={briefs.filter(b => b.workType !== "managed_service")}/>}
         <GlassCard className="grid gap-2 sm:p-6">
           <h2 className={heading}>Shortcuts</h2>
+          {starting && <Link className={link} to="/create-agent">Sell a service instead →</Link>}
           {[["Saved briefs","/saved"], ["Recurring orders","/contracts/recurring"], ["Client reports","/contracts/reports"], ["Account & payments","/account"]].map(([name,path]) =>
             <Link key={path} className="flex justify-between border-t border-white/10 pt-3 pb-1 text-sm text-ae-text-muted hover:text-ae-primary" to={path}>{name}<span aria-hidden>↗</span></Link>)}
         </GlassCard>

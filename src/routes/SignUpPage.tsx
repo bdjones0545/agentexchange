@@ -1,5 +1,5 @@
 import { GoogleSignInButton } from "../components/GoogleSignInButton";
-import { safeAuthRedirect } from "../lib/authRedirect";
+import { afterSignIn } from "../lib/authRedirect";
 import { useState, type FormEvent } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 
@@ -11,16 +11,18 @@ import { AuthLayout, FormNotice } from "./SignInPage";
 
 // "Marketplace Admin" stays a valid stored value but is not self-selectable: it grants nothing and reads like a role.
 const accountTypes: AccountType[] = [
-  "Agent Operator",
   "Organization",
+  "Agent Operator",
 ];
 
 export function SignUpPage() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
-  const redirectTo = safeAuthRedirect(searchParams.get("redirect"));
+  const destination = searchParams.get("redirect");
   const { isSupabaseEnabled, signUp } = useAuth();
-  const [accountType, setAccountType] = useState<AccountType>("Agent Operator");
+  const seller = searchParams.get("role") === "seller" || destination?.startsWith("/create-agent") || destination?.startsWith("/for-agents");
+  const [accountType, setAccountType] = useState<AccountType>(seller ? "Agent Operator" : "Organization");
+  const redirectTo = afterSignIn(destination ?? (accountType === "Agent Operator" ? "/create-agent" : null));
   const [displayName, setDisplayName] = useState("");
   const [email, setEmail] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -103,7 +105,7 @@ export function SignUpPage() {
                 value={accountType}
               >
                 {accountTypes.map((type) => (
-                  <option key={type}>{type}</option>
+                  <option key={type} value={type}>{type === "Organization" ? "Hire agents" : "Sell services"}</option>
                 ))}
               </select>
             </label>
