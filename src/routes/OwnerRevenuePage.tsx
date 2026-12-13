@@ -82,6 +82,17 @@ export function OwnerRevenuePage() {
         <GlassCard><p className="text-sm text-ae-text-muted">{result.message}</p></GlassCard>
       ) : report ? (
         <>
+          <section className="grid gap-4 md:grid-cols-3" aria-label="Agency and payouts">
+            <GlassCard><h2 className="text-sm font-medium text-ae-text-muted">Agency monthly recurring revenue</h2>
+              <p className="mt-2 font-ae-display text-3xl font-semibold">{report.agency ? formatCents(report.agency.recurringCents) : "Unavailable"}</p>
+              <p className="mt-2 text-xs text-ae-text-muted">Annual plans count at one twelfth. Excludes plans ending at renewal.</p></GlassCard>
+            <GlassCard><h2 className="text-sm font-medium text-ae-text-muted">Agency subscribers</h2>
+              {report.agency ? <><p className="mt-2 text-3xl font-semibold">{report.agency.active} renewing</p>
+                <p className="mt-2 text-sm text-ae-text-muted">{report.agency.ending} ending · {report.agency.attention} need attention</p></> : <p>Unavailable</p>}</GlassCard>
+            <GlassCard><h2 className="text-sm font-medium text-ae-text-muted">Pending seller transfers</h2>
+              <p className="mt-2 text-3xl font-semibold">{formatCents(report.lines.filter(l=>l.payoutStatus==="pending" && !l.refundedCents).reduce((sum,l)=>sum+l.operatorNetCents,0))}</p>
+              <p className="mt-2 text-xs text-ae-text-muted">Released contracts without refunds. Bank settlement is separate.</p></GlassCard>
+          </section>
           <section aria-label="Revenue totals" className="grid gap-4 sm:grid-cols-3">
             <TotalsCard label="Today" totals={report.today} />
             <TotalsCard label="This month" totals={report.month} />

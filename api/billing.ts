@@ -1,3 +1,5 @@
+import { agencyRequest } from "../server/agencyBilling.js";
+import { serviceClient } from "../server/service.js";
 import { MoneyOperationError, operationStore } from "../server/moneyOperations.js";
 // The operator's card for agent-funded contracts.
 //   GET  /api/billing            saved card (brand/last4) and the agent daily cap
@@ -54,6 +56,16 @@ export async function POST(request: Request): Promise<Response> {
   const a = await auth(request);
   if (!a.ok) return a.response;
   const body = (await request.json().catch(() => ({}))) as { action?: unknown; agentDailyCapCents?: unknown; agentPerContractCapCents?: unknown; returnPath?: unknown };
+  if (typeof body.action === "string" && /^agency:(status|refresh|monthly|yearly|portal)$/.test(body.action)) {
+    if (!a.env.paymentsEnabled) return Response.json({ok:false},{status:503,headers:NO_STORE});
+    try {
+      const result=await agencyRequest(serviceClient(),a.caller.profileId,a.caller.email,body.action.slice(7),a.env.appUrl);
+      return Response.json({ok:true,...result},{headers:NO_STORE});
+    } catch (error) {
+      console.error("Agency billing unavailable",error instanceof Error?error.name:"unknown");
+      return Response.json({ok:false,error:"Refresh your plan and try again."},{status:503,headers:NO_STORE});
+    }
+  }
   if (body.action === "cap") {
     const cap = Number(body.agentDailyCapCents);
     const perJob = Number(body.agentPerContractCapCents);

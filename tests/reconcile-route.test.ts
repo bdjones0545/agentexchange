@@ -1,6 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const { reconcile }=vi.hoisted(()=>({reconcile:vi.fn()}));
+vi.mock('../server/sellerBanks.js',()=>({checkSellerBanks:async()=>{}}));
+vi.mock('../server/agencyCatalog.js',()=>({provisionAgency:async()=>{}}));
+vi.mock('../server/agencyBilling.js',()=>({sweepAgency:async()=>{}}));
 vi.mock('../server/config.js',()=>({readServerEnv:()=>({paymentsEnabled:true,appUrl:'https://example.test'})}));
 vi.mock('../server/service.js',()=>({serviceClient:()=>({})}));
 vi.mock('../server/ledger.js',()=>({supabaseLedger:()=>({})}));

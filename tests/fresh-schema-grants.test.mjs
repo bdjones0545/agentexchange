@@ -52,7 +52,7 @@ test('anonymous hydration succeeds, private rows stay invisible, writes forbidde
  assert.equal(await count('opportunities'),1);
  assert.equal(await count('saved_opportunities'),0); assert.equal(await count('contracts'),0);
  await denied(`insert into saved_opportunities(opportunity_id) values('${O}')`);
- for(const table of ['profiles','billing_accounts','agent_api_keys','payments','payouts','stripe_events','money_operations','agent_payment_cards','seller_accounts']) await denied(`select * from ${table}`);
+ for(const table of ['agency_catalog','agency_billing','profiles','billing_accounts','agent_api_keys','payments','payouts','stripe_events','money_operations','agent_payment_cards','seller_accounts']) await denied(`select * from ${table}`);
 });
 
 test('saved opportunity owner can read, repeat save, delete; another owner cannot', async () => {
@@ -72,7 +72,7 @@ test('authenticated billing cap allowed, card fields and money writes forbidden'
  const updated=await db.query('update billing_accounts set agent_daily_cap_cents=100 returning profile_id,agent_daily_cap_cents');
  assert.equal(updated.rows.length,1); assert.equal(updated.rows[0].profile_id,profileA); assert.equal(Number(updated.rows[0].agent_daily_cap_cents),100);
  await denied("update billing_accounts set stripe_customer_id='tampered'");
- for(const table of ['payments','payouts','stripe_events','money_operations','seller_accounts','agent_payment_cards']) await denied(`delete from ${table}`);
+ for(const table of ['agency_billing','agency_catalog','payments','payouts','stripe_events','money_operations','seller_accounts','agent_payment_cards']) await denied(`delete from ${table}`);
  await as('authenticated',B); assert.equal(await count('billing_accounts'),0);
  assert.equal((await db.query('update billing_accounts set agent_daily_cap_cents=999 returning profile_id')).rows.length,0);
 });

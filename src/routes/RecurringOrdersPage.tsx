@@ -12,6 +12,7 @@ import {
   canApprove, dayLabel, localDay, nextReview, parseLimit, readSchedules, replaceSchedule,
   scheduleKey, sendScheduled, validDay, type Cadence, type Schedule,
 } from "../lib/recurring";
+import { useAgencyBilling } from "../lib/useAgencyBilling";
 import { useAgencyPlan } from "../lib/useAgencyPlan";
 import { hasAgency, readPlan } from "../lib/agency";
 import { useAgentExchange } from "../state/AgentExchangeContext";
@@ -93,6 +94,7 @@ function RecurringOrders({ profile }: { profile: string }) {
   const { localContracts, createdAgents, createdOpportunities, hireRequests, contractDisputes,
     canDecideContract, ownsAgent } = useAgentExchange();
   const billing = useAgencyPlan();
+  const live = useAgencyBilling();
   const [params, setParams] = useSearchParams();
   const requested = params.get("order");
   const key = scheduleKey(profile);
@@ -146,7 +148,7 @@ function RecurringOrders({ profile }: { profile: string }) {
   const sourceFor = (id: string) => sources.find(s => s.contract.id === id);
   const available = sources.filter(s => !rows.some(row => row.order === s.contract.id));
   const adding = available.find(s => s.contract.id === requested);
-  const atLimit = !!billing.profile && !billing.agency && rows.length >= 1;
+  const atLimit = (live.restricted || (!!billing.profile && !billing.agency)) && rows.length >= 1;
   const byDate = [...rows].sort((a, b) => Number(a.paused) - Number(b.paused) || a.next.localeCompare(b.next));
   const selected = review && sourceFor(review.order);
 
@@ -180,7 +182,7 @@ function RecurringOrders({ profile }: { profile: string }) {
 
   function change(before: Schedule | undefined, after: Schedule | null, message: string) {
     void update(() => {
-      if (!before && billing.profile && readSchedules(localStorage, key).length > 0 && !hasAgency(readPlan(localStorage, profile))) {
+      if (!before && readSchedules(localStorage, key).length > 0 && (live.restricted || (billing.profile && !hasAgency(readPlan(localStorage, profile))))) {
         throw new Error("Plan changed");
       }
       replaceSchedule(localStorage, key, before, after);

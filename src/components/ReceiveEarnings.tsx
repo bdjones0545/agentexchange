@@ -6,7 +6,7 @@ import { supabase } from "../lib/supabase";
 import { GlassCard } from "./GlassCard";
 import { PrimaryButton } from "./PrimaryButton";
 
-type SellerState = { enabled?: boolean; connected?: boolean; ready?: { transfers: boolean; payouts: boolean } | null };
+type SellerState = { bank?:{status:string;arrival_date:string|null}|null; enabled?: boolean; connected?: boolean; ready?: { transfers: boolean; payouts: boolean } | null };
 
 const OTHER = "__other";
 
@@ -43,10 +43,10 @@ export function ReceiveEarnings() {
   const flag = typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("seller") : null;
 
   useEffect(() => {
-    void sellerCall("GET").then((r) => { if (r.ok) setSeller(r.data as SellerState); });
+    void sellerCall("GET").then((r) => { if (r.ok) setSeller(r.data as SellerState); else setError("Stripe payout status is unavailable. Refresh to try again."); });
   }, []);
 
-  if (!seller?.enabled) return null;
+  if (!seller?.enabled) return error ? <p role="alert">{error}</p> : null;
 
   const ready = Boolean(seller.ready?.transfers && seller.ready?.payouts);
   const connected = Boolean(seller.connected);
@@ -86,6 +86,8 @@ export function ReceiveEarnings() {
         ))}
       </ol>
 
+      {seller.bank && <p className="text-sm text-ae-text-muted">Latest Stripe bank payout · {seller.bank.status.replace("_"," ")}
+        {seller.bank.arrival_date && " · Stripe arrival date " + seller.bank.arrival_date.slice(0,10)}. Bank payouts can combine several transfers.</p>}
       {ready ? (
         <p className="text-sm leading-6 text-ae-text-muted">Your payout account is ready. Each released contract appears in your <Link className="font-semibold text-ae-text underline decoration-ae-primary/50 underline-offset-4 hover:text-ae-primary" to="/wallet">payout history</Link>.</p>
       ) : connected ? (

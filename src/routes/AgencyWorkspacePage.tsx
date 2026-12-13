@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
+import { AuthRequiredNotice } from "../components/AuthRequiredNotice";
+import { AgencyBilling } from "../components/AgencyBilling";
 import { GlassCard } from "../components/GlassCard";
 import { savedAccess } from "../components/ClientPortal";
 import { clientWorkspaces, type ClientWorkspace } from "../lib/clientReports";
@@ -68,7 +70,7 @@ export function Overview({ profile }: { profile: string }) {
 }
 
 export function AgencyWorkspacePage() {
-  const { currentProfileId, loading, error } = useAgentExchange();
+  const { currentProfileId, loading, error, isSharedMode } = useAgentExchange();
   return (
     <div className="mx-auto max-w-5xl space-y-6">
       <Link to="/contracts" className={link}>← Contracts</Link>
@@ -78,7 +80,9 @@ export function AgencyWorkspacePage() {
         <Link className={link} to="/contracts/reports">Client reports →</Link>
         <Link className={link} to="/contracts/recurring">Recurring orders →</Link>
       </div>
-      {loading ? <p role="status">Loading clients…</p> : error || !currentProfileId ?
+      {isSharedMode && currentProfileId && <AgencyBilling key={currentProfileId}/>}
+      {loading ? <p role="status">Loading clients…</p> : isSharedMode && !currentProfileId && !error ?
+        <AuthRequiredNotice action="compare Agency plans and manage billing"/> : error || !currentProfileId ?
         <p role="alert">Couldn’t load your clients. Reload to try again.</p> : <Overview key={currentProfileId} profile={currentProfileId}/>}
     </div>
   );
