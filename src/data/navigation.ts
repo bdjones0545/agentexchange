@@ -24,7 +24,7 @@ export const navigationItems: NavigationItem[] = [
     path: "/saved",
   },
   {
-    label: "Hub",
+    label: "Dashboard",
     path: "/hub",
   },
   {

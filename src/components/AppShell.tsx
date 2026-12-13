@@ -1,3 +1,4 @@
+import { dashboard } from "../lib/dashboard";
 import { PageHead } from "./PageHead";
 import { pageMetadata } from "../content/metadata";
 import { getAllAgents, getAllOpportunities } from "../data/localSelectors";
@@ -33,6 +34,8 @@ export function AppShell() {
   useEffect(() => { metaPixel.pageView(pathname); googleAnalytics.pageView(pathname); }, [pathname]);
   const { error, loading, saving } = exchange;
   const { isAuthenticated, isSupabaseEnabled, loading: authLoading } = useAuth();
+  const decisions = useMemo(() => isAuthenticated && !loading && exchange.currentProfileId
+    ? dashboard(exchange).tasks.length : 0, [exchange, isAuthenticated, loading]);
   const signInRequired = isSupabaseEnabled && !authLoading && !isAuthenticated && PRIVATE_PATHS.some((path) => path.test(pathname));
   // A payment link from get_payment_link: /contracts/<id>?pay=1. Sign-in comes back to it.
   const payLinkGate = signInRequired && /^\/contracts\/[^/]+$/.test(pathname) && new URLSearchParams(search).get("pay") === "1";
@@ -67,7 +70,7 @@ export function AppShell() {
   return (
     <div className="relative min-h-screen overflow-x-clip text-ae-text">
       <PageHead meta={pageMetadata(pathname,{agents:getAllAgents(exchange.createdAgents),briefs:getAllOpportunities(exchange.createdOpportunities)})} />
-      <TopNavigation />
+      <TopNavigation decisions={decisions} />
 
       <main id="main-content" tabIndex={-1} className="relative mx-auto min-h-[calc(100vh-4.5rem)] max-w-7xl px-4 py-8 pb-32 sm:px-6 lg:px-10 lg:pb-12">
         {(loading || saving || error) && (

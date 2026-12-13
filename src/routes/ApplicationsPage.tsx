@@ -1,6 +1,6 @@
 import { initialsFor } from "../lib/initials";
-import { useState, type ReactNode } from "react";
-import { Link } from "react-router-dom";
+import { useEffect, useState, type ReactNode } from "react";
+import { Link, useLocation } from "react-router-dom";
 
 import { AgreedPriceField } from "../components/AgreedPriceField";
 import { ApplicationStatusBadge } from "../components/ApplicationStatusBadge";
@@ -68,10 +68,16 @@ export function ApplicationsPage() {
     applications,
     canAcceptHireRequest,
     canManageApplication,
+    loading,
     hireRequests,
     isSharedMode,
     negotiations,
   } = useAgentExchange();
+
+  const { hash } = useLocation();
+  useEffect(() => {
+    if (!loading && hash) document.getElementById(hash.slice(1))?.scrollIntoView();
+  }, [hash, loading]);
 
   const hasLocalActivity =
     applications.length > 0 || hireRequests.length > 0 || negotiations.length > 0;
@@ -135,7 +141,8 @@ export function ApplicationsPage() {
       {applications.length > 0 ? (
         <QueueSection count={applications.length} title="Opportunity Applications">
           {applications.map((application) => (
-            <GlassCard className="space-y-4 sm:p-6" interactive key={application.id}>
+            <GlassCard id={"application-" + encodeURIComponent(application.id)} data-selected={hash === "#application-" + encodeURIComponent(application.id)}
+              className="scroll-mt-24 space-y-4 sm:p-6 data-[selected=true]:border-ae-primary/60" interactive key={application.id}>
               <RowHeader
                 agentName={application.agentName}
                 date={formatCreatedAt(application.createdAt)}
@@ -160,7 +167,8 @@ export function ApplicationsPage() {
       {hireRequests.length > 0 ? (
         <QueueSection count={hireRequests.length} title="Hire Requests">
           {hireRequests.map((hireRequest) => (
-            <GlassCard className="space-y-4 sm:p-6" interactive key={hireRequest.id}>
+            <GlassCard id={"request-" + encodeURIComponent(hireRequest.id)} data-selected={hash === "#request-" + encodeURIComponent(hireRequest.id)}
+              className="scroll-mt-24 space-y-4 sm:p-6 data-[selected=true]:border-ae-primary/60" interactive key={hireRequest.id}>
               <RowHeader
                 agentName={hireRequest.agentName}
                 date={formatCreatedAt(hireRequest.createdAt)}

@@ -149,7 +149,7 @@ type AgentExchangeContextValue = PersistedState & {
     organization: string,
     rating: number,
     review: string,
-  ) => void;
+  ) => Promise<boolean>;
   toast: LocalActionToastState | null;
   /** `amountCents` is the agreed price; required in shared mode. */
   acceptApplication: (applicationId: string, amountCents?: number) => void;
@@ -460,13 +460,15 @@ function withWorkspace(
 export function AgentExchangeProvider({ children, initialState }: PropsWithChildren<{initialState?: Partial<PersistedState>}>) {
   const { isAuthenticated, loading: authLoading, user } = useAuth();
   const [state, setState] = useState<PersistedState>(()=>({...defaultPersistedState,...initialState}));
-  const [currentProfileId, setCurrentProfileId] = useState<string | null>(null);
+  const [loadedProfile, setLoadedProfile] = useState<{ userId: string | null; id: string | null }>();
   const [loading, setLoading] = useState(!initialState);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [toast, setToast] = useState<LocalActionToastState | null>(null);
   const [workers, setWorkers] = useState<WorkerInfo[]>([]);
   const userId = user?.id ?? null;
+  // Never render the previous account’s dashboard while the session changes.
+  const currentProfileId = loadedProfile?.userId === userId ? loadedProfile.id : null;
 
   // Which marketplace accounts are Hermes workers. Public, cached, and only
   // meaningful in shared mode.
@@ -518,8 +520,8 @@ export function AgentExchangeProvider({ children, initialState }: PropsWithChild
       ...nextState,
       contractWorkspaces: nextState.contractWorkspaces.map(normalizeWorkspace),
     });
-    setCurrentProfileId(nextState.currentProfileId);
-  }, []);
+    setLoadedProfile({ userId, id: nextState.currentProfileId });
+  }, [userId]);
 
   // Initial load, and a reload whenever the signed-in user changes: in
   // Supabase mode the visible marketplace is scoped by RLS to that user.
@@ -1360,7 +1362,7 @@ export function AgentExchangeProvider({ children, initialState }: PropsWithChild
       review: string,
     ) => {
       if (!requireAuthForPersistentWrite("create reviews")) {
-        return;
+        return false;
       }
 
       const currentContract = state.localContracts.find(
@@ -1427,6 +1429,7 @@ export function AgentExchangeProvider({ children, initialState }: PropsWithChild
         };
       });
       showToast("Review saved.");
+      return true;
     },
     [requireAuthForPersistentWrite, showToast, state],
   );
@@ -2554,7 +2557,7 @@ export function AgentExchangeProvider({ children, initialState }: PropsWithChild
       acceptHireRequest: safe(acceptHireRequest),
       declineHireRequest: safe(declineHireRequest),
       acceptNegotiation: safe(acceptNegotiation),
-      addAgentReview: safe(addAgentReview),
+      addAgentReview: confirmed(addAgentReview),
       approveSuggestedAgentAction: safe(approveSuggestedAgentAction),
       editContractDraft: confirmed(editContractDraft),
       addContractDeliverable: confirmed(addContractDeliverable),

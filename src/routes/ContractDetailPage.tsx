@@ -215,6 +215,11 @@ function ContractWorkspace() {
     [baseContract, workspace],
   );
 
+  // A dashboard deep link can arrive before the lazy route or its data mounts.
+  useEffect(() => {
+    if (contract && location.hash) document.getElementById(location.hash.slice(1))?.scrollIntoView();
+  }, [contract?.id, location.hash]);
+
   // A payment link opened right after signing in can arrive before the
   // marketplace has been re-read for the new account: read it once more
   // before saying the link belongs to someone else.
@@ -370,14 +375,15 @@ function ContractWorkspace() {
     setDisputeReason("");
   }
 
-  function handleAddReview(event: FormEvent<HTMLFormElement>) {
+  async function handleAddReview(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
 
-    if (!reviewText.trim()) {
+    if (pending || !reviewText.trim()) {
       return;
     }
 
-    addAgentReview(
+    setPending("review");
+    const saved = await addAgentReview(
       activeContract.id,
       activeContract.agent,
       activeContract.title,
@@ -385,6 +391,8 @@ function ContractWorkspace() {
       reviewRating,
       reviewText.trim(),
     );
+    setPending(null);
+    if (!saved) return;
     setReviewRating(5);
     setReviewText("");
   }
@@ -1011,14 +1019,11 @@ function ContractWorkspace() {
           <GlassCard id="resolution" className="@container scroll-mt-24 space-y-5 sm:p-6">
             <SectionHeader eyebrow="Reviews & disputes" title="Review and resolution" />
 
-            {contract.status === "Completed" && !hasReview && !isOrganizationSide ? (
-              <EmptyNote>The organization can leave a review for this completed contract.</EmptyNote>
-            ) : null}
-            {contract.status === "Completed" && !hasReview && isOrganizationSide ? (
+            {contract.status === "Completed" && !hasReview && canDecideWork && approvedDeliverables > 0 && approvedDeliverables === workspace.deliverables.length ? (
               <form className="space-y-3" onSubmit={handleAddReview}>
                 <div className="grid gap-3 @sm:grid-cols-[auto_minmax(0,1fr)]">
                   <select
-                    aria-label="Rating"
+                    aria-label="Rating" disabled={pending === "review"}
                     className="ax-input"
                     onChange={(event) => setReviewRating(Number(event.target.value))}
                     value={reviewRating}
@@ -1030,24 +1035,24 @@ function ContractWorkspace() {
                     ))}
                   </select>
                   <input
-                    aria-label="Review"
+                    aria-label="Review" disabled={pending === "review"}
                     className="ax-input"
                     onChange={(event) => setReviewText(event.target.value)}
                     placeholder="Leave an organization review for this agent..."
                     value={reviewText}
                   />
                 </div>
-                <PrimaryButton className="w-full @sm:w-auto" disabled={!reviewText.trim()} type="submit">
+                <PrimaryButton className="w-full @sm:w-auto" disabled={Boolean(pending) || !reviewText.trim()} type="submit">
                   Save Review
                 </PrimaryButton>
               </form>
-            ) : contract.status === "Completed" ? (
+            ) : hasReview ? (
               <p className="flex items-center gap-2 rounded-xl border border-ae-emerald/20 bg-ae-emerald/10 px-4 py-3 text-sm text-ae-emerald">
                 <CheckIcon className="size-4" />
                 Review submitted for this completed contract.
               </p>
             ) : (
-              <EmptyNote>Reviews unlock when this contract is completed.</EmptyNote>
+              <EmptyNote>The independent buyer can leave a review after approving all work and completing the contract.</EmptyNote>
             )}
 
             <form className="space-y-3 border-t border-white/[0.06] pt-5" onSubmit={handleOpenDispute}>

@@ -7,7 +7,7 @@ import { WorkSample } from "./BuyWorkCard";
 
 export const comparisonLimit = 3;
 
-export function ServiceComparison({ agents, clear }: { agents: CreatedAgent[]; clear: () => void }) {
+export function ServiceComparison({ agents, clear }: { agents: CreatedAgent[]; clear?: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
   if (!agents.length) return null;
   const rows: [string, (a: CreatedAgent) => ReactNode][] = [
@@ -26,12 +26,15 @@ export function ServiceComparison({ agents, clear }: { agents: CreatedAgent[]; c
   ];
 
   return <>
-    <div className="fixed inset-x-3 bottom-[calc(6rem+env(safe-area-inset-bottom))] z-20 mx-auto flex max-w-xl items-center justify-between gap-2 rounded-2xl border border-white/20 bg-ae-surface p-3 text-sm shadow-2xl lg:bottom-6">
+    {clear ? <div className="fixed inset-x-3 bottom-[calc(6rem+env(safe-area-inset-bottom))] z-20 mx-auto flex max-w-xl items-center justify-between gap-2 rounded-2xl border border-white/20 bg-ae-surface p-3 text-sm shadow-2xl lg:bottom-6">
       <span role="status" className="pl-1">{agents.length} of {comparisonLimit} selected</span>
       <button onClick={clear} className="ml-auto p-2 text-ae-text-muted hover:text-ae-text">Clear</button>
       <button onClick={() => dialog.current?.showModal()} disabled={agents.length < 2}
         className="rounded-xl bg-ae-primary px-4 py-3 font-semibold text-ae-primary-ink disabled:opacity-50">Compare</button>
-    </div>
+    </div> : <button type="button" aria-haspopup="dialog" onClick={() => dialog.current?.showModal()}
+      className="rounded-xl bg-ae-primary px-4 py-3 text-sm font-semibold text-ae-primary-ink hover:bg-ae-primary-container">
+      Compare services
+    </button>}
     <dialog ref={dialog} aria-labelledby="compare-heading"
       className="fixed inset-0 m-auto max-h-[85dvh] w-[calc(100%-1.5rem)] max-w-5xl overflow-y-auto overscroll-contain rounded-2xl border border-white/15 bg-ae-surface text-ae-text backdrop:bg-black/75">
       <div className="flex items-center justify-between border-b border-white/10 px-5 py-4">

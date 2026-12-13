@@ -13,3 +13,13 @@ it.each([false, true])('puts Buy work before Market in the bottom bar (signed in
   const desktop = renderToStaticMarkup(createElement(MemoryRouter, null, createElement(TopNavigation)));
   expect(desktop.match(/href="\/buy"/g)).toHaveLength(1);
 });
+
+it('shows the pending decision count only when signed in', () => {
+  const render = () => renderToStaticMarkup(createElement(MemoryRouter, null,
+    createElement(TopNavigation, { decisions: 3 })));
+  auth.isAuthenticated = false;
+  expect(render()).not.toContain("pending decisions");
+  auth.isAuthenticated = true;
+  expect(render()).toContain('href="/hub"');
+  expect(render()).toContain("pending decisions");
+});
