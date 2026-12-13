@@ -8,7 +8,7 @@ type ReportProps = {
   client: string;
   title: string;
   intro: string;
-  items: ReportItem[];
+  items: Omit<ReportItem, "contractId">[];
   date: string;
   paperRef?: Ref<HTMLElement>;
 };

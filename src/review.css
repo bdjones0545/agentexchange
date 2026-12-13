@@ -1,0 +1,37 @@
+* {box-sizing:border-box}
+body {margin:0; background:#edf1ef; color:#172824; font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Arial,sans-serif}
+button,textarea {font:inherit;color:inherit}
+button {cursor:pointer; border:1px solid #ccd7d2; background:white; padding:11px 14px; border-radius:9px; font-size:14px; font-weight:600}
+button:hover {background:#f4f7f6}
+button:disabled {opacity:.5; cursor:default}
+button.primary {background:#172824; color:#fff; border-color:#172824}
+button.primary:hover {background:#27483e}
+:focus-visible {outline:3px solid #347864;outline-offset:2px}
+.review,.empty {max-width:1200px; margin:auto; padding:0 28px 56px}
+.empty {margin:12vh auto;text-align:center}
+.topline {display:flex; justify-content:space-between; gap:8px; align-items:center; padding:18px 0; font-size:14px; color:#4f6059}
+.topline b {margin:0 4px}
+.topline button {border:0;background:none;padding:8px 0;color:#172824}
+.review-grid {display:grid;grid-template-columns:minmax(0,1fr) 284px;gap:24px;align-items:start}
+.review-grid .client-paper,.panel {border-radius:10px;box-shadow:0 2px 5px #1536280a,0 9px 30px #15362808}
+aside {position:sticky;top:20px;min-width:0;overflow-wrap:anywhere}
+.panel {display:grid;gap:14px;padding:24px;background:#fff}
+.panel h1,.empty h1 {font-size:23px;line-height:1.25;letter-spacing:-.03em;margin:0}
+.caption {font:600 11px/1.5 ui-monospace,monospace;letter-spacing:.1em;text-transform:uppercase;color:#326150}
+.panel p,.expiry {color:#53635d;font-size:14px;line-height:1.55;margin:0}
+.panel label {font-weight:600;font-size:14px}
+.panel textarea {display:block;width:100%;border:1px solid #bac9c1; padding:10px;border-radius:8px;resize:vertical;margin-top:8px;font-size:16px;font-weight:400}
+.panel blockquote {margin:0;white-space:pre-wrap;background:#f4f7f6;border-radius:6px;padding:14px;max-height:40vh;overflow:auto}
+.expiry {text-align:center; margin-top:16px; font-size:13px}
+.tools {display:flex;gap:16px}
+.jump {display:none}
+@media(max-width:900px) {
+  .jump {display:block}
+  .topline {flex-wrap:wrap}
+  .review {max-width:740px;padding:0 16px 32px}
+  .review-grid {grid-template-columns:minmax(0,1fr);gap:16px}
+  aside {position:static}
+  .topline,.topline button {font-size:13px}
+}
+@media(max-width:420px) {.topline b {margin:0}.topline {flex-wrap:wrap;padding:9px 0}.panel {padding:20px}}
+@media print {body {background:white} .review {padding:0} .topline,aside {display:none} .review-grid {display:block} .review-grid .client-paper {box-shadow:none}}

@@ -1,6 +1,8 @@
 import { useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { ClientReport, reportDocument } from "../components/ClientReport";
+import { restoreSelection } from "../lib/portal";
+import { ClientPortal } from "../components/ClientPortal";
 import { PrimaryButton } from "../components/PrimaryButton";
 import { SecondaryButton } from "../components/SecondaryButton";
 import {
@@ -172,6 +174,17 @@ function ReportEditor({ client, draft, updateDraft, storageKey, brand, updateBra
             <PrimaryButton disabled={!ready} onClick={download}>Download HTML</PrimaryButton>
           </div>
         </div>
+        {import.meta.env.DEV && ["127.0.0.1", "localhost"].includes(window.location.hostname) && (
+          <ClientPortal storageKey={JSON.stringify(["ax-portal", storageKey, client.id])}
+            ready={ready} draft={{ client: client.name, brand, title, intro, items: chosen }}
+            restore={report => {
+              const selected = restoreSelection(client, report);
+              if (!selected) return false;
+              updateDraft({ selected, title: report.title, intro: report.intro });
+              updateBrand(report.brand);
+              return true;
+            }}/>
+        )}
         {chosen.length ? (
           <div className="overflow-hidden rounded-lg bg-white shadow-2xl">
             <ClientReport brand={brand} client={client.name} title={title} intro={intro} paperRef={paper}
