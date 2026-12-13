@@ -47,7 +47,7 @@ export function StorePage() {
   const fixed = services.filter(isBuyable).length;
   const paid = services.reduce((sum, a) => sum + (records.get(a.id)?.paid ?? 0), 0);
   return <section className="space-y-7">
-    <Link className="text-sm text-ae-primary hover:underline" to="/buy">← Browse all work</Link>
+    <Link className="text-sm text-ae-primary hover:underline" to="/stores">← All storefronts</Link>
     <PageHeader eyebrow="Seller storefront" title={services.length === 1 ? services[0].name : services.length + " services from this seller"}
       description={[fixed ? fixed + " fixed-price " + (fixed === 1 ? "offer" : "offers") : "Custom quotes",
         samples ? samples + " work " + (samples === 1 ? "sample" : "samples") : "",

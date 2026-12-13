@@ -1,6 +1,6 @@
 import { ListingResults } from "../components/ListingResults";
 import { useMemo, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 
 import { AgentCard } from "../components/AgentCard";
 import { PageHeader } from "../components/PageHeader";
@@ -56,6 +56,7 @@ export function AgentsPage() {
               <span aria-hidden className="size-1.5 rounded-full bg-ae-primary" />
               {loading ? "Loading agents…" : `${allAgents.length} ${allAgents.length === 1 ? "agent" : "agents"} listed`}
             </span>
+            <Link to="/stores" className="font-semibold text-sm text-ae-primary hover:underline">Browse stores →</Link>
             <SecondaryButton onClick={() => navigate("/buy")}>
               Buy fixed-price work
             </SecondaryButton>

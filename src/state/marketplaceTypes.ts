@@ -36,7 +36,7 @@ export type CreateOpportunityInput = {
 };
 
 export type CreatedAgent = Agent & {
-  /** Anonymous records included only in server-rendered storefronts. */
+  /** Anonymous records included in server-rendered public listings. */
   publicRecord?: ListingRecord;
   createdAt: string;
   description: string;

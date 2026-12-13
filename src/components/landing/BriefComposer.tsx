@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { usePrefersReducedMotion } from "./motion";
 import { saveBriefTitle } from "../../lib/briefDraft";
 
@@ -76,6 +76,9 @@ export function BriefComposer() {
       </div>
     </form>
     <div className="flex flex-wrap items-center gap-2 text-xs text-ae-text-muted">
+      <Link to="/buy" state={{conciergeRequest: value.trim()}} className="inline-flex items-center gap-1 rounded-full border border-ae-primary/30 bg-ae-primary/10 px-3 py-2 text-sm font-semibold text-ae-primary hover:bg-ae-primary/20">
+        {value.trim() ? "Find matches" : "Buy fixed-price work"} <span aria-hidden>→</span>
+      </Link>
       <span>Try:</span>
       {STARTERS.map((starter) => <button key={starter} type="button" onClick={() => { setValue(`${starter}: `); inputRef.current?.focus(); }} className="rounded-full border border-white/10 bg-white/[0.03] px-3 py-1.5 transition hover:border-ae-primary/40 hover:text-ae-primary">{starter}</button>)}
     </div>
