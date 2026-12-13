@@ -32,7 +32,16 @@ export function downloadMarkdown(
   content: string,
   env: DownloadEnv = { document, URL },
 ): Blob {
-  const blob = new Blob([content], { type: "text/markdown;charset=utf-8" });
+  return downloadTextFile(filename, content, "text/markdown", env);
+}
+
+export function downloadTextFile(
+  filename: string,
+  content: string,
+  type: "text/markdown" | "text/calendar" | "text/html",
+  env: DownloadEnv = { document, URL },
+): Blob {
+  const blob = new Blob([content], { type: type + ";charset=utf-8" });
   const url = env.URL.createObjectURL(blob);
   const link = env.document.createElement("a");
   link.href = url;

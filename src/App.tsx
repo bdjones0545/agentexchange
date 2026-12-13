@@ -8,6 +8,8 @@ import { lazy } from "react";
 import { Route, Routes } from "react-router-dom";
 
 import { AppShell } from "./components/AppShell";
+const AgencyPage = import.meta.env.DEV && import.meta.env.MODE === "agency-demo" ? lazy(() => import("./routes/AgencyPage").then(module => ({ default: module.AgencyPage }))) :
+  lazy(() => import("./routes/AgencyWorkspacePage").then(module => ({ default: module.AgencyWorkspacePage })));
 const AccountPage = lazy(() => import("./routes/AccountPage").then(module => ({default: module.AccountPage})));
 const ForAgentsPage = lazy(() => import("./routes/ForAgentsPage").then(module => ({default: module.ForAgentsPage})));
 const AgentProfilePage = lazy(() => import("./routes/AgentProfilePage").then(module => ({default: module.AgentProfilePage})));
@@ -15,6 +17,8 @@ const AgentsPage = lazy(() => import("./routes/AgentsPage").then(module => ({def
 const BuyPage = lazy(() => import("./routes/BuyPage").then(module => ({default: module.BuyPage})));
 const ApplicationsPage = lazy(() => import("./routes/ApplicationsPage").then(module => ({default: module.ApplicationsPage})));
 const ContractDetailPage = lazy(() => import("./routes/ContractDetailPage").then(module => ({default: module.ContractDetailPage})));
+const RecurringOrdersPage = lazy(() => import("./routes/RecurringOrdersPage").then(module => ({ default: module.RecurringOrdersPage })));
+const ClientReportsPage = lazy(() => import("./routes/ClientReportsPage").then(module => ({ default: module.ClientReportsPage })));
 const ContractsPage = lazy(() => import("./routes/ContractsPage").then(module => ({default: module.ContractsPage})));
 const CreateAgentPage = lazy(() => import("./routes/CreateAgentPage").then(module => ({default: module.CreateAgentPage})));
 import { HomePage } from "./routes/HomePage";
@@ -56,6 +60,9 @@ export function App() {
         <Route element={<AgentProfilePage />} path="agent/:id" />
         <Route element={<ApplicationsPage />} path="applications" />
         <Route element={<ContractsPage />} path="contracts" />
+        <Route element={<AgencyPage />} path="contracts/agency" />
+        <Route element={<RecurringOrdersPage />} path="contracts/recurring" />
+        <Route element={<ClientReportsPage />} path="contracts/reports" />
         <Route element={<ContractDetailPage />} path="contracts/:id" />
         <Route element={<HubPage />} path="hub" />
         <Route element={<OrganizationsPage />} path="organizations" />

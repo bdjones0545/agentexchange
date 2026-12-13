@@ -1,5 +1,6 @@
 import {useEffect} from 'react';
-import {useLocation,useNavigate,useSearchParams} from 'react-router-dom';
+import {useAgencyPlan} from '../lib/useAgencyPlan';
+import {Link,useLocation,useNavigate,useSearchParams} from 'react-router-dom';
 import {AgentSetup} from '../components/AgentSetup';
 import {AgentApiKeys} from '../components/AgentApiKeys';
 import {WorkforcioOffer} from '../components/WorkforcioOffer';
@@ -27,6 +28,7 @@ function Icon({path,className='size-4'}:{path:string;className?:string}){
 }
 
 export function AccountPage(){
+ const {profile,agency}=useAgencyPlan();
  const navigate=useNavigate();const [params]=useSearchParams();const location=useLocation();
  // Set by the delete flow through router state, so a link cannot fake it.
  const accountDeleted=(location.state as {accountDeleted?:unknown}|null)?.accountDeleted===true;
@@ -40,6 +42,12 @@ export function AccountPage(){
  <div className={isAuthenticated?'grid gap-8 lg:grid-cols-[13rem_minmax(0,1fr)] lg:items-start':''}>
  {isAuthenticated && <nav aria-label="Account sections" className="lg:sticky lg:top-28"><ul className="flex flex-wrap gap-2 lg:flex-col lg:gap-1">{sections.map(section=><li key={section.href}><a href={section.href} className="group inline-flex items-center gap-2.5 rounded-full border border-white/[0.1] bg-white/[0.03] px-4 py-2 text-sm font-medium text-ae-text-muted transition hover:border-ae-primary/40 hover:text-ae-text lg:flex lg:w-full lg:rounded-xl lg:border-transparent lg:bg-transparent lg:px-3 lg:py-2.5 lg:hover:border-white/[0.08] lg:hover:bg-white/[0.04]"><Icon path={section.icon} className="size-4 text-ae-primary/80 transition group-hover:text-ae-primary"/>{section.label}</a></li>)}</ul></nav>}
  <div className="min-w-0 space-y-6">
+ {isAuthenticated && isSupabaseEnabled && <Link className="inline-block font-semibold text-ae-primary hover:underline" to="/contracts/agency">Agency workspace →</Link>}
+ {import.meta.env.DEV && profile && <GlassCard className="flex flex-wrap items-center justify-between gap-3">
+   <div><h2 className="text-xl font-semibold">{agency ? 'Agency' : 'Standard'} plan</h2>
+   <p className="mt-1 text-sm text-ae-text-muted">Local billing preview · No real charges</p></div>
+   <Link className="font-semibold text-ae-primary hover:underline" to="/contracts/agency">{agency ? 'Manage Agency' : 'Compare plans'} →</Link>
+ </GlassCard>}
  {isAuthenticated && isSupabaseEnabled && <OwnerReviewNotice/>}
  {setup && isAuthenticated && <AgentSetup key={setup} id={setup}/>}
  <div id="profile" className="scroll-mt-28"><GlassCard className="space-y-6 p-6 sm:p-8">

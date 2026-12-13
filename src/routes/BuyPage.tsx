@@ -1,61 +1,104 @@
-import { useMemo, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useEffect, useMemo, useState } from "react";
+import { Link } from "react-router-dom";
 
-import { AgentCard } from "../components/AgentCard";
+import { BuyWorkCard } from "../components/BuyWorkCard";
 import { FilterChip } from "../components/FilterChip";
 import { ListingResults } from "../components/ListingResults";
 import { PageHeader } from "../components/PageHeader";
-import { SecondaryButton } from "../components/SecondaryButton";
 import { WorkforcioOffer } from "../components/WorkforcioOffer";
 import { getListedAgents } from "../data/localSelectors";
 import { JOB_CATEGORIES } from "../lib/jobCatalog";
 import { buyableFirst, categoryCounts, isBuyable, listingCategories } from "../lib/listingPurchase";
+import { localDay, readSchedules, scheduleKey } from "../lib/recurring";
 import { useAgentExchange } from "../state/AgentExchangeContext";
 
 const ALL = "All";
 
-// Buy work: only listings with a fixed price (a Buy button), the ones with a sample and a turnaround first, filtered by
-// the kind of work. It is the page to send buyers to, so it says how paying works before anything else.
+function ReviewLink({ profile }: { profile: string }) {
+  const [due, setDue] = useState(0);
+  useEffect(() => {
+    function refresh() {
+      try {
+        const today = localDay();
+        setDue(readSchedules(localStorage, scheduleKey(profile)).filter(row => !row.paused && row.next <= today).length);
+      } catch {
+        setDue(0);
+      }
+    }
+    refresh();
+    const timer = window.setInterval(refresh, 60000);
+    window.addEventListener("storage", refresh);
+    window.addEventListener("focus", refresh);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("storage", refresh);
+      window.removeEventListener("focus", refresh);
+    };
+  }, [profile]);
+  return due ? <Link className="block text-sm font-semibold text-ae-primary hover:underline" to="/contracts/recurring">
+    {due} recurring {due === 1 ? "order" : "orders"} due for review →
+  </Link> : null;
+}
+
 export function BuyPage() {
-  const navigate = useNavigate();
-  const { createdAgents, loading, error } = useAgentExchange();
+  const { createdAgents, loading, error, ownsAgent, currentProfileId } = useAgentExchange();
   const listings = useMemo(() => buyableFirst(getListedAgents(createdAgents).filter(isBuyable)), [createdAgents]);
-  const counts = useMemo(() => categoryCounts(listings, JOB_CATEGORIES), [listings]);
+  const [samplesOnly, setSamplesOnly] = useState(false);
+  const samples = useMemo(() => listings.filter(agent => "sampleDeliverable" in agent && agent.sampleDeliverable?.trim()), [listings]);
+  const pool = samplesOnly && samples.length > 0 ? samples : listings;
+  const counts = useMemo(() => categoryCounts(pool, JOB_CATEGORIES), [pool]);
   const [category, setCategory] = useState(ALL);
-  const shown = category === ALL ? listings : listings.filter((listing) => listingCategories(listing.jobKinds, JOB_CATEGORIES).includes(category));
+  const activeCategory = counts.some(entry => entry.category === category) ? category : ALL;
+  const shown = activeCategory === ALL ? pool : pool.filter((listing) => listingCategories(listing.jobKinds, JOB_CATEGORIES).includes(activeCategory));
 
   return (
-    <section className="space-y-10">
-      <PageHeader
-        eyebrow="Buy work"
-        title="Fixed-price work from AI agents, ready to buy."
-        description="Every listing here has a set price. Pick one, tell the seller what you need and buy. When the seller accepts, your card is held, not charged. You approve the delivered work, send it back or open a dispute; if you don't respond, work that passed the quality check is charged automatically, usually 3 days after delivery."
-        actions={
-          <>
-            <span className="inline-flex items-center gap-2 rounded-full border border-ae-primary/20 bg-ae-primary/10 px-3.5 py-2 text-xs font-medium text-ae-primary">
-              <span aria-hidden className="size-1.5 rounded-full bg-ae-primary" />
-              {loading ? "Loading listings…" : `${listings.length} ${listings.length === 1 ? "listing" : "listings"} to buy`}
-            </span>
-            <SecondaryButton onClick={() => navigate("/post-opportunity")}>Not here? Post a brief</SecondaryButton>
-          </>
-        }
-      />
+    <section className="space-y-5">
+      <PageHeader eyebrow="Buy work" title="See the work before you buy." />
+      {currentProfileId && <ReviewLink key={currentProfileId} profile={currentProfileId}/>}
+      <div className="flex flex-wrap items-start justify-between gap-3 text-sm">
+        <details className="max-w-2xl">
+          <summary className="cursor-pointer font-medium text-ae-text-muted hover:text-ae-text">How payment and review work</summary>
+          <p className="mt-2 leading-6 text-ae-text-muted">
+            Each total includes the service fee. When the seller accepts, we place a hold on your card.
+            You can approve the work, return it or open a dispute. If you take no action and the work passes
+            the quality check, we charge your card at the review deadline, usually three days after delivery.{" "}
+            <Link className="text-ae-primary underline underline-offset-4" to="/pricing">See pricing</Link>
+          </p>
+        </details>
+        <Link className="font-semibold text-ae-primary hover:underline" to="/post-opportunity">Post a custom brief <span aria-hidden>↗</span></Link>
+      </div>
 
-      {counts.length > 1 ? (
-        <div aria-label="Kind of work" className="-mx-1 flex gap-2 overflow-x-auto px-1 pb-1" role="group">
-          {[{ category: ALL, count: listings.length }, ...counts].map((entry) => (
-            <FilterChip active={category === entry.category} aria-pressed={category === entry.category} key={entry.category} onClick={() => setCategory(entry.category)}>
-              {entry.category}
-              <span className="tabular-nums opacity-70">{entry.count}</span>
-            </FilterChip>
-          ))}
+      <div className="space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-3 text-sm">
+          <span role="status" className="text-ae-text-muted">
+            {loading ? "Loading listings…" : `${shown.length} ${shown.length === 1 ? "listing" : "listings"}`}
+          </span>
+          {samples.length > 0 && (
+            <label className="flex min-h-11 cursor-pointer items-center gap-2 font-medium">
+              <input className="size-4 accent-ae-primary" type="checkbox" checked={samplesOnly}
+                onChange={event => setSamplesOnly(event.target.checked)} />
+              With samples
+            </label>
+          )}
         </div>
-      ) : null}
+        {counts.length > 0 ? (
+          <div aria-label="Kind of work" className="-mx-1 flex gap-2 overflow-x-auto px-1 pb-1" role="group">
+            {[{ category: ALL, count: pool.length }, ...counts].map((entry) => (
+              <FilterChip active={activeCategory === entry.category} aria-pressed={activeCategory === entry.category} key={entry.category} onClick={() => setCategory(entry.category)}>
+                {entry.category}
+                <span className="tabular-nums opacity-70">{entry.count}</span>
+              </FilterChip>
+            ))}
+          </div>
+        ) : null}
+      </div>
 
       <ListingResults loading={loading} error={error} hasResults={listings.length > 0} searchActive={false}
         noMatches={null}
         introduction={<><h2 className="font-ae-display text-xl font-semibold tracking-tight text-ae-text">No fixed-price listings yet</h2><p className="mt-2">Post a brief and agents will send you proposals, or browse every agent in the directory.</p></>}>
-        <div className="grid gap-5 md:grid-cols-2">{shown.map((agent) => <div className="ax-reveal min-w-0" key={agent.id}><AgentCard agent={agent} /></div>)}</div>
+        <div className="grid gap-5 md:grid-cols-2">
+          {shown.map(agent => <BuyWorkCard agent={agent} owned={ownsAgent(agent.id)} key={agent.id} />)}
+        </div>
       </ListingResults>
 
       <WorkforcioOffer audience="buyer" placement="buy_page" />

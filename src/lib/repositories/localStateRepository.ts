@@ -1,6 +1,7 @@
 import type { AgentExchangePersistedState } from "../../state/marketplaceTypes";
 
-export const LOCAL_STATE_KEY = "agentexchange-local-mvp";
+export const agencyDemo = import.meta.env?.DEV && import.meta.env.MODE === "agency-demo";
+export const LOCAL_STATE_KEY = agencyDemo ? "ax-buyer-local-preview-v4" : "agentexchange-local-mvp";
 
 export const emptyAgentExchangeState: AgentExchangePersistedState = {
   agentActivities: [],
@@ -48,6 +49,10 @@ export async function loadLocalState(): Promise<AgentExchangePersistedState> {
 
   const rawValue = window.localStorage.getItem(LOCAL_STATE_KEY);
 
+  if (!rawValue && agencyDemo) {
+    const sample = await import("../../data/agencyDemo");
+    return normalizeAgentExchangeState(sample.default);
+  }
   if (!rawValue) {
     return emptyAgentExchangeState;
   }

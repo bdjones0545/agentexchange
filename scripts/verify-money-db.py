@@ -36,6 +36,11 @@ grant usage on schema public,auth to anon,authenticated,service_role;
 alter default privileges in schema public grant all on tables to anon,authenticated,service_role;
 alter default privileges in schema public grant all on sequences to anon,authenticated,service_role;''')
         sql((ROOT/'supabase/schema.sql').read_text())
+        sql(next((ROOT/'supabase/migrations').glob('*_client_report_links.sql')).read_text())
+        for role in ('anon','authenticated'):
+            for privilege in ('SELECT','INSERT','UPDATE','DELETE'):
+                assert sql(f"select has_table_privilege('{role}', 'public.client_report_links', '{privilege}')") == 'f'
+        sql('set role service_role; select report from public.client_report_links')
         # Reapplication is safe and tests the proposed delta against an existing schema.
         migration=next((ROOT/'supabase/migrations').glob('*_payment_infrastructure.sql'))
         sql(migration.read_text())
