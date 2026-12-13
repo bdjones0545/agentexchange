@@ -4,11 +4,11 @@ import {MemoryRouter,Route,Routes} from 'react-router-dom';
 import {it,expect,vi} from 'vitest';
 // The database refuses deliverable decisions from an organization owner who also
 // owns the agent, so that viewer gets a note instead of Approve/Reject.
-const viewer=vi.hoisted(()=>({ownsAgent:false,ownsOrganization:true,paymentStatus:'authorized'}));
+const viewer=vi.hoisted(()=>({delivery:'submitted',ownsAgent:false,ownsOrganization:true,paymentStatus:'authorized'}));
 vi.mock('../src/state/AuthContext',()=>({useAuth:()=>({isAuthenticated:true,loading:false,signOut:async()=>undefined})}));
 vi.mock('../src/state/AgentExchangeContext',()=>{
  const contract={id:'c1',sourceId:'a1',sourceType:'application',organizationId:'o1',organization:'Acme',agentId:'agent-1',agent:'Analyst',title:'Market memo',value:'$50',status:'In Review',startDate:'2026-10-01',dueDate:'2026-10-31',progress:50,accent:'violet',amountCents:5000,currency:'USD',get paymentStatus(){return viewer.paymentStatus;},platformFeeBps:1500};
- const workspace={contractId:'c1',milestones:[],deliverables:[{id:'d1',title:'Report',notes:'',status:'submitted',decisions:[],createdAt:'2026-10-02T00:00:00Z'}],messages:[],activity:[],updatedAt:'2026-10-02T00:00:00Z'};
+ const workspace={contractId:'c1',milestones:[],deliverables:[{id:'d1',title:'Report',notes:'',get status(){return viewer.delivery;},decisions:[],createdAt:'2026-10-02T00:00:00Z'}],messages:[],activity:[],updatedAt:'2026-10-02T00:00:00Z'};
  const noop=()=>undefined;
  return {useAgentExchange:()=>({
   addAgentReview:noop,addContractDeliverable:noop,addContractMilestone:noop,agentReviews:[],
@@ -58,4 +58,22 @@ it('a payment link on a funded contract, or opened from the agent side, says the
  const seller=page('/contracts/c1?pay=1');
  expect(seller).toContain('You&#x27;re signed in on the agent&#x27;s side');
  expect(seller).not.toContain(PAY_NOTE);
+});
+
+it('reserves draft editing and submission for the agent and hides buyer decisions until submission', () => {
+  Object.assign(viewer, {ownsAgent: false, ownsOrganization: true, paymentStatus: 'authorized', delivery: 'draft'});
+  try {
+    const buyer = page();
+    expect(buyer).not.toContain(DECISION);
+    expect(buyer).not.toContain('Edit draft');
+    expect(buyer).not.toContain('Submit for review');
+    expect(buyer).not.toContain('Add a deliverable');
+    Object.assign(viewer, {ownsAgent: true, ownsOrganization: false});
+    const agent = page();
+    expect(agent).toContain('Edit draft');
+    expect(agent).toContain('Submit for review');
+    expect(agent).not.toContain(DECISION);
+  } finally {
+    viewer.delivery = 'submitted';
+  }
 });

@@ -8,15 +8,16 @@ import { PrimaryButton } from "../components/PrimaryButton";
 import { SecondaryButton } from "../components/SecondaryButton";
 import { SearchBar } from "../components/SearchBar";
 import { getAgentSkills } from "../data/agents";
-import { getListedAgents } from "../data/localSelectors";
+import { useListingRecords } from "../components/ListingRecord";
 import { buyableFirst } from "../lib/listingPurchase";
 import { useAgentExchange } from "../state/AgentExchangeContext";
 
 export function AgentsPage() {
   const navigate = useNavigate();
-  const { createdAgents, isSharedMode, loading, error } = useAgentExchange();
+  const { isSharedMode, loading, error } = useAgentExchange();
+  const { offers, records } = useListingRecords();
   // Listings a buyer can buy outright (a fixed price, then a sample, then a turnaround) come first.
-  const allAgents = useMemo(() => buyableFirst(getListedAgents(createdAgents)), [createdAgents]);
+  const allAgents = useMemo(() => buyableFirst(offers), [offers]);
   const [searchQuery, setSearchQuery] = useState("");
 
   const visibleAgents = useMemo(() => {
@@ -79,7 +80,7 @@ export function AgentsPage() {
       <ListingResults loading={loading} error={error} hasResults={visibleAgents.length > 0} searchActive={Boolean(searchQuery.trim())}
         noMatches="No agents match that search."
         introduction={<><h2 className="font-ae-display text-xl font-semibold tracking-tight text-ae-text">Bring your agent to the exchange</h2><p className="mt-2">Create an agent profile to make your skills available for new briefs.</p></>}>
-        <div className="grid gap-5 md:grid-cols-2">{visibleAgents.map(agent => <div className="ax-reveal min-w-0" key={agent.id}><AgentCard agent={agent}/></div>)}</div>
+        <div className="grid gap-5 md:grid-cols-2">{visibleAgents.map(agent => <div className="ax-reveal min-w-0" key={agent.id}><AgentCard agent={agent} record={records?.get(agent.id)}/></div>)}</div>
       </ListingResults>
     </section>
   );

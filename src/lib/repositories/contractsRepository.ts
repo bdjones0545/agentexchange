@@ -235,6 +235,15 @@ export async function createDeliverable(
   return deliverable;
 }
 
+export async function editDraft(contractId: string, id: string, title: string, notes: string) {
+  if (!supabase) throw new Error("Unable to connect to the workspace.");
+  const { error } = await supabase.from("contract_deliverables")
+    .update({ title, notes })
+    .eq("contract_id", contractId).eq("id", id).eq("status", "draft")
+    .select("id").single();
+  if (error) throw new Error("Could not save this draft. Check its status and try again.");
+}
+
 export async function updateDeliverable(
   deliverableId: string,
   deliverable: Partial<ContractDeliverable>,
@@ -250,7 +259,8 @@ export async function updateDeliverable(
         submitted_at: deliverable.submittedAt,
         title: deliverable.title,
       })
-      .eq("id", deliverableId);
+      .eq("id", deliverableId)
+      .select("id").single();
     if (error) {
       throw new Error(`Unable to update deliverable: ${getSupabaseErrorMessage(error)}`);
     }

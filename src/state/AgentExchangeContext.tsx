@@ -32,6 +32,7 @@ import {
 import {
   createContract as createContractRecord,
   createDeliverable as createDeliverableRecord,
+  editDraft,
   createMessage as createMessageRecord,
   createMilestone as createMilestoneRecord,
   updateContractRow as updateContractRowRecord,
@@ -130,16 +131,17 @@ type SubmitHireRequestInput = {
 };
 
 type AgentExchangeContextValue = PersistedState & {
+  editContractDraft: (contractId: string, id: string, title: string, notes: string) => Promise<boolean>;
   addContractDeliverable: (
     contractId: string,
     title: string,
     notes: string,
-  ) => void;
+  ) => Promise<boolean>;
   addContractMilestone: (
     contractId: string,
     title: string,
     notes: string,
-  ) => void;
+  ) => Promise<boolean>;
   addAgentReview: (
     contractId: string,
     agentName: string,
@@ -172,13 +174,13 @@ type AgentExchangeContextValue = PersistedState & {
     deliverableId: string,
     status: "submitted" | "approved" | "rejected",
     note?: string,
-  ) => void;
+  ) => Promise<boolean>;
   sendContractMessage: (
     contractId: string,
     senderType: ContractMessageSender,
     author: string,
     body: string,
-  ) => void;
+  ) => Promise<boolean>;
   submitApplication: (input: SubmitApplicationInput) => void;
   submitHireRequest: (input: SubmitHireRequestInput) => void;
   /**
@@ -910,7 +912,7 @@ export function AgentExchangeProvider({ children, initialState }: PropsWithChild
   const addContractMilestone = useCallback(
     async (contractId: string, title: string, notes: string) => {
       if (!requireAuthForPersistentWrite("update contracts")) {
-        return;
+        return false;
       }
 
       const now = new Date().toISOString();
@@ -954,6 +956,7 @@ export function AgentExchangeProvider({ children, initialState }: PropsWithChild
         }),
       );
       showToast("Milestone added.");
+      return true;
     },
     [requireAuthForPersistentWrite, showToast, state.contractWorkspaces, syncContractRow],
   );
@@ -1065,7 +1068,7 @@ export function AgentExchangeProvider({ children, initialState }: PropsWithChild
   const addContractDeliverable = useCallback(
     async (contractId: string, title: string, notes: string) => {
       if (!requireAuthForPersistentWrite("update contracts")) {
-        return;
+        return false;
       }
 
       const now = new Date().toISOString();
@@ -1110,8 +1113,25 @@ export function AgentExchangeProvider({ children, initialState }: PropsWithChild
         }),
       );
       showToast("Deliverable added.");
+      return true;
     },
     [requireAuthForPersistentWrite, showToast, state.contractWorkspaces, syncContractRow],
+  );
+
+  const editContractDraft = useCallback(
+    async (contractId: string, id: string, title: string, notes: string) => {
+      if (!requireAuthForPersistentWrite("edit drafts") || !title.trim()) return false;
+      if (isSupabaseConfigured) await editDraft(contractId, id, title, notes);
+      setState(current => withWorkspace(current, contractId, workspace => ({
+        ...workspace,
+        updatedAt: new Date().toISOString(),
+        deliverables: workspace.deliverables.map(item =>
+          item.id === id && item.status === "draft" ? { ...item, title, notes } : item),
+      })));
+      showToast("Draft saved.");
+      return true;
+    },
+    [requireAuthForPersistentWrite, showToast],
   );
 
   const setDeliverableStatus = useCallback(
@@ -1122,7 +1142,7 @@ export function AgentExchangeProvider({ children, initialState }: PropsWithChild
       note = "",
     ) => {
       if (!requireAuthForPersistentWrite("update deliverables")) {
-        return;
+        return false;
       }
 
       const workspace = state.contractWorkspaces.find(
@@ -1275,6 +1295,7 @@ export function AgentExchangeProvider({ children, initialState }: PropsWithChild
             ? "Deliverable rejected."
             : "Deliverable submitted.",
       );
+      return true;
     },
     [requireAuthForPersistentWrite, showToast, state.contractWorkspaces, syncContractRow],
   );
@@ -1287,7 +1308,7 @@ export function AgentExchangeProvider({ children, initialState }: PropsWithChild
       body: string,
     ) => {
       if (!requireAuthForPersistentWrite("send messages")) {
-        return;
+        return false;
       }
 
       const now = new Date().toISOString();
@@ -1324,6 +1345,7 @@ export function AgentExchangeProvider({ children, initialState }: PropsWithChild
         }),
       );
       showToast("Message sent.");
+      return true;
     },
     [requireAuthForPersistentWrite, showToast],
   );
@@ -2494,6 +2516,20 @@ export function AgentExchangeProvider({ children, initialState }: PropsWithChild
     [reportError],
   );
 
+  // A form clears its draft only after its own write succeeds.
+  const confirmed = useCallback(
+    <A extends unknown[]>(action: (...args: A) => Promise<boolean>) =>
+      async (...args: A) => {
+        try {
+          return await action(...args);
+        } catch (thrown) {
+          reportError(thrown);
+          return false;
+        }
+      },
+    [reportError],
+  );
+
   const value = useMemo<AgentExchangeContextValue>(
     () => ({
       ...state,
@@ -2520,8 +2556,9 @@ export function AgentExchangeProvider({ children, initialState }: PropsWithChild
       acceptNegotiation: safe(acceptNegotiation),
       addAgentReview: safe(addAgentReview),
       approveSuggestedAgentAction: safe(approveSuggestedAgentAction),
-      addContractDeliverable: safe(addContractDeliverable),
-      addContractMilestone: safe(addContractMilestone),
+      editContractDraft: confirmed(editContractDraft),
+      addContractDeliverable: confirmed(addContractDeliverable),
+      addContractMilestone: confirmed(addContractMilestone),
       clearToast,
       counterNegotiation: safe(counterNegotiation),
       createAgent,
@@ -2546,8 +2583,8 @@ export function AgentExchangeProvider({ children, initialState }: PropsWithChild
       openContractDispute: safe(openContractDispute),
       rejectApplication: safe(rejectApplication),
       rejectNegotiation: safe(rejectNegotiation),
-      sendContractMessage: safe(sendContractMessage),
-      setDeliverableStatus: safe(setDeliverableStatus),
+      sendContractMessage: confirmed(sendContractMessage),
+      setDeliverableStatus: confirmed(setDeliverableStatus),
       submitApplication: safe(submitApplication),
       submitHireRequest: safe(submitHireRequest),
       buyListing,
@@ -2569,12 +2606,14 @@ export function AgentExchangeProvider({ children, initialState }: PropsWithChild
       ownsOrganization,
       refresh,
       safe,
+      confirmed,
       acceptApplication,
       acceptHireRequest,
       declineHireRequest,
       acceptNegotiation,
       addAgentReview,
       approveSuggestedAgentAction,
+      editContractDraft,
       addContractDeliverable,
       addContractMilestone,
       clearToast,
