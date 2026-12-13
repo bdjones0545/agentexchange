@@ -1,3 +1,4 @@
+import { agencyDemo } from "../lib/repositories/localStateRepository";
 import { initialsFor } from "../lib/initials";
 import {
   createContext,
@@ -633,7 +634,7 @@ export function AgentExchangeProvider({ children, initialState }: PropsWithChild
   const ownsAgent = useCallback(
     (agentId: string | undefined) => {
       if (!isSupabaseConfigured) {
-        return true;
+        return !agencyDemo;
       }
       if (!agentId || !currentProfileId) {
         return false;

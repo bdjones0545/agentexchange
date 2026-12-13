@@ -1,4 +1,7 @@
 import { useState } from "react";
+import { Link } from "react-router-dom";
+import { useAgencyPlan } from "../lib/useAgencyPlan";
+import { hasAgency, readPlan } from "../lib/agency";
 import { copyText } from "../lib/deliverableExport";
 import { newAccess, portalTime, PortalError, sharedReport, type Access, type SharedReport } from "../lib/portal";
 import { portalRequest, usePortal } from "../lib/usePortal";
@@ -8,7 +11,7 @@ import { SecondaryButton } from "./SecondaryButton";
 const textLink = "text-sm font-semibold text-ae-primary hover:underline";
 const muted = "text-sm leading-6 text-ae-text-muted";
 
-function savedAccess(key: string): Access | undefined {
+export function savedAccess(key: string): Access | undefined {
   try {
     const access = JSON.parse(localStorage.getItem(key) ?? "null");
     if (/^[a-f0-9]{64}$/.test(access?.owner) && /^[a-f0-9]{64}$/.test(access?.guest)) return access;
@@ -18,6 +21,7 @@ function savedAccess(key: string): Access | undefined {
 type Props = { storageKey: string; draft: SharedReport; ready: boolean; restore: (report: SharedReport) => boolean };
 
 export function ClientPortal({ storageKey, draft, ready, restore }: Props) {
+  const { profile, agency, plan, error } = useAgencyPlan();
   const [access, setAccess] = useState(() => savedAccess(storageKey));
   const [expanded, setExpanded] = useState(!!access);
   const [days, setDays] = useState(7);
@@ -28,6 +32,10 @@ export function ClientPortal({ storageKey, draft, ready, restore }: Props) {
     setBusy(true);
     setNotice("");
     try {
+      if (profile && !hasAgency(readPlan(localStorage, profile))) {
+        setNotice("Check your Agency plan before creating another link.");
+        return;
+      }
       const keys = await newAccess();
       const report = sharedReport(draft);
       if (localStorage.getItem(storageKey)) {
@@ -65,6 +73,11 @@ export function ClientPortal({ storageKey, draft, ready, restore }: Props) {
       </div>
       {expanded && (access ? (
         <ManagePortal key={access.guest} access={access} draft={draft} ready={ready} restore={restore} forget={forget} />
+      ) : profile && !agency ? (
+        <div className={muted}>
+          {error || (!plan ? "Checking plan…" : "Create private review links and collect client feedback with Agency.")}
+          {" "}<Link to="/contracts/agency" target="_blank" rel="noopener" className={textLink}>View plan ↗</Link>
+        </div>
       ) : (
         <>
           <p className={muted}>Share the preview with {draft.client}. Anyone with the link can read, download and respond. This local link works only on this computer.</p>

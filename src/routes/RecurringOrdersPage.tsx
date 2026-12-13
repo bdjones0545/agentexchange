@@ -12,6 +12,8 @@ import {
   canApprove, dayLabel, localDay, nextReview, parseLimit, readSchedules, replaceSchedule,
   scheduleKey, sendScheduled, validDay, type Cadence, type Schedule,
 } from "../lib/recurring";
+import { useAgencyPlan } from "../lib/useAgencyPlan";
+import { hasAgency, readPlan } from "../lib/agency";
 import { useAgentExchange } from "../state/AgentExchangeContext";
 import type { LocalContract } from "../state/marketplaceTypes";
 
@@ -90,6 +92,7 @@ function ScheduleForm({ source, row, today, save, close }: {
 function RecurringOrders({ profile }: { profile: string }) {
   const { localContracts, createdAgents, createdOpportunities, hireRequests, contractDisputes,
     canDecideContract, ownsAgent } = useAgentExchange();
+  const billing = useAgencyPlan();
   const [params, setParams] = useSearchParams();
   const requested = params.get("order");
   const key = scheduleKey(profile);
@@ -143,6 +146,7 @@ function RecurringOrders({ profile }: { profile: string }) {
   const sourceFor = (id: string) => sources.find(s => s.contract.id === id);
   const available = sources.filter(s => !rows.some(row => row.order === s.contract.id));
   const adding = available.find(s => s.contract.id === requested);
+  const atLimit = !!billing.profile && !billing.agency && rows.length >= 1;
   const byDate = [...rows].sort((a, b) => Number(a.paused) - Number(b.paused) || a.next.localeCompare(b.next));
   const selected = review && sourceFor(review.order);
 
@@ -176,6 +180,9 @@ function RecurringOrders({ profile }: { profile: string }) {
 
   function change(before: Schedule | undefined, after: Schedule | null, message: string) {
     void update(() => {
+      if (!before && billing.profile && readSchedules(localStorage, key).length > 0 && !hasAgency(readPlan(localStorage, profile))) {
+        throw new Error("Plan changed");
+      }
       replaceSchedule(localStorage, key, before, after);
       return true;
     }, message);
@@ -188,14 +195,18 @@ function RecurringOrders({ profile }: { profile: string }) {
           <h1 className="font-ae-display text-3xl font-semibold tracking-tight sm:text-4xl">Recurring orders</h1>
           <p className={hint + " mt-2"}>Each order needs your approval. Schedules stay in this browser.</p>
         </div>
-        {available.length > 0 && !adding && !edit && (
+        {available.length > 0 && !adding && !edit && !atLimit && (
           <PrimaryButton onClick={() => { close(); setNotice(""); setParams({ order: available[0].contract.id }); }}>New schedule</PrimaryButton>
         )}
       </div>
       {notice && <p role="status" className="text-sm font-medium text-ae-primary">{notice}</p>}
       {ready && <>
         {requested && !sourceFor(requested) && <p role="alert">This purchase is unavailable for scheduling.</p>}
-        {adding && (
+        {atLimit && available.length > 0 && !edit && <p className={hint}>
+          Standard includes one schedule. Existing schedules stay available.{" "}
+          <Link className={link} to="/contracts/agency">Add schedules with Agency →</Link>
+        </p>}
+        {adding && !atLimit && (
           <>
             {available.length > 1 && <label className="block max-w-full space-y-2 text-sm font-medium">
               <span>Completed purchase</span>
@@ -214,7 +225,7 @@ function RecurringOrders({ profile }: { profile: string }) {
           <p className={hint}>Start with a completed fixed-price purchase. Choose weekly or monthly reviews and set a limit that includes the service fee.</p>
           {!available.length && <Link className={link} to="/buy">Browse fixed-price work →</Link>}
         </div>}
-        {!adding && byDate.map(row => {
+        {(!adding || atLimit) && byDate.map(row => {
           const source = sourceFor(row.order);
           if (edit && sourceFor(edit.order) && edit.order !== row.order) return null;
           if (source && edit?.order === row.order && !row.sending) return (

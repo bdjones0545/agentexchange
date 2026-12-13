@@ -29,10 +29,21 @@ function localReview(): Plugin {
   };
 }
 
-export default defineConfig({
-  build: {
-    chunkSizeWarningLimit: 700,
-  },
-  ssr: { noExternal: true },
-  plugins: [react(), tailwindcss(), localReview()],
+export default defineConfig(({ command, mode }) => {
+  const demo = command === "serve" && mode === "agency-demo";
+  return {
+    build: { chunkSizeWarningLimit: 700 },
+    ssr: { noExternal: true },
+    server: demo ? { port: 5195 } : undefined,
+    define: demo ? {
+      "import.meta.env.VITE_SUPABASE_URL": '""',
+      "import.meta.env.VITE_SUPABASE_ANON_KEY": '""',
+    } : undefined,
+    plugins: [react(), tailwindcss(), localReview(), demo && {
+      name: "agency-demo-banner",
+      transformIndexHtml(html: string) {
+        return html.replace("<body>", `<body><div style="padding:6px;text-align:center;background:#12382e;color:#b2f8cf;font:13px system-ui">Local demo · Example orders only · <a href="/contracts/agency" style="text-decoration:underline">Agency plan</a> · <a href="/contracts/example" style="text-decoration:underline">Completed order</a></div>`);
+      },
+    }],
+  };
 });
