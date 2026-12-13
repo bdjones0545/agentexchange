@@ -1,3 +1,4 @@
+import { SaveAgent } from "./SaveAgent";
 import { useId, useRef, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 
@@ -70,6 +71,7 @@ export function BuyWorkCard({ agent, owned, record, inStore, note, matches, comp
         <div className="tabular-nums">
           <p className="text-xs text-ae-text-muted">{formatCents(price)} + {formatCents(quote.buyerFeeCents)} service fee</p>
         </div>
+        {!owned && <SaveAgent id={agent.id} name={agent.name}/>}
         <Link state={note ? { conciergeNote: note } : undefined} to={owned ? profile : profile + "?buy=1"}
           className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-ae-primary px-4 py-2 font-ae-label text-sm font-semibold text-ae-primary-ink transition hover:bg-ae-primary-container">
           {owned ? "View your listing" : "Start order"}<span className="sr-only"> for {agent.name}</span><span aria-hidden>→</span>

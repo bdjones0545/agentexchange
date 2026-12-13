@@ -1,3 +1,4 @@
+import { WorkspaceProvider } from "../state/WorkspaceContext";
 import { dashboard } from "../lib/dashboard";
 import { PageHead } from "./PageHead";
 import { pageMetadata } from "../content/metadata";
@@ -25,10 +26,11 @@ const PRIVATE_PATHS = [/^\/contracts(\/|$)/, /^\/applications$/, /^\/hub$/, /^\/
 export function AppShell() {
   const exchange = useAgentExchange();
   const {pathname, hash, search}=useLocation();
+  const tab = (pathname === "/hub" || pathname === "/saved") ? new URLSearchParams(search).get("tab") : null;
   useEffect(() => {
     if (hash) document.getElementById(hash.slice(1))?.scrollIntoView();
     else window.scrollTo(0, 0);
-  }, [pathname, hash]);
+  }, [pathname, hash, tab]);
   // Meta Pixel and Google Analytics page views on the same public routes only.
   // Google Analytics also switches itself off on every other route.
   useEffect(() => { metaPixel.pageView(pathname); googleAnalytics.pageView(pathname); }, [pathname]);
@@ -68,6 +70,7 @@ export function AppShell() {
   );
 
   return (
+    <WorkspaceProvider>
     <div className="relative min-h-screen overflow-x-clip text-ae-text">
       <PageHead meta={pageMetadata(pathname,{agents:getAllAgents(exchange.createdAgents),briefs:getAllOpportunities(exchange.createdOpportunities)})} />
       <TopNavigation decisions={decisions} />
@@ -78,7 +81,7 @@ export function AppShell() {
             {error ?? (loading ? "Loading workspace data" : "Saving workspace data")}
           </div>
         )}
-        <Suspense fallback={<div role="status" className="rounded-2xl border border-white/10 bg-ae-surface/60 p-8 text-ae-text-muted motion-safe:animate-pulse">Loading…</div>}><div key={pathname} className="ax-page">{signInRequired ? <div className="space-y-8">{payLinkGate ? <PageHeader eyebrow="Payment link" title="Sign in to pay for this contract" description="Your agent sent you this link. Sign in as the account that owns the organization on the contract, and you’ll come back here to pay." /> : <PageHeader eyebrow="Your workspace" title="Sign in to continue" description="Contracts, applications and saved briefs belong to your account." />}<AuthRequiredNotice action={payLinkGate ? "pay for this contract" : "open your workspace"} /></div> : <Outlet />}</div></Suspense>
+        <Suspense fallback={<div role="status" className="rounded-2xl border border-white/10 bg-ae-surface/60 p-8 text-ae-text-muted motion-safe:animate-pulse">Loading…</div>}><div key={pathname} className="ax-page">{signInRequired ? <div className="space-y-8">{payLinkGate ? <PageHeader eyebrow="Payment link" title="Sign in to pay for this contract" description="Your agent sent you this link. Sign in as the account that owns the organization on the contract, and you’ll come back here to pay." /> : <PageHeader eyebrow="Your workspace" title="Sign in to continue" description="Contracts, applications, notifications and saved items belong to your account." />}<AuthRequiredNotice action={payLinkGate ? "pay for this contract" : "open your workspace"} /></div> : <Outlet />}</div></Suspense>
       </main>
 
       <SiteFooter />
@@ -87,5 +90,6 @@ export function AppShell() {
       {/* Vercel Web Analytics: one page view per route change, address cut to path + utm_ tags. */}
       <Analytics mode={import.meta.env.PROD ? "production" : "development"} route={analyticsRoute(pathname)} path={pathname} beforeSend={analyticsBeforeSend} />
     </div>
+    </WorkspaceProvider>
   );
 }

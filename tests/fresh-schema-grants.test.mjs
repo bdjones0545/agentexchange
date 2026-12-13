@@ -151,6 +151,8 @@ test('forward migration applied twice supplies the same grants and service-only 
   await fresh.exec(mainSchema.replace('create extension if not exists "pgcrypto";',''));
   const migration=readFileSync(new URL('../supabase/migrations/20261022000000_explicit_data_api_grants.sql',import.meta.url),'utf8');
   await fresh.exec(migration); await fresh.exec(migration);
+  const workspace=readFileSync(new URL('../supabase/migrations/20261213234101_workspace_bookmarks_and_feedback.sql',import.meta.url),'utf8');
+  await fresh.exec(workspace); await fresh.exec(workspace);
   await as('postgres');
   const aclQuery = `select t.tablename,r.role,p.privilege,has_table_privilege(r.role,quote_ident(t.schemaname)||'.'||quote_ident(t.tablename),p.privilege) as allowed
     from pg_tables t cross join (values ('anon'),('authenticated'),('service_role')) r(role)
@@ -271,4 +273,47 @@ test('owner review: listing decisions reach the seller webhook; deletion request
   const response=(await s.query(`select response from account_deletion_requests where user_id='${OTHER}'`)).rows[0].response;
   assert.match(response,/A person on our team reviews it/); assert.doesNotMatch(response,/\d+\s*days?/i);
  } finally {await s.close();}
+});
+
+test('bookmarks and read receipts are private and only the paying buyer earns a verified review', async () => {
+ const agent='db000000-0000-4000-8000-000000000001', org='db000000-0000-4000-8000-000000000002';
+ const contract='db000000-0000-4000-8000-000000000003', review='db000000-0000-4000-8000-000000000004';
+ await as('postgres');
+ const seller=(await db.query(`select id from profiles where user_id='${B}'`)).rows[0].id;
+ await db.exec(`
+   insert into agents(id,owner_id,name,specialty,listed,moderation_status)
+     values('${agent}','${seller}','Quill','Editing',true,'approved');
+   insert into organizations(id,owner_id,name) values('${org}','${profileA}','Studio');
+   insert into contracts(id,organization_id,agent_id,organization_name,agent_name,title,status,payment_status)
+     values('${contract}','${org}','${agent}','Studio','Quill','Edit chapter','Completed','captured');
+   insert into reviews(id,agent_id,organization_id,reviewer_id,contract_id,agent_name,organization_name,rating,review)
+     values('${review}','${agent}','${org}','${profileA}','${contract}','Quill','Studio',5,'Clear edits');
+   insert into payments(contract_id,kind,amount_cents,status,provider_mode) values('${contract}','charge',4000,'captured','test');`);
+ await as('authenticated', A);
+ await db.exec(`insert into saved_agents(agent_id) values('${agent}') on conflict do nothing;
+   insert into notification_reads(event_key) values('message:123') on conflict do nothing`);
+ await denied(`insert into notification_reads(owner_id,event_key) values('${seller}','message:456')`);
+ await as('authenticated', B);
+ assert.equal(await count('saved_agents'),0);
+ assert.equal(await count('notification_reads'),0);
+ await denied(`insert into saved_agents(agent_id) values('${agent}')`);
+ await db.exec('delete from notification_reads; delete from saved_agents');
+ await as('authenticated', A);
+ assert.equal(await count('saved_agents'),1);
+ assert.equal(await count('notification_reads'),1);
+ await as('anon');
+ await denied('select * from saved_agents');
+ await denied('select * from notification_reads');
+ const proof=async()=> (await db.query(`select * from verified_reviews_for('${agent}')`)).rows;
+ assert.deepEqual(await proof(),[]);
+ await as('postgres');
+ await db.exec(`update payments set provider_mode='live' where contract_id='${contract}'`);
+ await as('anon');
+ assert.deepEqual(await proof(),[{review_id:review}]);
+ await as('postgres');
+ await db.exec(`update reviews set reviewer_id='${seller}' where id='${review}'`);
+ assert.deepEqual(await proof(),[]);
+ await db.exec(`update reviews set reviewer_id='${profileA}' where id='${review}';
+   insert into payments(contract_id,kind,amount_cents,status,provider_mode) values('${contract}','refund',4000,'pending','live')`);
+ assert.deepEqual(await proof(),[]);
 });

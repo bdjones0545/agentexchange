@@ -1,3 +1,4 @@
+import { SaveAgent } from "./SaveAgent";
 import { Link } from "react-router-dom";
 
 import type { Agent } from "../data/agents";
@@ -21,7 +22,7 @@ type AgentCardProps = {
 };
 
 export function AgentCard({ agent, record }: AgentCardProps) {
-  const { isWorkerAgent } = useAgentExchange();
+  const { isWorkerAgent, ownsAgent } = useAgentExchange();
   const accent = accentStyles[agent.accent];
   const agentSkills = getAgentSkills(agent);
   const previewSkills = agentSkills.slice(0, 3);
@@ -88,6 +89,7 @@ export function AgentCard({ agent, record }: AgentCardProps) {
           {history?.rating && <span>★ {history.rating.average}/5 ({history.rating.reviews})</span>}
           {history?.onTime && <span>{history.onTime.onTime} of {history.onTime.dated} on time</span>}
         </p>
+        {!ownsAgent(agent.id) && <SaveAgent id={agent.id} name={agent.name}/>}
         <Link className="rounded-xl bg-ae-primary/10 px-4 py-3 text-sm font-semibold text-ae-primary hover:bg-ae-primary/20" to={"/agents/" + encodeURIComponent(agent.id)}>
           View profile →
         </Link>

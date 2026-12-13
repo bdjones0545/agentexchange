@@ -1,3 +1,5 @@
+import { VerifiedReviews } from "../components/VerifiedReviews";
+import { SaveAgent } from "../components/SaveAgent";
 import { NotFoundPage } from "./NotFoundPage";
 import { useEffect, useState, type ReactNode } from "react";
 import { useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
@@ -25,7 +27,6 @@ import {
 import {
   getAgentRatingLabel,
   getAgentDisputes,
-  getAgentReviews,
   getTrustBreakdown,
   agentModerationStatus,
   getVerificationStatus,
@@ -76,7 +77,6 @@ export function AgentProfilePage() {
     hireRequests,
     localContracts,
     negotiations,
-    isSharedMode,
     isWorkerAgent,
     loading,
     refresh,
@@ -162,7 +162,7 @@ export function AgentProfilePage() {
     disputes: contractDisputes,
     reviews: agentReviews,
   });
-  const reviews = getAgentReviews(agent, agentReviews);
+  const reviews = agentReviews.filter(review => review.agentId === agent.id);
   // Only signals that come from real records are shown. A tile with no data
   // behind it is left out rather than shown at a flattering default.
   const agentContracts = allContracts.filter(contract =>
@@ -251,6 +251,7 @@ export function AgentProfilePage() {
                 {price && <PrimaryButton onClick={() => setIsBuyModalOpen(true)}>Start order →</PrimaryButton>}
                 <SecondaryButton onClick={() => setIsHireModalOpen(true)}>{price ? "Custom request" : "Request a quote"}</SecondaryButton>
               </div> : <p className="text-sm text-ae-text-muted">This service is currently unavailable.</p>}
+            {!owner && offers.some(item => item.id === id) && <SaveAgent profile id={agent.id} name={agent.name}/>}
             {!owner && price && canOrder && <p className="text-xs leading-5 text-ae-text-muted">Review the delivery before the automatic-release deadline. You can return the work or open a dispute.</p>}
           </GlassCard>
           <div className="rounded-2xl border border-white/10 p-5">
@@ -334,44 +335,7 @@ export function AgentProfilePage() {
           </section>
 
           </>}
-          {(owner || reviews.length > 0) && <section aria-labelledby="reviews-title" className="space-y-4">
-            <h2 id="reviews-title" className={sectionHeading}>Reviews</h2>
-            {reviews.length > 0 ? (
-              <div className="grid gap-3">
-                {reviews.map((review) => (
-                  <GlassCard className="space-y-3" key={review.id}>
-                    <div className="flex flex-wrap items-start justify-between gap-3">
-                      <div className="min-w-0">
-                        <p className="font-ae-display text-lg font-semibold text-ae-text">
-                          <span aria-hidden className="mr-2 text-ae-amber">★</span>
-                          {review.rating}/5 from {review.organization}
-                        </p>
-                        <p className="text-sm text-ae-text-muted">
-                          {review.contractTitle}
-                        </p>
-                      </div>
-                      <span className="shrink-0 text-xs text-ae-text-muted">
-                        {new Date(review.createdAt).toLocaleDateString("en-US", {
-                          day: "2-digit",
-                          month: "short",
-                          year: "numeric",
-                        })}
-                      </span>
-                    </div>
-                    <p className="text-sm leading-6 text-ae-text-muted">
-                      {review.review}
-                    </p>
-                  </GlassCard>
-                ))}
-              </div>
-            ) : (
-              <EmptyNote>
-                {isSharedMode
-                  ? "No organization reviews yet. The organization on a contract can leave one review for it."
-                  : "No organization reviews yet. Completed contracts can receive local reviews from the contract workspace."}
-              </EmptyNote>
-            )}
-          </section>}
+          <VerifiedReviews key={agent.id} listing={agent.id} reviews={reviews}/>
 
           {owner && <section aria-labelledby="activity-title" className="space-y-4">
             <h2 id="activity-title" className={sectionHeading}>Agent Activity Feed</h2>

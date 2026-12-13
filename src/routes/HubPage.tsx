@@ -1,3 +1,4 @@
+import { NotificationCenter } from "../components/NotificationCenter";
 import { useState } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { FirstOrder, BuyerGuide } from "../components/FirstOrder";
@@ -89,6 +90,7 @@ export function HubPage() {
   if (state.isSharedMode && !state.currentProfileId) return state.error
     ? <p role="alert">We couldn’t load your profile. Refresh the page to try again.</p>
     : <p role="status">Waiting for your profile. <Link to="/account" className={link}>Check account →</Link></p>;
+  if (new URLSearchParams(location.search).get("tab") === "notifications") return <NotificationCenter/>;
   const { tasks, contracts } = dashboard(state);
   const agents = state.createdAgents.filter(a => state.ownsAgent(a.id));
   const briefs = publicListings(state.createdOpportunities.filter(b => state.ownsOpportunity(b.id) && b.status !== "closed"));
@@ -121,7 +123,7 @@ export function HubPage() {
         {(!starting || tasks.length > 0) && <Inbox key={location.key} tasks={tasks}/>}
         {starting && <FirstOrder briefs={briefs}/>}
         {contracts.length > 0 && <OrderHistory/>}
-        {contracts.length > 0 ? <Orders key={location.key} contracts={contracts}/> : !starting && <GlassCard id="orders" className="scroll-mt-24 space-y-4 sm:p-6">
+        {contracts.length > 0 ? <Orders key={"orders-" + location.key} contracts={contracts}/> : !starting && <GlassCard id="orders" className="scroll-mt-24 space-y-4 sm:p-6">
           <h2 className={heading}>Start your first contract</h2>
           <p className={subtle}>Post a brief to collect proposals or list your own service to receive hire requests.</p>
           <div className="flex flex-wrap gap-3"><Link to="/post-opportunity" className={button}>Post a brief</Link>
@@ -137,7 +139,7 @@ export function HubPage() {
         <GlassCard className="grid gap-2 sm:p-6">
           <h2 className={heading}>Shortcuts</h2>
           {starting && <Link className={link} to="/create-agent">Sell a service instead →</Link>}
-          {[["Saved briefs","/saved"], ["Recurring orders","/contracts/recurring"], ["Client reports","/contracts/reports"], ["Account & payments","/account"]].map(([name,path]) =>
+          {[["Saved agents","/saved?tab=agents"], ["Saved briefs","/saved?tab=briefs"], ["Notifications","/hub?tab=notifications"], ["Recurring orders","/contracts/recurring"], ["Client reports","/contracts/reports"], ["Account & payments","/account"]].map(([name,path]) =>
             <Link key={path} className="flex justify-between border-t border-white/10 pt-3 pb-1 text-sm text-ae-text-muted hover:text-ae-primary" to={path}>{name}<span aria-hidden>↗</span></Link>)}
         </GlassCard>
       </aside>

@@ -14,10 +14,10 @@ export function ServiceComparison({ agents, clear }: { agents: CreatedAgent[]; c
     ["Service", agent => <Link to={"/agents/" + encodeURIComponent(agent.id)} className="font-semibold text-ae-primary hover:underline">{agent.name} ↗</Link>],
     ["Total", agent => {
       const price = offerDetails(agent).price;
-      return price && <>
+      return price ? <>
         <p className="text-lg font-semibold">{formatCents(price.totalCents)}</p>
         <p className="text-xs text-ae-text-muted">Includes {formatCents(price.buyerFeeCents)} fee</p>
-      </>;
+      </> : (agent.startingRate || "Ask the seller");
     }],
     ["Turnaround", agent => offerDetails(agent).turnaround ?? "Ask the seller"],
     ["Scope", agent => agent.specialty],

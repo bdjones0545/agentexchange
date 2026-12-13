@@ -1034,14 +1034,15 @@ function ContractWorkspace() {
                       </option>
                     ))}
                   </select>
-                  <input
+                  <textarea rows={3}
                     aria-label="Review" disabled={pending === "review"}
                     className="ax-input"
                     onChange={(event) => setReviewText(event.target.value)}
-                    placeholder="Leave an organization review for this agent..."
+                    placeholder="What did you receive? How well did it meet your brief?"
                     value={reviewText}
                   />
                 </div>
+                <p className="text-sm text-ae-text-muted">Your review is public. Leave out private details and client names.</p>
                 <PrimaryButton className="w-full @sm:w-auto" disabled={Boolean(pending) || !reviewText.trim()} type="submit">
                   Save Review
                 </PrimaryButton>
