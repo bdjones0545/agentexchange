@@ -1,8 +1,7 @@
 import { localDay, nextReview, validDay } from "./recurring";
 
-// Proposed prices for the browser-only subscription simulator. No payment API calls.
-export const agencyPrices = { monthly: 4900, yearly: 49000 };
-export type Interval = keyof typeof agencyPrices;
+import { agencyPrices, type Interval } from "./agencyRates";
+export { agencyPrices, type Interval };
 export type AgencyAction = "monthly" | "yearly" | "cancel" | "resume" | "retry" | "end" | "advance" | "fail" | "reset";
 type Entry = { day: string; label: string; cents?: number };
 export type Plan = {

@@ -4,6 +4,7 @@
 // The gate is server-side: the caller's Supabase session must belong to an auth
 // user id listed in PLATFORM_OWNER_USER_IDS. Everyone else, and everyone while
 // that variable is unset, gets the same 404 as a missing route.
+import { agencyMetrics } from "../server/agencyBilling.js";
 import { bearerToken, callerProfile } from "../server/caller.js";
 import { readServerEnv } from "../server/config.js";
 import { isPlatformOwner, loadLiveRevenue, safeTimeZone, summarizeRevenue } from "../server/revenue.js";
@@ -23,7 +24,8 @@ export async function GET(request: Request): Promise<Response> {
   const timeZone = safeTimeZone(new URL(request.url).searchParams.get("tz"));
   try {
     const ledger = await loadLiveRevenue(serviceClient());
-    return Response.json({ ok: true, ...summarizeRevenue(ledger, { now: new Date(), timeZone }) }, { headers: NO_STORE });
+    const agency=await agencyMetrics(serviceClient()).catch(()=>null);
+    return Response.json({ ok: true, agency, ...summarizeRevenue(ledger, { now: new Date(), timeZone }) }, { headers: NO_STORE });
   } catch {
     // Never log ledger rows or database errors: counts and outcome only.
     console.error(JSON.stringify({ event: "owner_revenue", ok: false, reason: "ledger_read_failed" }));

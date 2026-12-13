@@ -22,7 +22,7 @@ vi.mock("../server/service.js", async () => {
       Object.assign(
         db({
           projectColumns: true,
-          tables: { agent_webhooks: [], account_deletion_requests: h.requests },
+          tables: { agency_billing: [], agent_webhooks: [], account_deletion_requests: h.requests },
           rpc: (name) => (name === "account_deletion_ready" ? { data: h.ready, error: null } : { data: null, error: { message: "no rpc" } }),
         }),
         {

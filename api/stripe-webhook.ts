@@ -1,3 +1,6 @@
+import { agencyEvent } from "../server/agencyBilling.js";
+import { billingStripe,billingEvents } from "../server/agencyCatalog.js";
+import { serviceClient } from "../server/service.js";
 import { operationStore } from "../server/moneyOperations.js";
 // POST /api/stripe-webhook — Stripe's word on what happened to the money. The
 // signature is verified over the raw body; each event id is claimed once in
@@ -24,6 +27,14 @@ export async function POST(request: Request): Promise<Response> {
     return Response.json({ ok: false, error: "invalid signature" }, { status: 400, headers: NO_STORE });
   }
   try {
+    const subscriptionCheckout=event.type.startsWith("checkout.session.") &&
+      (event.data.object as {mode?:string}).mode==="subscription";
+    if (subscriptionCheckout || billingEvents.includes(event.type)) {
+      const handled=await agencyEvent(serviceClient(),billingStripe(),event);
+      if(handled || event.type!=="charge.refunded") {
+        return Response.json({ok:true,outcome:handled?"billing refreshed":"ignored"},{headers:NO_STORE});
+      }
+    }
     const result = await handleStripeEvent(
       {
         ledger: supabaseLedger(), operations: operationStore(),

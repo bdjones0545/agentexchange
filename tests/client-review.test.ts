@@ -20,6 +20,8 @@ const post = (body: unknown, token = "") => POST(new Request("https://example.in
 
 type Row = Record<string, unknown>;
 let tables: Record<string, Row[]>;
+const canPublish=vi.hoisted(()=>vi.fn(async()=>true));
+vi.mock("../server/agencyBilling.js",()=>({mayPublish:canPublish}));
 vi.mock("../server/config.js", () => ({ readServerEnv: () => ({}) }));
 vi.mock("../server/caller.js", () => ({
   bearerToken: (request: Request) => request.headers.get("authorization")?.slice(7),
@@ -68,6 +70,18 @@ beforeEach(() => {
   };
 });
 afterEach(() => { vi.unstubAllEnvs(); vi.useRealTimers(); });
+
+it("checks Agency on new publication and preserves access and revocation after cancellation",async()=>{
+  canPublish.mockResolvedValueOnce(false);
+  expect((await post(create,"buyer")).status).toBe(403);
+  expect(tables.client_report_links).toHaveLength(0);
+  expect((await post(create,"buyer")).status).toBe(200);
+  canPublish.mockResolvedValue(false);
+  try {
+    expect((await post(view)).status).toBe(200);
+    expect((await post(revoke,"buyer")).status).toBe(200);
+  } finally { canPublish.mockResolvedValue(true); }
+});
 
 it("requires the buyer and the owner secret, and shares only the selected report", async () => {
   expect((await post(create)).status).toBe(401);

@@ -5,6 +5,7 @@
 // "Forgot password" and "change email" need no route here: Supabase Auth sends
 // those emails straight from the browser (src/lib/auth.ts).
 import { buildAccountExport, EXPORT_MAX_BYTES, exportFileName } from "../server/accountExport.js";
+import { lookup } from "../server/agencyBilling.js";
 import { confirmationMatches, deleteAccount, DeletionError, supabaseDeletionStore } from "../server/accountDeletion.js";
 import { bearerToken, callerProfile } from "../server/caller.js";
 import { readServerEnv } from "../server/config.js";
@@ -62,6 +63,10 @@ export async function DELETE(request: Request): Promise<Response> {
     return json({ ok: false, error: `Account deletion is unavailable right now. Email ${supportEmail} to delete your account.` }, 503);
   }
   try {
+    const billing=await lookup(serviceClient(),"profile_id",who.profileId);
+    if(billing?.subscription_id || billing?.attempt) {
+      return json({ok:false,error:"Close your Agency subscription and wait for the paid period or pending checkout to end before deleting this account. You can manage billing in the Agency workspace."},409);
+    }
     const outcome = await deleteAccount(supabaseDeletionStore(serviceClient()), who);
     console.info(JSON.stringify({ event: "account_deletion", ok: true, outcome: outcome.status }));
     return outcome.status === "deleted" ? json({ ok: true, status: "deleted" }) : json({ ok: true, status: "requested", request: outcome.request }, 202);

@@ -32,6 +32,7 @@ export type RevenueLine = {
 };
 
 export type RevenueReport = {
+  agency?: { active:number; ending:number; attention:number; recurringCents:number } | null;
   currency: string;
   timeZone: string;
   asOf: string;

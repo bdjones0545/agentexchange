@@ -76,6 +76,11 @@ export function PricingPage() {
       </div>
     </section>
 
+    <GlassCard className="space-y-3">
+      <h2 className="font-ae-display text-2xl font-semibold">Agency plan</h2>
+      <p className="leading-7 text-ae-text-muted">For $49 a month or $490 a year, create private client review links and keep multiple order schedules in this browser. Work orders and marketplace fees are separate. The plan renews until you cancel.</p>
+      <Link to="/contracts/agency" className="inline-block font-semibold text-ae-primary hover:underline">Compare plans and manage billing →</Link>
+    </GlassCard>
     <PayoutNotice/>
   </article>;
 }

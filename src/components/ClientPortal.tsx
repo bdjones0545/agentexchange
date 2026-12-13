@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
+import { useAgencyBilling } from "../lib/useAgencyBilling";
 import { useAgencyPlan } from "../lib/useAgencyPlan";
 import { hasAgency, readPlan } from "../lib/agency";
 import { copyText } from "../lib/deliverableExport";
@@ -22,6 +23,7 @@ type Props = { selection: Selection; storageKey: string; draft: SharedReport; re
 
 export function ClientPortal({ selection, storageKey, draft, ready, restore }: Props) {
   const { profile, agency, plan, error } = useAgencyPlan();
+  const live = useAgencyBilling();
   const [access, setAccess] = useState(() => savedAccess(storageKey));
   const [expanded, setExpanded] = useState(!!access);
   const [days, setDays] = useState(7);
@@ -32,7 +34,7 @@ export function ClientPortal({ selection, storageKey, draft, ready, restore }: P
     setBusy(true);
     setNotice("");
     try {
-      if (profile && !hasAgency(readPlan(localStorage, profile))) {
+      if (live.restricted || (profile && !hasAgency(readPlan(localStorage, profile)))) {
         setNotice("Check your Agency plan before creating another link.");
         return;
       }
@@ -73,9 +75,9 @@ export function ClientPortal({ selection, storageKey, draft, ready, restore }: P
       </div>
       {expanded && (access ? (
         <ManagePortal selection={selection} key={access.guest} access={access} draft={draft} ready={ready} restore={restore} forget={forget} />
-      ) : profile && !agency ? (
+      ) : live.restricted || (profile && !agency) ? (
         <div className={muted}>
-          {error || (!plan ? "Checking plan…" : "Create private review links and collect client feedback with Agency.")}
+          {live.error || error || (!plan && !live.status ? "Checking plan…" : "Create private review links and collect client feedback with Agency.")}
           {" "}<Link to="/contracts/agency" target="_blank" rel="noopener" className={textLink}>View plan ↗</Link>
         </div>
       ) : (

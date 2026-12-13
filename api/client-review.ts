@@ -1,3 +1,4 @@
+import { mayPublish } from "../server/agencyBilling.js";
 import { createHash, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
 import { bearerToken, callerProfile } from "../server/caller.js";
@@ -114,6 +115,7 @@ export async function POST(request: Request) {
     if (!report) return respond(400);
     const published = Date.now();
     if (input.action === "create") {
+      if (!await mayPublish(serviceClient(),caller.profileId)) return respond(403);
       const result = await links().insert({
         link_hash: hash, owner_id: caller.profileId, organization_id: input.organizationId,
         report, published, expires_at: published + input.days * 86400000,

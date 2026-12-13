@@ -1,3 +1,6 @@
+import { checkSellerBanks } from '../server/sellerBanks.js';
+import { provisionAgency } from '../server/agencyCatalog.js';
+import { sweepAgency } from '../server/agencyBilling.js';
 import { timingSafeEqual } from 'node:crypto';
 import { readServerEnv } from '../server/config.js';
 import { sellerGateway } from '../server/connect.js';
@@ -20,10 +23,16 @@ export async function GET(request:Request) {
       return Response.json({error:'Payments disabled'},{status:503,headers:{'cache-control':'no-store'}});
     }
     const client=serviceClient();
+    const banks=checkSellerBanks(client).catch(()=>console.error("Seller bank checks unavailable"));
+    const billing=provisionAgency(client).then(()=>sweepAgency(client)).then(()=>true).catch((e)=>{
+      console.error(JSON.stringify({event:"agency_reconciliation",ok:false,code:e?.code??"unavailable",param:e?.param??null,stage:["platform","product","price","portal","events","endpoint"].includes(e?.message)?e.message:undefined}));
+      return false;
+    });
     const result=await reconcileMoney(client,{ledger:supabaseLedger(client),operations:operationStore(client),stripe:realStripe(process.env.STRIPE_SECRET_KEY!),
       appUrl:env.appUrl,notify:loggedDispatch(env,'reconcile')},sellerGateway(process.env.STRIPE_SECRET_KEY!));
     // attention: delivered work about to lose its card hold that the platform may not release.
-    const ok=result.failed===0 && result.needsReview===0 && result.attention===0;
+    await banks;
+    const ok=await billing && result.failed===0 && result.needsReview===0 && result.attention===0;
     // Counts only: never log journal payloads, credentials or provider errors.
     const log=JSON.stringify({event:'payment_reconciliation',ok,...result});
     if(ok) console.info(log); else console.error(log);

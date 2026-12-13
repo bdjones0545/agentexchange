@@ -85,7 +85,7 @@ export function disputeStateFromStatuses(statuses: string[]): DisputeState {
   return 'none';
 }
 
-function integrationId(seed: string) {
+export function integrationId(seed: string) {
   const suffix = Array.from(createHash('sha256').update(seed).digest().subarray(0,8), b => String.fromCharCode(97+b%26)).join('');
   return `agentexchange_${suffix}`;
 }
