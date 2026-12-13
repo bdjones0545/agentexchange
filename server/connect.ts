@@ -28,7 +28,7 @@ export interface SellerGateway {
   /** Fill in the business website and description on an existing account that has none. Never overwrites. */
   ensureProfile(accountId: string, profile: SellerProfile): Promise<void>;
   onboarding(accountId: string, appUrl: string): Promise<string>;
-  readiness(accountId: string): Promise<{ transfers: boolean; payouts: boolean }>;
+  readiness(accountId: string): Promise<{ transfers: boolean; payouts: boolean; closed?: boolean }>;
   transfer(input: { payoutId: string; destination: string; amount: number; currency: string; chargeId: string }): Promise<string>;
   /** Send a seller back a share taken during a card dispute the platform then won. From the platform balance; once per payout. */
   restoreTransfer(input: { payoutId: string; destination: string; amount: number; currency: string }): Promise<string>;
@@ -70,7 +70,8 @@ export function sellerGateway(key: string): SellerGateway {
     async readiness(accountId) {
       const a = await stripe.v2.core.accounts.retrieve(accountId, { include: ['configuration.recipient'] });
       const caps = a.configuration?.recipient?.capabilities?.stripe_balance;
-      return { transfers: !a.closed && caps?.stripe_transfers?.status === 'active', payouts: !a.closed && caps?.payouts?.status === 'active' };
+      if (a.closed) return { closed: true, transfers: false, payouts: false };
+      return { transfers: caps?.stripe_transfers?.status === 'active', payouts: caps?.payouts?.status === 'active' };
     },
     async transfer(input) {
       const transfer = await stripe.transfers.create({ amount: input.amount, currency: input.currency.toLowerCase(),

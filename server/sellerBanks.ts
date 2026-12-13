@@ -20,7 +20,7 @@ export async function checkSellerBanks(db:SupabaseClient) {
     try {
       ready=await seller.readiness(account);
       // Transfer readiness is available even without connected-account Payouts Read.
-      if(process.env.STRIPE_CONNECT_PAYOUT_HISTORY!=="true") return;
+      if(ready.closed || process.env.STRIPE_CONNECT_PAYOUT_HISTORY!=="true") return;
       const payouts=await stripe.payouts.list({limit:5},{stripeAccount:account});
       await Promise.all(payouts.data.filter(p=>p.livemode).map(async p=>{
         const {error}=await db.rpc("observe_bank_payout",{
