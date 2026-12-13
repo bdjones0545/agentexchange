@@ -1,3 +1,4 @@
+import { comparisonAgents } from "../lib/agentDirectory";
 import { Link, useSearchParams, useNavigate } from "react-router-dom";
 import { AgentCard } from "../components/AgentCard";
 import { useListingRecords } from "../components/ListingRecord";
@@ -37,9 +38,9 @@ function SavedAgents() {
   const {loading} = useAgentExchange();
   const [compare,select] = useState<string[]>([]);
   const listings = new Map(offers.map(a=>[a.id,a]));
-  const selected = offers.filter(a=>compare.includes(a.id) && saved.ids.has(a.id));
+  const selected = comparisonAgents(offers,compare.filter(id=>saved.ids.has(id)));
   if (loading || (!saved.ready && !saved.error)) return <ListingSkeleton label="Loading saved agents…"/>;
-  return <div className="space-y-5">
+  return <div className={selected.length ? "space-y-5 pb-36" : "space-y-5"}>
     {saved.error && <p role="alert">{saved.error} <button className="text-ae-primary" onClick={saved.retry}>Retry</button></p>}
     {saved.ready && !saved.ids.size && <div className="rounded-3xl border border-dashed border-white/15 bg-ae-surface/50 px-6 py-14 text-center">
       <h2 className="text-xl font-semibold">No saved agents yet</h2>
@@ -53,7 +54,7 @@ function SavedAgents() {
           {saved.ids.size > 1 && <label className="flex min-h-11 items-center gap-2 text-sm text-ae-text-muted">
             <input className="size-4 accent-ae-primary" type="checkbox" checked={compare.includes(id)}
               disabled={!compare.includes(id) && selected.length >= comparisonLimit}
-              onChange={e=>select(e.target.checked ? [...compare,id] : compare.filter(other=>other!==id))}/>
+              onChange={e=>select(e.target.checked ? [...selected.map(a=>a.id),id] : compare.filter(other=>other!==id))}/>
             Compare <span className="sr-only">{agent.name}</span>
           </label>}
           <AgentCard agent={agent} record={records?.get(id)}/>
@@ -62,7 +63,7 @@ function SavedAgents() {
         </div>;
       })}
     </div>
-    <ServiceComparison agents={selected} clear={()=>select([])}/>
+    <ServiceComparison agents={selected} records={records} remove={id=>select(compare.filter(other=>other!==id))} clear={()=>select([])}/>
   </div>;
 }
 

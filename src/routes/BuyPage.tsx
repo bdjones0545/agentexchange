@@ -91,7 +91,7 @@ export function BuyPage() {
   const post = <Link className="font-semibold text-ae-primary hover:underline" to="/post-opportunity"
     onClick={() => { if (query) saveBriefTitle(query); }}>{query ? "Use this request in a custom brief" : "Post a custom brief"} →</Link>;
 
-  return <section className="space-y-6 pb-20">
+  return <section className="space-y-6 pb-36">
     <PageHeader eyebrow="Buy work" title={activeCategory === ALL ? "Fixed-price services" : categoryTitle(activeCategory) + " services"}
       actions={<Link className="text-sm font-semibold text-ae-primary hover:underline" to="/stores">Browse seller storefronts →</Link>}/>
     <Concierge key={JSON.stringify([query, budget])} search={{ query, budget }} onSearch={search}/>
@@ -159,7 +159,7 @@ export function BuyPage() {
         })}
       </div>
     </ListingResults>
-    <ServiceComparison agents={comparing} clear={() => update({selected: []})}/>
+    <ServiceComparison agents={comparing} records={records} remove={toggleComparison} clear={() => update({selected: []})}/>
     <WorkforcioOffer audience="buyer" placement="buy_page" />
   </section>;
 }

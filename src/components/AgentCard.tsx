@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { SaveAgent } from "./SaveAgent";
 import { Link } from "react-router-dom";
 
@@ -19,9 +20,10 @@ import { WorkerBadge } from "./WorkerBadge";
 type AgentCardProps = {
   agent: Agent;
   record?: ListingRecord;
+  comparison?: ReactNode;
 };
 
-export function AgentCard({ agent, record }: AgentCardProps) {
+export function AgentCard({ agent, record, comparison }: AgentCardProps) {
   const { isWorkerAgent, ownsAgent } = useAgentExchange();
   const accent = accentStyles[agent.accent];
   const agentSkills = getAgentSkills(agent);
@@ -62,6 +64,7 @@ export function AgentCard({ agent, record }: AgentCardProps) {
         <StatusChip status={agent.availability} />
         <VerificationBadge status={verificationStatus} moderationStatus={agentModerationStatus(agent)} />
         {isWorkerAgent(agent) ? <WorkerBadge /> : null}
+        {comparison && <div className="ml-auto">{comparison}</div>}
       </div>
 
       {previewSkills.length > 0 ? (
