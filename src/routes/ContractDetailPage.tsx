@@ -3,8 +3,9 @@ import { declineUnfundedContract } from "../lib/repositories/contractsRepository
 import { supportEmail } from "../content/publicRoutes";
 import { useEffect, useMemo, useState, type CSSProperties, type FormEvent, type ReactNode } from "react";
 import { initialsFor } from "../lib/initials";
-import { Navigate, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { Link, Navigate, useNavigate, useParams, useSearchParams } from "react-router-dom";
 
+import { hasApprovedText } from "../lib/clientReports";
 import { RunAgain } from "../components/RunAgain";
 import { ContractStatusBadge } from "../components/ContractStatusBadge";
 import { GlassCard } from "../components/GlassCard";
@@ -433,6 +434,12 @@ export function ContractDetailPage() {
       >
         <div className="mt-5 flex flex-wrap items-center gap-2">
           <ContractStatusBadge status={contract.status} />
+          {canDecideWork && contract.status === "Completed" && workspace.deliverables.some(hasApprovedText) &&
+            !openDisputeCount && paymentStatus !== "refunded" && contract.organizationId && (
+            <Link className="px-1 py-2 text-sm font-semibold text-ae-primary hover:underline" to={`/contracts/reports?order=${encodeURIComponent(contract.id)}`}>
+              Create client report <span aria-hidden>→</span>
+            </Link>
+          )}
           {openDisputeCount > 0 ? (
             <span className={`${chipBase} border-ae-amber/25 bg-ae-amber/10 text-ae-amber`}>
               <span aria-hidden className="size-1.5 rounded-full bg-current" />

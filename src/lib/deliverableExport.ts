@@ -38,7 +38,7 @@ export function downloadMarkdown(
 export function downloadTextFile(
   filename: string,
   content: string,
-  type: "text/markdown" | "text/calendar",
+  type: "text/markdown" | "text/calendar" | "text/html",
   env: DownloadEnv = { document, URL },
 ): Blob {
   const blob = new Blob([content], { type: type + ";charset=utf-8" });

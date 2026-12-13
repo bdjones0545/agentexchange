@@ -1,0 +1,52 @@
+.client-paper {
+  width:100%; max-width:840px; margin:auto; padding:clamp(22px,6%,56px); box-sizing:border-box;
+  border-top:7px solid var(--brand); background:#fff; color:#172824; overflow-wrap:anywhere;
+  font:15px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",Arial,sans-serif;
+  color-scheme:light; print-color-adjust:exact; -webkit-print-color-adjust:exact;
+}
+.client-paper * {box-sizing:border-box; margin:0; padding:0; color:inherit; background:transparent; border:0; letter-spacing:normal}
+.client-paper .masthead, .client-paper .agency, .client-paper .byline {
+  display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap;
+}
+.client-paper .masthead {border-bottom:1px solid #d6dfdb; padding-bottom:23px}
+.client-paper .agency {font-size:18px;font-weight:650;justify-content:flex-start;flex-wrap:nowrap;line-height:1.25}
+.client-paper .agency img {max-height:46px;max-width:112px;object-fit:contain}
+.client-paper .masthead time, .client-paper .byline {color:#586865;font-size:13px;line-height:1.5}
+.client-paper .kicker, .client-paper .num {font:600 12px/1.4 ui-monospace,monospace; letter-spacing:.09em; text-transform:uppercase}
+.client-paper .kicker {margin:32px 0 8px; color:#526760}
+.client-paper .headline {font:400 clamp(29px,4vw,46px)/1.09 Georgia,serif; letter-spacing:-.035em; text-wrap:balance}
+.client-paper .intro {white-space:pre-wrap; margin-top:22px; padding-left:18px; border-left:3px solid var(--brand); font-size:16px}
+.client-paper section {border-top:1px solid #d6dfdb; margin-top:30px; padding-top:22px}
+.client-paper .section-title {display:flex; gap:14px; align-items:baseline; margin-top:7px; break-after:avoid}
+.client-paper .num {color:var(--brand)}
+.client-paper .section-title h3 {font:650 20px/1.3 -apple-system,BlinkMacSystemFont,"Segoe UI",Arial,sans-serif; letter-spacing:-.02em}
+.client-paper .prose :is(p,li,td,th,blockquote) {font:inherit;line-height:1.65}
+.client-paper .prose :is(h3,h4,h5,h6) {font-weight:650;line-height:1.4;break-after:avoid;text-transform:none}
+.client-paper .prose h3 {font-size:19px}
+.client-paper .prose h4 {font-size:17px}
+.client-paper .prose h5,.client-paper .prose h6 {font-size:15px}
+.client-paper .prose > div > * {margin-top:14px}
+.client-paper .prose :is(strong,b) {font-weight:650}
+.client-paper .prose :is(ul,ol) {padding-left:1.5em;list-style:disc}
+.client-paper .prose ol {list-style:decimal}
+.client-paper .prose a {color:#15584f;text-decoration:underline}
+.client-paper .prose blockquote {border-left:3px solid var(--brand);padding-left:1em}
+.client-paper .prose hr {border-top:1px solid #d6dfdb}
+.client-paper .prose table {min-width:0;width:100%;border-collapse:collapse;table-layout:fixed;font-size:14px}
+.client-paper .prose table :is(th,td) {padding:8px;text-align:left;vertical-align:top;border-bottom:1px solid #d6dfdb}
+.client-paper .prose table th {background:#edf2f0;font-weight:650;text-transform:none}
+.client-paper .prose tr {break-inside:avoid}
+.client-paper .prose pre {white-space:pre-wrap;background:#f0f4f2;padding:14px}
+.client-paper .prose code {font:13px/1.6 ui-monospace,monospace}
+.client-paper .prose div {overflow:visible}
+@media screen and (max-width:550px) {
+  .client-paper .prose table {font-size:12px}
+  .client-paper .prose table :is(th,td) {padding:5px 3px}
+}
+@media print {
+  @page {margin:16mm}
+  .client-paper {padding:16px 0;max-width:none;font-size:11pt}
+  .client-paper .headline {font-size:29pt}
+  .client-paper .byline,.client-paper .masthead {break-after:avoid}
+  .client-paper p {orphans:3;widows:3}
+}

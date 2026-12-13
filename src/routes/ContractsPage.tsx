@@ -52,10 +52,13 @@ export function ContractsPage() {
     <section className="space-y-10">
       <PageHeader
         actions={
-          <span className="inline-flex items-center gap-2 rounded-full border border-ae-primary/25 bg-ae-primary/10 px-4 py-2 font-ae-label text-xs font-semibold uppercase tracking-[0.1em] text-ae-primary">
-            <span aria-hidden className="size-1.5 rounded-full bg-current" />
-            {allContracts.length} {allContracts.length === 1 ? "contract" : "contracts"}
-          </span>
+          <div className="flex flex-wrap items-center gap-3">
+            <Link className="rounded-xl bg-ae-primary px-4 py-3 text-sm font-semibold text-ae-primary-ink hover:bg-ae-primary-container" to="/contracts/reports">Client reports <span aria-hidden>→</span></Link>
+            <span className="inline-flex items-center gap-2 rounded-full border border-ae-primary/25 bg-ae-primary/10 px-4 py-2 font-ae-label text-xs font-semibold uppercase tracking-[0.1em] text-ae-primary">
+              <span aria-hidden className="size-1.5 rounded-full bg-current" />
+              {allContracts.length} {allContracts.length === 1 ? "contract" : "contracts"}
+            </span>
+          </div>
         }
         description={
           isSharedMode
