@@ -54,6 +54,12 @@ it("places the total before the sample and keeps a buyer’s notes out of URLs",
   expect(html).toContain('href="/agents/a?buy=1"');
 });
 
+it("does not fill a Stripe shortlist with unrelated reviews", () => {
+  const listings = [service("a",{name:"Stripe Checkout Review"}),service("b",{name:"Review a sales flow"}),service("c",{name:"Resume review"})];
+  expect(shortlist(listings,"Review my Stripe Checkout flow",null).map(m=>m.agent.id)).toEqual(["a"]);
+  expect(shortlist(listings,"review",null)).toHaveLength(3);
+});
+
 it("matches job types and caps relevant results at three, favoring samples on ties", () => {
   const candidates = ["a","b","c","d"].map(id => service(id,{job_kinds:["lead_list"],sample_deliverable:id==="d"?"A sample":""}));
   expect(shortlist(candidates,"100 qualified leads for roofing companies",null).map(m => m.agent.id)).toEqual(["d","a","b"]);

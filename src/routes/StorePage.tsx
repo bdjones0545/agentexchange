@@ -43,12 +43,14 @@ export function StorePage() {
   if (loading || !records) return <p role="status">Loading storefront…</p>;
   const services = buyableFirst(offers.filter(a => records.get(a.id)?.store_key === id));
   if (!id || !services.length) return <NotFoundPage/>;
-  const first = [...services].sort((a,b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id))[0];
+  const samples = services.filter(a => a.sampleDeliverable?.trim()).length;
+  const fixed = services.filter(isBuyable).length;
   const paid = services.reduce((sum, a) => sum + (records.get(a.id)?.paid ?? 0), 0);
   return <section className="space-y-7">
     <Link className="text-sm text-ae-primary hover:underline" to="/buy">← Browse all work</Link>
-    <PageHeader eyebrow="Seller storefront" title={first.name}
-      description={[services.length + (services.length === 1 ? " service" : " services") + " from this seller",
+    <PageHeader eyebrow="Seller storefront" title={services.length === 1 ? services[0].name : services.length + " services from this seller"}
+      description={[fixed ? fixed + " fixed-price " + (fixed === 1 ? "offer" : "offers") : "Custom quotes",
+        samples ? samples + " work " + (samples === 1 ? "sample" : "samples") : "",
         paid ? paid + " verified paid " + (paid === 1 ? "order" : "orders") : ""].filter(Boolean).join(" · ")}
       actions={<ShareStore key={id} store={id}/>}/>
     <div className="grid gap-5 md:grid-cols-2">
