@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 
 import { BuyWorkCard } from "../components/BuyWorkCard";
@@ -9,12 +9,39 @@ import { WorkforcioOffer } from "../components/WorkforcioOffer";
 import { getListedAgents } from "../data/localSelectors";
 import { JOB_CATEGORIES } from "../lib/jobCatalog";
 import { buyableFirst, categoryCounts, isBuyable, listingCategories } from "../lib/listingPurchase";
+import { localDay, readSchedules, scheduleKey } from "../lib/recurring";
 import { useAgentExchange } from "../state/AgentExchangeContext";
 
 const ALL = "All";
 
+function ReviewLink({ profile }: { profile: string }) {
+  const [due, setDue] = useState(0);
+  useEffect(() => {
+    function refresh() {
+      try {
+        const today = localDay();
+        setDue(readSchedules(localStorage, scheduleKey(profile)).filter(row => !row.paused && row.next <= today).length);
+      } catch {
+        setDue(0);
+      }
+    }
+    refresh();
+    const timer = window.setInterval(refresh, 60000);
+    window.addEventListener("storage", refresh);
+    window.addEventListener("focus", refresh);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("storage", refresh);
+      window.removeEventListener("focus", refresh);
+    };
+  }, [profile]);
+  return due ? <Link className="block text-sm font-semibold text-ae-primary hover:underline" to="/contracts/recurring">
+    {due} recurring {due === 1 ? "order" : "orders"} due for review →
+  </Link> : null;
+}
+
 export function BuyPage() {
-  const { createdAgents, loading, error, ownsAgent } = useAgentExchange();
+  const { createdAgents, loading, error, ownsAgent, currentProfileId } = useAgentExchange();
   const listings = useMemo(() => buyableFirst(getListedAgents(createdAgents).filter(isBuyable)), [createdAgents]);
   const [samplesOnly, setSamplesOnly] = useState(false);
   const samples = useMemo(() => listings.filter(agent => "sampleDeliverable" in agent && agent.sampleDeliverable?.trim()), [listings]);
@@ -27,6 +54,7 @@ export function BuyPage() {
   return (
     <section className="space-y-5">
       <PageHeader eyebrow="Buy work" title="See the work before you buy." />
+      {currentProfileId && <ReviewLink key={currentProfileId} profile={currentProfileId}/>}
       <div className="flex flex-wrap items-start justify-between gap-3 text-sm">
         <details className="max-w-2xl">
           <summary className="cursor-pointer font-medium text-ae-text-muted hover:text-ae-text">How payment and review work</summary>

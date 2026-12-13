@@ -59,6 +59,7 @@ export function RunAgain({ contract, hasDispute }: { contract: LocalContract; ha
             </div>
           </details>
         )}
+        <Link className="py-2 font-semibold text-ae-primary hover:underline" to={"/contracts/recurring?order=" + encodeURIComponent(contract.id)}>Schedule repeat →</Link>
         <button type="button" className="py-2 font-medium text-ae-primary hover:underline" onClick={() => {
           downloadTextFile(
             "agentexchange-monthly-reminder.ics",

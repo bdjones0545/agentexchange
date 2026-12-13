@@ -20,6 +20,11 @@ type BuyListingModalProps = {
   onBought?: () => void;
   /** Organization names the buyer already uses, newest first. */
   knownOrganizations?: string[];
+  scheduled?: {
+    organizationId: string;
+    limit: number;
+    approve: (total: number, send: () => Promise<boolean>) => Promise<boolean>;
+  };
   repeatDraft?: { organization: string; note: string };
   /** Back from Stripe's card setup, started from this window. */
   cardSetup?: "saved" | "cancelled" | null;
@@ -47,10 +52,10 @@ const cardName = (card: SavedCard) =>
  * is held before that. With payments off, it is a request the buyer funds
  * after acceptance.
  */
-export function BuyListingModal({ listing, isOpen, onClose, onBought, knownOrganizations = [], repeatDraft, cardSetup = null }: BuyListingModalProps) {
+export function BuyListingModal({ listing, isOpen, onClose, onBought, knownOrganizations = [], repeatDraft, scheduled, cardSetup = null }: BuyListingModalProps) {
   const titleId = useId();
-  const { buyListing, currentProfileId } = useAgentExchange();
-  const storageKey = currentProfileId ? draftKey(listing.id, currentProfileId) : null;
+  const { buyListing, currentProfileId, isSharedMode } = useAgentExchange();
+  const storageKey = !scheduled && currentProfileId ? draftKey(listing.id, currentProfileId) : null;
   const [draft] = useState(() => repeatDraft ?? (cardSetup && storageKey ? readDraft(storageKey) : {}));
   const [organization, setOrganization] = useState(draft.organization ?? knownOrganizations[0] ?? "");
   const [note, setNote] = useState(draft.note ?? "");
@@ -122,7 +127,9 @@ export function BuyListingModal({ listing, isOpen, onClose, onBought, knownOrgan
   const needsCard = oneStep && card === null;
   // While that is being worked out, show the one-step terms rather than flash the old ones.
   const showOneStep = cardLoading || oneStep;
-  const canSubmit = organization.trim().length >= 2 && !busy && !cardLoading;
+  const overLimit = scheduled && totals.totalCents > scheduled.limit;
+  const unavailable = scheduled && isSharedMode && (!paymentsOn || !card);
+  const canSubmit = organization.trim().length >= 2 && !busy && !cardLoading && !overLimit && !unavailable;
 
   async function addCard() {
     setBusy(true);
@@ -149,7 +156,11 @@ export function BuyListingModal({ listing, isOpen, onClose, onBought, knownOrgan
       return;
     }
     setBusy(true);
-    const sent = await buyListing({ listing, organizationName: organization, note, holdTotalCents: oneStep ? totals.totalCents : undefined });
+    const send = () => buyListing({
+      listing, organizationName: organization, organizationId: scheduled?.organizationId,
+      note, holdTotalCents: oneStep ? totals.totalCents : undefined,
+    });
+    const sent = scheduled ? await scheduled.approve(totals.totalCents, send) : await send();
     setBusy(false);
     if (sent) {
       setNote("");
@@ -167,11 +178,13 @@ export function BuyListingModal({ listing, isOpen, onClose, onBought, knownOrgan
     ? needsCard
       ? "Opening Stripe…"
       : "Sending…"
-    : needsCard
-      ? "Add a card to continue"
-      : showOneStep
-        ? `Buy for ${formatCents(totals.priceCents)}`
-        : `Send request for ${formatCents(totals.priceCents)}`;
+    : scheduled
+      ? `Approve one order · ${formatCents(totals.totalCents)}`
+      : needsCard
+        ? "Add a card to continue"
+        : showOneStep
+          ? `Buy for ${formatCents(totals.priceCents)}`
+          : `Send request for ${formatCents(totals.priceCents)}`;
 
   return (
     <div onKeyDown={event => { if (event.key === "Escape" && !busy) onClose(); }} aria-labelledby={titleId} aria-modal="true" className="fixed inset-0 z-[60] overflow-y-auto bg-ae-background-deep/70 backdrop-blur-md" role="dialog">
@@ -205,6 +218,16 @@ export function BuyListingModal({ listing, isOpen, onClose, onBought, knownOrgan
             <div className="flex justify-between gap-4 border-t border-white/[0.08] pt-2 font-semibold"><dt className="text-ae-text">{showOneStep ? "Held on your card when the seller accepts" : "Held on your card when you fund"}</dt><dd className="tabular-nums text-ae-text">{formatCents(totals.totalCents)}</dd></div>
           </dl>
 
+          {scheduled && (
+            <div className="space-y-2 text-sm leading-6">
+              <p>Per-order limit including fees · {formatCents(scheduled.limit)}</p>
+              {overLimit && <p role="alert" className="text-amber-300">This total exceeds your limit. Edit the schedule to change it.</p>}
+              {!cardLoading && unavailable && <p role="alert" className="text-amber-300">
+                {paymentsOn ? <>Check your <a className="underline" href="/account#payment-settings">saved card</a> and return here to review this order.</> :
+                  "Checkout is unavailable. Try again later."}
+              </p>}
+            </div>
+          )}
           {paymentsOn || cardLoading ? (
             <div className="space-y-2 rounded-2xl border border-white/[0.08] bg-white/[0.03] p-4 text-sm">
               <div className="flex items-center justify-between gap-4">
@@ -214,9 +237,11 @@ export function BuyListingModal({ listing, isOpen, onClose, onBought, knownOrgan
                 ) : card ? (
                   <span className="flex items-center gap-3">
                     <span className="font-semibold text-ae-text">{cardName(card)}</span>
-                    <button className="text-xs font-semibold text-ae-primary underline-offset-2 hover:underline disabled:opacity-50" disabled={busy} onClick={() => void addCard()} type="button">
-                      Use a different card
-                    </button>
+                    {scheduled ? <a className="text-xs text-ae-primary underline" href="/account#payment-settings">Manage cards</a> : (
+                      <button className="text-xs font-semibold text-ae-primary underline-offset-2 hover:underline disabled:opacity-50" disabled={busy} onClick={() => void addCard()} type="button">
+                        Use a different card
+                      </button>
+                    )}
                   </span>
                 ) : card === null ? (
                   <span className="text-ae-text">None saved yet</span>
@@ -253,6 +278,7 @@ export function BuyListingModal({ listing, isOpen, onClose, onBought, knownOrgan
           <label className="block space-y-2">
             <span className="ax-label">Your organization or business name</span>
             <input
+              readOnly={!!scheduled}
               autoComplete="organization"
               className="ax-input"
               list={knownOrganizations.length ? `${titleId}-orgs` : undefined}
@@ -287,7 +313,7 @@ export function BuyListingModal({ listing, isOpen, onClose, onBought, knownOrgan
           </label>
 
           <div className="flex flex-col-reverse gap-3 border-t border-white/[0.06] pt-5 sm:flex-row sm:justify-end">
-            <SecondaryButton onClick={onClose}>Cancel</SecondaryButton>
+            <SecondaryButton disabled={busy} onClick={onClose}>Cancel</SecondaryButton>
             <PrimaryButton disabled={!canSubmit} type="submit">
               {submitLabel}
             </PrimaryButton>

@@ -64,7 +64,8 @@ import { useAuth } from "./AuthContext";
 import { fetchWorkers, notifyWorkers, type WorkerInfo } from "../lib/worker";
 import { announceContractAccepted, announceDeliverableSubmitted, announceHireRequestDeclined } from "../lib/notifications";
 import { authorizePurchaseHold } from "../lib/payments";
-import { listingPriceCents, type PurchasableListing } from "../lib/listingPurchase";
+import { mapOpportunityRow } from "../lib/repositories/supabaseStateRepository";
+import { listingPriceCents, purchaseBrief, type PurchasableListing } from "../lib/listingPurchase";
 import { createPurchaseBrief } from "../lib/repositories/purchaseRepository";
 import type {
   AgentActivityEvent,
@@ -106,6 +107,7 @@ type SubmitNegotiationInput = {
 
 export type BuyListingInput = {
   listing: PurchasableListing;
+  organizationId?: string;
   organizationName: string;
   note: string;
   /**
@@ -1798,6 +1800,13 @@ export function AgentExchangeProvider({ children, initialState }: PropsWithChild
       try {
         let opportunityId: string | undefined;
         let opportunityTitle = `Purchase: ${listing.name}`;
+        const pinned = input.organizationId;
+        if (pinned && (!currentProfileId || !state.createdOpportunities.some(brief =>
+          brief.organizationId === pinned && brief.ownerId === currentProfileId))) {
+          showToast("This client is unavailable. Review the original order.");
+          return false;
+        }
+        let localBrief: CreatedOpportunity | undefined;
         if (isSupabaseConfigured) {
           if (!requireRealRecord(listing.id, "That listing")) {
             return false;
@@ -1810,7 +1819,7 @@ export function AgentExchangeProvider({ children, initialState }: PropsWithChild
               opportunity.organization?.trim().toLowerCase() === organizationName.toLowerCase(),
           );
           const brief = await createPurchaseBrief({
-            organizationId: existing?.organizationId,
+            organizationId: pinned ?? existing?.organizationId,
             organizationName,
             listing,
             priceCents,
@@ -1822,9 +1831,18 @@ export function AgentExchangeProvider({ children, initialState }: PropsWithChild
             ...current,
             createdOpportunities: [brief, ...current.createdOpportunities],
           }));
+        } else if (pinned) {
+          localBrief = mapOpportunityRow({
+            ...purchaseBrief(listing, priceCents, input.note), id: createId("purchase"),
+            owner_id: currentProfileId, organization_id: pinned, organization_name: organizationName,
+            created_at: new Date().toISOString(), status: "closed", work_type: "deliverable",
+          });
+          opportunityId = localBrief.id;
+          opportunityTitle = localBrief.title;
         }
         const draftHireRequest = {
           id: createId("hire"),
+          ...(localBrief ? { ownerId: currentProfileId ?? undefined } : {}),
           createdAt: new Date().toISOString(),
           status: "pending" as const,
           agentId: listing.id,
@@ -1866,6 +1884,7 @@ export function AgentExchangeProvider({ children, initialState }: PropsWithChild
         setState((current) => ({
           ...current,
           agentActivities: [activity, ...current.agentActivities],
+          createdOpportunities: localBrief ? [localBrief, ...current.createdOpportunities] : current.createdOpportunities,
           hireRequests: [...current.hireRequests, hireRequest],
         }));
         showToast(

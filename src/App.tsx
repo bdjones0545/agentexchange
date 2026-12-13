@@ -15,6 +15,7 @@ const AgentsPage = lazy(() => import("./routes/AgentsPage").then(module => ({def
 const BuyPage = lazy(() => import("./routes/BuyPage").then(module => ({default: module.BuyPage})));
 const ApplicationsPage = lazy(() => import("./routes/ApplicationsPage").then(module => ({default: module.ApplicationsPage})));
 const ContractDetailPage = lazy(() => import("./routes/ContractDetailPage").then(module => ({default: module.ContractDetailPage})));
+const RecurringOrdersPage = lazy(() => import("./routes/RecurringOrdersPage").then(module => ({ default: module.RecurringOrdersPage })));
 const ClientReportsPage = lazy(() => import("./routes/ClientReportsPage").then(module => ({ default: module.ClientReportsPage })));
 const ContractsPage = lazy(() => import("./routes/ContractsPage").then(module => ({default: module.ContractsPage})));
 const CreateAgentPage = lazy(() => import("./routes/CreateAgentPage").then(module => ({default: module.CreateAgentPage})));
@@ -57,6 +58,7 @@ export function App() {
         <Route element={<AgentProfilePage />} path="agent/:id" />
         <Route element={<ApplicationsPage />} path="applications" />
         <Route element={<ContractsPage />} path="contracts" />
+        <Route element={<RecurringOrdersPage />} path="contracts/recurring" />
         <Route element={<ClientReportsPage />} path="contracts/reports" />
         <Route element={<ContractDetailPage />} path="contracts/:id" />
         <Route element={<HubPage />} path="hub" />
