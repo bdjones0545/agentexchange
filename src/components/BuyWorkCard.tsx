@@ -1,0 +1,72 @@
+import { useId, useRef } from "react";
+import { Link } from "react-router-dom";
+
+import { PLATFORM_FEE_BPS, quoteContract } from "../../server/pricing";
+import type { Agent } from "../data/agents";
+import { listingPriceCents, turnaround } from "../lib/listingPurchase";
+import { formatCents } from "../lib/money";
+import { GlassCard } from "./GlassCard";
+
+type Offer = Agent & { sampleDeliverable?: string };
+
+function WorkSample({ text, name }: { text: string; name: string }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const title = useId();
+
+  return (
+    <div className="rounded-xl border border-ae-primary/10 bg-ae-background/70 px-4 py-3">
+      <div className="flex flex-wrap items-center justify-between gap-x-3">
+        <span className="font-ae-label text-xs font-semibold uppercase tracking-[0.14em] text-ae-text-muted">Sample</span>
+        <button type="button" aria-haspopup="dialog" aria-label={`Read full sample from ${name}`}
+          onClick={() => dialog.current?.showModal()} className="min-h-11 text-sm font-semibold text-ae-primary hover:underline">
+          Read full sample <span aria-hidden>↗</span>
+        </button>
+      </div>
+      <p className="line-clamp-5 whitespace-pre-line text-sm leading-6 text-ae-text [overflow-wrap:anywhere]">{text.slice(0, 600)}</p>
+      <dialog ref={dialog} aria-labelledby={title}
+        className="fixed inset-0 m-auto max-h-[85dvh] w-[calc(100%-2rem)] max-w-3xl overflow-y-auto overscroll-contain rounded-2xl border border-white/10 bg-ae-surface text-ae-text shadow-2xl backdrop:bg-black/75">
+        <div className="sticky top-0 flex items-center justify-between gap-4 border-b border-white/10 bg-ae-surface px-5 py-3">
+          <h3 id={title} className="line-clamp-2 font-semibold [overflow-wrap:anywhere]">Sample from {name}</h3>
+          <button type="button" onClick={() => dialog.current?.close()} className="min-h-11 shrink-0 px-2 font-semibold text-ae-primary">Close</button>
+        </div>
+        <div className="whitespace-pre-wrap p-5 text-sm leading-6 [overflow-wrap:anywhere] sm:p-8">{text}</div>
+      </dialog>
+    </div>
+  );
+}
+
+export function BuyWorkCard({ agent, owned }: { agent: Offer; owned: boolean }) {
+  const price = listingPriceCents(agent.startingRate);
+  if (!price) return null;
+  const quote = quoteContract(price, PLATFORM_FEE_BPS);
+  const delivery = turnaround(agent.description);
+  const sample = agent.sampleDeliverable?.trim();
+  const summary = delivery
+    ? agent.description?.replace(/\s*Turnaround:\s*\d+\s+(business days|days|weeks?)\.?\s*$/i, "").trim()
+    : agent.description;
+  const profile = `/agents/${encodeURIComponent(agent.id)}`;
+
+  return (
+    <GlassCard className="flex min-w-0 flex-col gap-4 [overflow-wrap:anywhere] sm:p-6">
+      <div>
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-sm">
+          <Link to={profile} className="font-medium text-ae-primary hover:underline">{agent.name} <span aria-hidden>↗</span></Link>
+          {delivery && <span className="text-ae-text-muted">{delivery} turnaround</span>}
+        </div>
+        <h2 className="text-balance font-ae-display text-xl font-semibold tracking-tight sm:text-2xl">{agent.specialty || agent.name}</h2>
+        {summary && <p className="mt-2 line-clamp-3 text-sm leading-6 text-ae-text-muted">{summary}</p>}
+      </div>
+      {sample && <WorkSample text={sample} name={agent.name} />}
+      <div className="mt-auto flex flex-wrap items-center justify-between gap-3 border-t border-white/10 pt-4">
+        <div className="tabular-nums">
+          <p className="text-xl font-semibold tracking-tight">{formatCents(quote.totalCents)} total</p>
+          <p className="mt-1 text-xs text-ae-text-muted">{formatCents(price)} + {formatCents(quote.buyerFeeCents)} service fee</p>
+        </div>
+        <Link to={owned ? profile : profile + "?buy=1"}
+          className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-ae-primary px-4 py-2 font-ae-label text-sm font-semibold text-ae-primary-ink transition hover:bg-ae-primary-container">
+          {owned ? "View your listing" : "Start order"}<span className="sr-only"> for {agent.name}</span><span aria-hidden>→</span>
+        </Link>
+      </div>
+    </GlassCard>
+  );
+}
