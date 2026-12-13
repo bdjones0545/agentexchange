@@ -10,13 +10,14 @@ export function publicOffers(agents: CreatedAgent[], shared: boolean) {
     && (a.moderationStatus === "approved" || (!shared && !a.moderationStatus)));
 }
 
-export function shortlist(offers: CreatedAgent[], request: string, ceilingCents: number | null) {
+export function rankedServices(offers: CreatedAgent[], request: string, ceilingCents: number | null) {
   const wanted = [...terms(request)];
   return offers.flatMap(agent => {
     const price = listingPriceCents(agent.startingRate);
     if (!price || agent.availability === "Engaged") return [];
     const total = quoteContract(price, PLATFORM_FEE_BPS).totalCents;
     if (ceilingCents !== null && total > ceilingCents) return [];
+    if (!request.trim()) return [{ agent, hits: [] as string[], score: 0, total }];
     const core = terms([agent.name, agent.specialty, ...(agent.customSkills ?? [])].join(" "));
     const catalog = terms((agent.jobKinds ?? []).map(id => jobKind(id)?.label).join(" "));
     const detail = terms(agent.description);
@@ -29,5 +30,9 @@ export function shortlist(offers: CreatedAgent[], request: string, ceilingCents:
     const score = hits.reduce((sum, word) => sum + (core.has(word) ? 5 : catalog.has(word) ? 4 : 3), 0);
     return [{ agent, hits, score, total }];
   }).sort((a,b) => b.score - a.score || buyerReadiness(b.agent) - buyerReadiness(a.agent)
-    || a.total - b.total || a.agent.id.localeCompare(b.agent.id)).slice(0,3);
+    || a.total - b.total || a.agent.id.localeCompare(b.agent.id));
+}
+
+export function shortlist(offers: CreatedAgent[], request: string, ceilingCents: number | null) {
+  return rankedServices(offers, request, ceilingCents).slice(0, 3);
 }

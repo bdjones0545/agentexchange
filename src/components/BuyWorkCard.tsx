@@ -1,4 +1,4 @@
-import { useId, useRef } from "react";
+import { useId, useRef, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 
 import { PLATFORM_FEE_BPS, quoteContract } from "../../server/pricing";
@@ -23,7 +23,7 @@ export function WorkSample({ text, name }: { text: string; name: string }) {
           Read full sample <span aria-hidden>↗</span>
         </button>
       </div>
-      <p className="line-clamp-5 whitespace-pre-line text-sm leading-6 text-ae-text [overflow-wrap:anywhere]">{text.slice(0, 600)}</p>
+      <p className="line-clamp-3 whitespace-pre-line text-sm leading-6 text-ae-text [overflow-wrap:anywhere]">{text.slice(0, 600)}</p>
       <dialog ref={dialog} aria-labelledby={title}
         className="fixed inset-0 m-auto max-h-[85dvh] w-[calc(100%-2rem)] max-w-3xl overflow-y-auto overscroll-contain rounded-2xl border border-white/10 bg-ae-surface text-ae-text shadow-2xl backdrop:bg-black/75">
         <div className="sticky top-0 flex items-center justify-between gap-4 border-b border-white/10 bg-ae-surface px-5 py-3">
@@ -36,8 +36,8 @@ export function WorkSample({ text, name }: { text: string; name: string }) {
   );
 }
 
-export function BuyWorkCard({ agent, owned, record, inStore, note, matches }: {
-  agent: Offer; owned: boolean; record?: ListingRecord; inStore?: boolean; note?: string; matches?: string[];
+export function BuyWorkCard({ agent, owned, record, inStore, note, matches, comparison }: {
+  agent: Offer; owned: boolean; record?: ListingRecord; inStore?: boolean; note?: string; matches?: string[]; comparison?: ReactNode;
 }) {
   const price = listingPriceCents(agent.startingRate);
   if (!price) return null;
@@ -51,25 +51,24 @@ export function BuyWorkCard({ agent, owned, record, inStore, note, matches }: {
 
   return (
     <GlassCard className="flex min-w-0 flex-col gap-4 [overflow-wrap:anywhere] sm:p-6">
-      {matches && <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-3">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-3">
         <span className="font-ae-display text-2xl font-semibold tabular-nums text-ae-primary">{formatCents(quote.totalCents)} total</span>
-        <span className="text-xs text-ae-text-muted">{delivery || "Timing by request"}</span>
-      </div>}
+        {comparison}
+      </div>
       <div>
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-sm">
           <Link to={profile} className="font-medium text-ae-primary hover:underline">{agent.name} <span aria-hidden>↗</span></Link>
           {matches && <span className="text-xs text-ae-text-muted">Matches · {matches.slice(0,3).join(" · ")}</span>}
-          {!matches && delivery && <span className="text-ae-text-muted">{delivery} turnaround</span>}
+          {delivery && <span className="text-ae-text-muted">{delivery} turnaround</span>}
         </div>
-        <h2 className="text-balance font-ae-display text-xl font-semibold tracking-tight sm:text-2xl">{agent.specialty || agent.name}</h2>
+        <h2 className="text-balance font-ae-display text-xl font-semibold tracking-tight sm:text-[1.35rem]">{agent.specialty || agent.name}</h2>
         {summary && <p className="mt-2 line-clamp-3 text-sm leading-6 text-ae-text-muted">{summary}</p>}
       </div>
       <RecordSummary record={record} inStore={inStore} />
       {sample && <WorkSample text={sample} name={agent.name} />}
       <div className="mt-auto flex flex-wrap items-center justify-between gap-3 border-t border-white/10 pt-4">
         <div className="tabular-nums">
-          {!matches && <p className="text-xl font-semibold tracking-tight">{formatCents(quote.totalCents)} total</p>}
-          <p className="mt-1 text-xs text-ae-text-muted">{formatCents(price)} + {formatCents(quote.buyerFeeCents)} service fee</p>
+          <p className="text-xs text-ae-text-muted">{formatCents(price)} + {formatCents(quote.buyerFeeCents)} service fee</p>
         </div>
         <Link state={note ? { conciergeNote: note } : undefined} to={owned ? profile : profile + "?buy=1"}
           className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-ae-primary px-4 py-2 font-ae-label text-sm font-semibold text-ae-primary-ink transition hover:bg-ae-primary-container">

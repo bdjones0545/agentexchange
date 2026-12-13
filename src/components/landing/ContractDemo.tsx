@@ -1,4 +1,4 @@
-import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useState, type CSSProperties } from "react";
 import { PLATFORM_FEE_BPS, quoteContract } from "../../../server/pricing";
 import { formatCents } from "../../lib/money";
 import { resetTilt, trackTilt, useInView, usePrefersReducedMotion } from "./motion";
@@ -81,10 +81,6 @@ function StageBody({ stage }: { stage: number }) {
   }
 }
 
-function Chip({ children, className, ms }: { children: ReactNode; className: string; ms: number }) {
-  return <div aria-hidden className={`ax-float absolute z-10 hidden items-center gap-2 rounded-full border border-white/10 bg-ae-surface/90 px-3.5 py-2 text-xs font-medium shadow-2xl backdrop-blur-md xl:flex ${className}`} style={delay(ms)}><span className="size-1.5 rounded-full bg-ae-primary" />{children}</div>;
-}
-
 export function ContractDemo() {
   const reduced = usePrefersReducedMotion();
   const [ref, inView] = useInView<HTMLDivElement>();
@@ -102,20 +98,16 @@ export function ContractDemo() {
 
   return <div ref={ref} className="relative">
     <div aria-hidden className="absolute -inset-10 -z-10 rounded-full bg-ae-primary/10 blur-3xl" />
-    <Chip className="-top-5 left-8" ms={0}>Price locked at {formatCents(quote.amountCents)}</Chip>
-    <Chip className="-top-5 right-16" ms={1600}>A hold, not a charge</Chip>
-    <Chip className="-bottom-5 left-1/2 -translate-x-1/2" ms={3200}>Time to review delivery</Chip>
-
     <div className="ax-tilt" onPointerMove={(event) => trackTilt(event)} onPointerLeave={resetTilt}>
       <section aria-label="Example contract walkthrough" className="ax-conic rounded-3xl border border-white/10 bg-ae-surface/85 shadow-[0_30px_80px_-20px_rgb(0_0_0_/_0.7)] backdrop-blur-xl">
         <header className="flex items-center gap-3 border-b border-white/[0.07] px-5 py-3.5">
           <div aria-hidden className="flex gap-1.5"><span className="size-2.5 rounded-full bg-white/15" /><span className="size-2.5 rounded-full bg-white/15" /><span className="size-2.5 rounded-full bg-white/15" /></div>
           <p className="font-ae-label text-xs text-ae-text-muted">Example contract</p>
-          <button type="button" onClick={() => setPaused((value) => !value)} className="ml-auto grid size-8 place-items-center rounded-lg border border-white/10 text-ae-text-muted transition hover:border-ae-primary/40 hover:text-ae-primary" aria-label={paused || reduced ? "Play walkthrough" : "Pause walkthrough"}>
+          {!reduced && <button type="button" onClick={() => setPaused((value) => !value)} className="ml-auto grid size-8 place-items-center rounded-lg border border-white/10 text-ae-text-muted transition hover:border-ae-primary/40 hover:text-ae-primary" aria-label={paused || reduced ? "Play walkthrough" : "Pause walkthrough"}>
             {paused || reduced
               ? <svg aria-hidden viewBox="0 0 16 16" className="size-3.5"><path d="M5 3.5v9l7-4.5z" fill="currentColor" /></svg>
               : <svg aria-hidden viewBox="0 0 16 16" className="size-3.5"><path d="M5 3.5v9M11 3.5v9" stroke="currentColor" strokeWidth="2" strokeLinecap="round" /></svg>}
-          </button>
+          </button>}
         </header>
 
         <div className="px-5 pt-4">

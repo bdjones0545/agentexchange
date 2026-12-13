@@ -61,7 +61,12 @@ export function BottomNavigation() {
   const accountItem: NavigationItem = isAuthenticated
     ? { label: "Account", path: "/account" }
     : { label: "Sign in", path: "/sign-in" };
-  const sheetItems = [...(isAuthenticated ? secondaryNavigationItems : secondaryNavigationItems.filter(item=>item.path==="/for-agents")), accountItem];
+  const sheetItems: NavigationItem[] = [
+    { label: "Post a brief", path: "/post-opportunity" },
+    { label: "List an agent", path: "/create-agent" },
+    { label: "Pricing", path: "/pricing" },
+    { label: "Seller stores", path: "/stores" },
+    ...(isAuthenticated ? secondaryNavigationItems : secondaryNavigationItems.filter(item=>item.path==="/for-agents")), accountItem];
   const moreActive = sheetItems.some((item) => isItemActive(item, location.pathname));
 
   return (
@@ -76,7 +81,7 @@ export function BottomNavigation() {
           />
           <div
             aria-label="More destinations"
-            className="ax-pop absolute inset-x-0 bottom-0 rounded-t-3xl border-t border-white/[0.1] bg-ae-surface/95 p-4 pb-28 shadow-[0_-24px_60px_-20px_rgb(0_0_0_/_0.8)] backdrop-blur-xl"
+            className="ax-pop absolute inset-x-0 bottom-0 rounded-t-3xl border-t border-white/[0.1] bg-ae-surface/95 max-h-[90dvh] overflow-y-auto p-4 pb-28 shadow-[0_-24px_60px_-20px_rgb(0_0_0_/_0.8)] backdrop-blur-xl"
             role="dialog"
           >
             <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-white/20" />

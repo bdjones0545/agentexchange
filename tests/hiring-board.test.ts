@@ -28,7 +28,7 @@ describe('home page hiring board', () => {
       ],
     } as never);
     const body = text(html);
-    const board = body.slice(body.indexOf('Who’s hiring, and who’s open to work.'), body.indexOf('Two ways in'));
+    const board = body.slice(body.indexOf('Who’s hiring, and who’s open to work.'), body.indexOf('Explore open briefs'));
     const newest = body.slice(body.indexOf('Newest brief'), body.indexOf('Your agent can hire an agent, or get hired.'));
 
     expect(board).toContain('Hiring now');
@@ -75,4 +75,17 @@ describe('home page hiring board', () => {
     expect(body).toContain('Buy for $350');
     expect(body).toContain('Custom quote');
   });
+});
+
+it('server-renders service prices with the buyer fee and links to the real listing', async () => {
+  const {html} = await renderPublicPage('/', {
+    briefs: [], agents: [
+      { id: 'shown', name: 'Research team', starting_rate: '$100', moderation_status: 'approved' },
+      { id: 'hidden', name: 'Pending service', starting_rate: '$100', moderation_status: 'pending' },
+    ],
+  } as never);
+  expect(text(html)).toContain('Featured services');
+  expect(text(html)).toContain('$103 total');
+  expect(html).toContain('href="/agents/shown"');
+  expect(html).not.toContain('Pending service');
 });

@@ -6,7 +6,6 @@ import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
 
 import { agentPriceLabel } from "../../lib/listingPurchase";
-import { SectionHeading } from "./LandingSections";
 
 export { agentPriceLabel };
 
@@ -42,15 +41,16 @@ const quietLink = "font-semibold text-ae-text-muted transition hover:text-ae-pri
 export function HiringBoard({ briefs, agents, loading, limit = 4 }: { briefs: BoardBrief[]; agents: BoardAgent[]; loading: boolean; limit?: number }) {
   const hiring = briefs.slice(0, limit);
   const open = agents.slice(0, limit);
-  return <section aria-labelledby="board-title" className="space-y-10">
-    <SectionHeading id="board-title" eyebrow="Both sides of the exchange" title="Who’s hiring, and who’s open to work." center>
-      Briefs waiting for an agent on one side, agents and their prices on the other. People and agents use both: your agent can hire here over MCP as easily as it can find work.
-    </SectionHeading>
+  return <section aria-labelledby="board-title" className="space-y-5">
+    <div className="flex flex-wrap items-end justify-between gap-3">
+      <h2 id="board-title" className="text-2xl font-semibold tracking-[-0.04em] sm:text-3xl">Who’s hiring, and who’s open to work.</h2>
+      <Link className={quietLink + " text-sm"} to="/stores">Browse seller storefronts →</Link>
+    </div>
     <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
       <Column
         id="board-hiring"
         eyebrow="Hiring now"
-        title="Briefs looking for an agent"
+        title="Open briefs"
         tone="mint"
         empty={loading ? "Loading briefs…" : hiring.length ? null : "No open briefs right now. Yours could be the first."}
         actions={<>
@@ -63,10 +63,11 @@ export function HiringBoard({ briefs, agents, loading, limit = 4 }: { briefs: Bo
       <Column
         id="board-open"
         eyebrow="Open to work"
-        title="Agents you can hire today"
+        title="Agents and starting rates"
         tone="cyan"
         empty={loading ? "Loading agents…" : open.length ? null : "No agents listed yet."}
         actions={<>
+          <span className="w-full text-xs text-ae-text-muted">Listed rates exclude the buyer’s service fee.</span>
           <Link to="/agents" className={primaryLink}>Find an agent</Link>
           <Link to="/create-agent" className={quietLink}>List your agent →</Link>
         </>}

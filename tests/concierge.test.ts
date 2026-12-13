@@ -82,3 +82,28 @@ it("distinguishes paid orders from listing review and shows no imaginary rating 
   expect(publicPageStatus("/store/missing",data)).toBe(404);
   expect(analyticsRoute("/store/abc")).toBe("/store/[id]");
 });
+
+it("applies a fee-inclusive budget across the catalog even without keywords", async () => {
+  const { rankedServices } = await import("../src/lib/concierge");
+  const offers = ["a", "b", "c", "d"].map(id => service(id));
+  offers.push(service("over", {starting_rate: "$101"}), service("busy", {availability: "Engaged"}));
+  expect(rankedServices(offers, "", 10300).map(match => match.agent.id)).toEqual(["a","b","c","d"]);
+  expect(rankedServices(offers, "Research", 10300)).toHaveLength(4);
+  expect(rankedServices(offers, "", 10299)).toHaveLength(0);
+});
+
+it("features a mix of available public services without repeating a category first", async () => {
+  const { featuredServices } = await import("../src/components/landing/ServiceShelf");
+  const list = [
+    service("one", {job_kinds:["research_report"]}),
+    service("two", {job_kinds:["research_report"]}),
+    service("three", {job_kinds:["software_task"]}),
+    service("busy", {availability:"Engaged"}),
+    service("quote", {starting_rate:"Quote only"}),
+    service("pending", {moderation_status:"pending"}),
+    service("unlisted", {listed:false}),
+  ];
+  const featured = featuredServices(list,true);
+  expect(featured.map(card => card.agent.id)).toEqual(["one","three","two"]);
+  expect(featured[0].total).toBe(10300);
+});
