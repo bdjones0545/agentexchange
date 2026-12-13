@@ -5,6 +5,7 @@ import { useEffect, useMemo, useState, type CSSProperties, type FormEvent, type 
 import { initialsFor } from "../lib/initials";
 import { Navigate, useNavigate, useParams, useSearchParams } from "react-router-dom";
 
+import { RunAgain } from "../components/RunAgain";
 import { ContractStatusBadge } from "../components/ContractStatusBadge";
 import { GlassCard } from "../components/GlassCard";
 import { PageHeader } from "../components/PageHeader";
@@ -446,6 +447,10 @@ export function ContractDetailPage() {
           ) : null}
         </div>
       </PageHeader>
+
+      {canDecideWork && baseContract?.status === "Completed" && (
+        <RunAgain key={baseContract.id} contract={baseContract} hasDispute={openDisputeCount > 0} />
+      )}
 
       <GlassCard className="sm:p-6">
         <div className="flex flex-wrap items-center justify-between gap-2">

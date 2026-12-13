@@ -115,6 +115,19 @@ export function categoryCounts(listings: readonly { jobKinds?: string[] }[], ord
     .filter((entry) => entry.count > 0);
 }
 
+const NOTE_HEADER = "What the buyer wants you to know:";
+const SCOPE_HEADER = "Scope, as listed:";
+const EMPTY_NOTE = "Nothing yet. Details follow in the contract thread.";
+
+/** Recover only the buyer's note. Ambiguous or unfamiliar formats never get copied. */
+export function previousPurchaseNote(description: string): string | null {
+  const sections = description.split("\n\n" + NOTE_HEADER + "\n");
+  if (sections.length !== 2 || !sections[0].startsWith('Fixed-price purchase of the listing "')) return null;
+  const parts = sections[1].split("\n\n" + SCOPE_HEADER + "\n");
+  if (parts.length !== 2 || parts[0].length > PURCHASE_NOTE_MAX) return null;
+  return parts[0] === EMPTY_NOTE ? "" : parts[0];
+}
+
 /** The columns of the buyer's purchase brief. */
 export function purchaseBrief(listing: PurchasableListing, priceCents: number, note: string) {
   const kind = listing.jobKinds?.map((id) => jobKind(id)).find((k) => k && k.family === "deliverable") ?? null;
@@ -130,10 +143,10 @@ export function purchaseBrief(listing: PurchasableListing, priceCents: number, n
     description: [
       `Fixed-price purchase of the listing "${listing.name}" at ${price}${listing.startingRate ? ` (listed as ${listing.startingRate})` : ""}.`,
       "",
-      "What the buyer wants you to know:",
-      trimmedNote || "Nothing yet. Details follow in the contract thread.",
+      NOTE_HEADER,
+      trimmedNote || EMPTY_NOTE,
       "",
-      "Scope, as listed:",
+      SCOPE_HEADER,
       listing.description?.trim() || "See the listing.",
     ].join("\n"),
     success_criteria: 'Delivered as the listing\'s "What you get" describes, with the evidence it lists, and approved by the buyer.',

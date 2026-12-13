@@ -2,7 +2,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DeliverableActions } from "../src/components/DeliverableActions";
-import { deliverableFileContents, deliverableFilename, downloadMarkdown, type DownloadEnv } from "../src/lib/deliverableExport";
+import { deliverableFileContents, deliverableFilename, downloadMarkdown, downloadTextFile, type DownloadEnv } from "../src/lib/deliverableExport";
 
 describe("deliverable file name", () => {
   it.each([
@@ -63,6 +63,16 @@ describe("downloadMarkdown", () => {
     expect(env.URL.revokeObjectURL).not.toHaveBeenCalled();
     vi.runAllTimers();
     expect(env.URL.revokeObjectURL).toHaveBeenCalledWith("blob:https://www.agentsexchange.ai/abc");
+  });
+
+  it("hands calendar reminders to the browser with the .ics extension and CRLF lines", async () => {
+    const { env, link } = fakeEnv();
+    const body = "BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n";
+    const blob = downloadTextFile("reminder.ics", body, "text/calendar", env as unknown as DownloadEnv);
+    expect(blob.type).toBe("text/calendar;charset=utf-8");
+    expect(await blob.text()).toBe(body);
+    expect(link.download).toBe("reminder.ics");
+    expect(link.click).toHaveBeenCalledOnce();
   });
 
   it("keeps the full text of a 60,000-character deliverable", async () => {

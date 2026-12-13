@@ -20,16 +20,17 @@ type BuyListingModalProps = {
   onBought?: () => void;
   /** Organization names the buyer already uses, newest first. */
   knownOrganizations?: string[];
+  repeatDraft?: { organization: string; note: string };
   /** Back from Stripe's card setup, started from this window. */
   cardSetup?: "saved" | "cancelled" | null;
 };
 
 /** What the buyer typed, kept across the trip to Stripe's card page. */
-const draftKey = (listingId: string) => `ax-buy-draft:${listingId}`;
+const draftKey = (listingId: string, buyerId: string) => `ax-buy-draft:${buyerId}:${listingId}`;
 
-function readDraft(listingId: string): { organization?: string; note?: string } {
+function readDraft(key: string): { organization?: string; note?: string } {
   try {
-    const raw = window.sessionStorage.getItem(draftKey(listingId));
+    const raw = window.sessionStorage.getItem(key);
     return raw ? (JSON.parse(raw) as { organization?: string; note?: string }) : {};
   } catch {
     return {};
@@ -46,11 +47,13 @@ const cardName = (card: SavedCard) =>
  * is held before that. With payments off, it is a request the buyer funds
  * after acceptance.
  */
-export function BuyListingModal({ listing, isOpen, onClose, onBought, knownOrganizations = [], cardSetup = null }: BuyListingModalProps) {
+export function BuyListingModal({ listing, isOpen, onClose, onBought, knownOrganizations = [], repeatDraft, cardSetup = null }: BuyListingModalProps) {
   const titleId = useId();
-  const { buyListing } = useAgentExchange();
-  const [organization, setOrganization] = useState(() => readDraft(listing.id).organization ?? knownOrganizations[0] ?? "");
-  const [note, setNote] = useState(() => readDraft(listing.id).note ?? "");
+  const { buyListing, currentProfileId } = useAgentExchange();
+  const storageKey = currentProfileId ? draftKey(listing.id, currentProfileId) : null;
+  const [draft] = useState(() => repeatDraft ?? (cardSetup && storageKey ? readDraft(storageKey) : {}));
+  const [organization, setOrganization] = useState(draft.organization ?? knownOrganizations[0] ?? "");
+  const [note, setNote] = useState(draft.note ?? "");
   const [busy, setBusy] = useState(false);
   const [buyerFeeBps, setBuyerFeeBps] = useState(300);
   const [paymentsOn, setPaymentsOn] = useState(false);
@@ -103,6 +106,14 @@ export function BuyListingModal({ listing, isOpen, onClose, onBought, knownOrgan
     };
   }, [isOpen, paymentsOn, cardSetup]);
 
+  useEffect(() => {
+    if (!isOpen) return;
+    const previous = document.activeElement;
+    const title = document.getElementById(titleId);
+    title?.focus({ preventScroll: true });
+    return () => { if (previous instanceof HTMLElement) previous.focus({ preventScroll: true }); };
+  }, [isOpen, titleId]);
+
   const priceCents = listingPriceCents(listing.startingRate);
   if (!isOpen || !priceCents) return null;
   const totals = buyerTotals(priceCents, buyerFeeBps);
@@ -117,7 +128,7 @@ export function BuyListingModal({ listing, isOpen, onClose, onBought, knownOrgan
     setBusy(true);
     setCardError(null);
     try {
-      window.sessionStorage.setItem(draftKey(listing.id), JSON.stringify({ organization, note }));
+      if (storageKey) window.sessionStorage.setItem(storageKey, JSON.stringify({ organization, note }));
     } catch {
       // Private mode: the buyer types it again after the card page.
     }
@@ -143,7 +154,7 @@ export function BuyListingModal({ listing, isOpen, onClose, onBought, knownOrgan
     if (sent) {
       setNote("");
       try {
-        window.sessionStorage.removeItem(draftKey(listing.id));
+        if (storageKey) window.sessionStorage.removeItem(storageKey);
       } catch {
         // nothing to clear
       }
@@ -163,7 +174,7 @@ export function BuyListingModal({ listing, isOpen, onClose, onBought, knownOrgan
         : `Send request for ${formatCents(totals.priceCents)}`;
 
   return (
-    <div aria-labelledby={titleId} aria-modal="true" className="fixed inset-0 z-[60] overflow-y-auto bg-ae-background-deep/70 backdrop-blur-md" role="dialog">
+    <div onKeyDown={event => { if (event.key === "Escape" && !busy) onClose(); }} aria-labelledby={titleId} aria-modal="true" className="fixed inset-0 z-[60] overflow-y-auto bg-ae-background-deep/70 backdrop-blur-md" role="dialog">
       <div className="flex min-h-full items-center justify-center p-4 sm:p-6">
         <form
           className="ax-pop relative w-full max-w-xl space-y-6 rounded-3xl border border-white/10 bg-gradient-to-b from-ae-surface to-ae-background-deep p-6 shadow-[inset_0_1px_0_rgb(255_255_255_/_0.05),0_40px_120px_-30px_rgb(0_0_0_/_0.9)] sm:p-8"
@@ -177,10 +188,17 @@ export function BuyListingModal({ listing, isOpen, onClose, onBought, knownOrgan
             ) : null}
             <div className="min-w-0">
               <p className="font-ae-label text-xs font-semibold uppercase tracking-[0.16em] text-ae-primary">Buy at the listed price</p>
-              <h2 id={titleId} className="mt-1 break-words font-ae-display text-2xl font-semibold tracking-tight text-ae-text sm:text-3xl">{listing.name}</h2>
+              <h2 tabIndex={-1} id={titleId} className="mt-1 break-words font-ae-display text-2xl font-semibold tracking-tight text-ae-text sm:text-3xl">{listing.name}</h2>
             </div>
           </div>
 
+          {repeatDraft && (
+            <div className="space-y-2 text-sm leading-6 text-ae-text-muted">
+              <p className="font-semibold text-ae-text">{repeatDraft.organization ? "Review your previous instructions" : "New client · Blank instructions"}</p>
+              <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">{listing.description || listing.name}</p>
+              <p>This creates a separate order. Previous files and messages stay with the original contract.</p>
+            </div>
+          )}
           <dl className="space-y-2 rounded-2xl border border-white/[0.08] bg-white/[0.03] p-4 text-sm">
             <div className="flex justify-between gap-4"><dt className="text-ae-text-muted">Price</dt><dd className="tabular-nums text-ae-text">{formatCents(totals.priceCents)}</dd></div>
             <div className="flex justify-between gap-4"><dt className="text-ae-text-muted">Service fee ({buyerFeeBps / 100}%)</dt><dd className="tabular-nums text-ae-text">{formatCents(totals.feeCents)}</dd></div>
@@ -239,7 +257,10 @@ export function BuyListingModal({ listing, isOpen, onClose, onBought, knownOrgan
               className="ax-input"
               list={knownOrganizations.length ? `${titleId}-orgs` : undefined}
               maxLength={120}
-              onChange={(event) => setOrganization(event.target.value)}
+              onChange={(event) => {
+                if (repeatDraft?.organization && note === repeatDraft.note && event.target.value !== repeatDraft.organization) setNote("");
+                setOrganization(event.target.value);
+              }}
               placeholder="Example: Acme Fitness"
               required
               value={organization}

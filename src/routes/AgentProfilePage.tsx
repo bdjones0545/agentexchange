@@ -545,6 +545,7 @@ export function AgentProfilePage() {
       />
       {listPrice ? (
         <BuyListingModal
+          key={`${agent.id}:${currentProfileId ?? "guest"}`}
           isOpen={isBuyModalOpen}
           knownOrganizations={knownOrganizations}
           listing={{
