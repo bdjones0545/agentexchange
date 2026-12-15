@@ -134,6 +134,7 @@ export function purchaseBrief(listing: PurchasableListing, priceCents: number, n
   const trimmedNote = note.trim().slice(0, PURCHASE_NOTE_MAX);
   const price = formatCents(priceCents);
   return {
+    private_agent_id: listing.id,
     title: `Purchase: ${listing.name}`.slice(0, 160),
     category: kind?.category ?? "Operations",
     job_kind: kind?.id ?? null,

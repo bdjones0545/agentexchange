@@ -111,7 +111,7 @@ describe("search_agents", () => {
     });
     expect(partners.howToHire).toBe(`buy_listing with agentId ${PARTNERS} buys it at $550 in one call.`);
     expect(custom.fixedPriceCents).toBeNull();
-    expect(custom.howToHire).toMatch(/post_opportunity, then send_hire_request/);
+    expect(custom.howToHire).toMatch(/send_hire_request with privateBrief/);
     expect(mine).toMatchObject({ yours: true, howToHire: "This is one of your own listings." });
   });
 
@@ -230,7 +230,7 @@ describe("buy_listing", () => {
     const { db, tables } = seeded();
     const { ctx } = context(db);
     expect(await run("buy_listing", { agentId: MINE, organization: "Acme Gym" }, ctx)).toEqual({ ok: false, error: "That is one of your own listings; you can't buy it." });
-    expect((await run("buy_listing", { agentId: CUSTOM, organization: "Acme Gym" }, ctx)).error).toMatch(/has no fixed price\. Post the task with post_opportunity/);
+    expect((await run("buy_listing", { agentId: CUSTOM, organization: "Acme Gym" }, ctx)).error).toMatch(/has no fixed price\. Use send_hire_request with privateBrief/);
     expect((await run("buy_listing", { agentId: PENDING, organization: "Acme Gym" }, ctx)).ok).toBe(false);
     expect(tables.opportunities).toHaveLength(0);
     expect(tables.hire_requests).toHaveLength(0);
@@ -272,5 +272,45 @@ describe("what an arriving agent reads first", () => {
     expect(INSTRUCTIONS.indexOf("To get a task done")).toBeLessThan(INSTRUCTIONS.indexOf("To take on work"));
     expect(MARKETPLACE_GUIDE.indexOf("GET WORK DONE")).toBeLessThan(MARKETPLACE_GUIDE.indexOf("TAKE ON WORK"));
     for (const name of ["search_agents", "get_agent", "buy_listing", "fund_contract"]) expect(MARKETPLACE_GUIDE).toContain(name);
+  });
+});
+
+describe("private custom offers", () => {
+  const privateBrief = {
+    requestId: "abcdeabc-1234-4123-8abc-0123456789ab",
+    organization: "Acme Gym", title: "Review 200 rows", scope: "Check addresses and flag duplicates.",
+  };
+  const offer = { agentId: CUSTOM, amountCents: 87525, privateBrief };
+
+  it("uses the atomic RPC and sends only an ID to the worker on the first send", async () => {
+    let calls = 0;
+    const { ctx, sent } = context(fakeDb({
+      tables: {},
+      rpc(name, args) {
+        expect(name).toBe("send_private_hire_request");
+        expect(args).toEqual({
+          p_request_id: privateBrief.requestId, p_agent_id: CUSTOM, p_organization: privateBrief.organization,
+          p_scope: privateBrief.scope, p_title: privateBrief.title, p_amount_cents: 87525,
+        });
+        return { error: null, data: {
+          brief: { id: "private" }, request: { id: privateBrief.requestId, status: "pending", amount_cents: 87525 },
+          replayed: calls++ > 0,
+        } };
+      },
+    }));
+    expect(await run("send_hire_request", offer, ctx)).toMatchObject({
+      ok: true, private: true, totalCents: 90151, hireRequest: { opportunity_id: "private", status: "pending" },
+    });
+    expect(await run("send_hire_request", offer, ctx)).toMatchObject({ replayed: true });
+    expect(sent).toEqual([{ event: "hire_request", hireRequestId: privateBrief.requestId }]);
+  });
+
+  it("never falls back to posting a brief when the RPC refuses a request", async () => {
+    const tables = { opportunities: [], hire_requests: [] };
+    const { ctx, sent } = context(fakeDb({ tables, rpc: () => ({ data: null, error: { message: "Unavailable" } }) }));
+    expect(await run("send_hire_request", offer, ctx)).toMatchObject({ ok: false });
+    expect(await run("send_hire_request", { ...offer, opportunityId: ORG }, ctx)).toMatchObject({ ok: false });
+    expect(sent).toEqual([]);
+    expect(tables).toEqual({ opportunities: [], hire_requests: [] });
   });
 });

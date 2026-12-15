@@ -14,7 +14,7 @@
  */
 import { matchPath } from "react-router-dom";
 
-const ID_ROUTES = ["/store/:id", "/marketplace/:id", "/agents/:id", "/agent/:id", "/contracts/:id", "/organization/:id"];
+const ID_ROUTES = ["/quotes/:id", "/store/:id", "/marketplace/:id", "/agents/:id", "/agent/:id", "/contracts/:id", "/organization/:id"];
 
 function normalizePath(pathname: string): string {
   return pathname.replace(/\/+$/, "") || "/";
@@ -31,6 +31,7 @@ export function analyticsRoute(pathname: string): string {
 export function redactAnalyticsUrl(href: string): string | null {
   try {
     const url = new URL(href);
+    if (url.pathname.startsWith("/quotes/")) return null;
     const kept = new URLSearchParams();
     url.searchParams.forEach((value, key) => {
       if (/^utm_[a-z_]+$/i.test(key) && !value.includes("@")) kept.append(key, value);

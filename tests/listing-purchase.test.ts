@@ -104,7 +104,7 @@ describe("createPurchaseBrief", () => {
     const first = await createPurchaseBrief({ organizationName: " Acme Fitness ", listing: LISTING, priceCents: 55000, note: "" });
     expect(tables.organizations).toHaveLength(1);
     expect(tables.organizations[0]).toMatchObject({ name: "Acme Fitness", industry: "Buyer" });
-    expect(tables.opportunities[0]).toMatchObject({ status: "closed", work_type: "deliverable", organization_name: "Acme Fitness", budget_range: "$550", job_kind: "lead_list" });
+    expect(tables.opportunities[0]).toMatchObject({ private_agent_id: LISTING.id, status: "closed", work_type: "deliverable", organization_name: "Acme Fitness", budget_range: "$550", job_kind: "lead_list" });
     expect(first).toMatchObject({ status: "closed", title: "Purchase: Local Partner List: 60 verified organizations near you", organizationId: tables.organizations[0].id });
 
     await createPurchaseBrief({ organizationId: tables.organizations[0].id as string, organizationName: "Acme Fitness", listing: LISTING, priceCents: 55000, note: "Second order" });

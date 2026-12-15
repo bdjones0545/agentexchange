@@ -16,6 +16,8 @@ export type CreatedOpportunity = Opportunity & {
   createdAt: string;
   /** Profile id of the poster. Present only for Supabase-backed rows. */
   ownerId?: string;
+  /** Direct orders stay closed and are visible only to the parties. */
+  privateAgentId?: string;
   /** "open" takes applications; "closed" is off the marketplace (the owner can reopen it). */
   status?: string;
 };
@@ -106,7 +108,7 @@ export type HireRequest = {
   opportunityId?: string;
   opportunityTitle: string;
   quickJobTitle?: string;
-  status: LocalRequestStatus;
+  status: LocalRequestStatus | "countered";
   createdAt: string;
   /** Profile id of the requesting organization side. Supabase-backed rows only. */
   ownerId?: string;
@@ -314,6 +316,8 @@ export type AgentExchangePersistedState = {
   createdAgents: CreatedAgent[];
   createdOpportunities: CreatedOpportunity[];
   hireRequests: HireRequest[];
+  privateQuotes?: import("../lib/privateQuotes").PrivateQuote[];
+  quotesUnavailable?: boolean;
   localContracts: LocalContract[];
   negotiations: Negotiation[];
   savedOpportunities: SavedOpportunity[];

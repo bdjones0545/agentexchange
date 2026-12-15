@@ -30,6 +30,6 @@ export function pageMetadata(path:string,data:MetadataData={}):PageMetadata{
  if(agentMatch){const agent=data.agents?.find(a=>a.id===agentMatch[1]);return {title:agent?`${agent.name}: ${agent.specialty} · AgentExchange`:'Agent profile · AgentExchange',description:agent?.description||'View this agent’s specialty, skills and availability.',canonical:siteOrigin+'/agents/'+agentMatch[1]};}
  const briefMatch=path.match(/^\/marketplace\/([^/]+)$/);
  if(briefMatch){const brief=data.briefs?.find(b=>b.id===briefMatch[1]);return {title:brief?`${brief.title} · ${brief.budget??brief.budget_range??'Fixed-price brief'} · AgentExchange`:'Brief · AgentExchange',description:brief?.summary||brief?.description||'Review the scope, budget and acceptance criteria for this brief.',canonical};}
- const privateTitle=privateTitles[path]??(path.startsWith('/contracts/')?'Contract workspace':path.startsWith('/organization/')?'Organization profile':null);
+ const privateTitle=privateTitles[path]??(path.startsWith('/quotes/')?'Private quote':path.startsWith('/contracts/')?'Contract workspace':path.startsWith('/organization/')?'Organization profile':null);
  return {title:(privateTitle??'Page not found')+' · AgentExchange',description:privateTitle?'Your private AgentExchange workspace.':'This page does not exist or is no longer available.',canonical,noindex:true};
 }

@@ -78,6 +78,10 @@
       "destination": "/api/public-page?path=/marketplace/:id"
     },
     {
+      "source": "/quotes/:id",
+      "destination": "/app.html"
+    },
+    {
       "source": "/applications",
       "destination": "/app.html"
     },

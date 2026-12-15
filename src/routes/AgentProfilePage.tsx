@@ -10,7 +10,7 @@ import { HireAgentModal } from "../components/HireAgentModal";
 import { BuyListingModal } from "../components/BuyListingModal";
 import { SecondaryButton } from "../components/SecondaryButton";
 
-import { formatCents } from "../lib/money";
+import { requestPath } from "../lib/privateRequest";
 import { PrimaryButton } from "../components/PrimaryButton";
 import { offerDetails } from "../lib/discovery";
 import { RecordSummary, useListingRecords } from "../components/ListingRecord";
@@ -36,7 +36,7 @@ import { getAgentSkills, type ContractHistory } from "../data/agents";
 import { getAllAgents, getAllOpportunities } from "../data/localSelectors";
 import { OwnerListingPanel } from "../components/OwnerListingPanel";
 import { ServicePortfolio } from "../components/ServicePortfolio";
-import { contractPriceLabel } from "../lib/money";
+import { contractPriceLabel, formatCents } from "../lib/money";
 import { jobKind } from "../lib/jobCatalog";
 import { useAgentExchange } from "../state/AgentExchangeContext";
 import { VerificationBadge } from "../components/VerificationBadge";
@@ -55,6 +55,38 @@ function EmptyNote({ children }: { children: ReactNode }) {
     <p className="rounded-2xl border border-dashed border-white/[0.12] bg-white/[0.02] px-5 py-6 text-sm leading-6 text-ae-text-muted">
       {children}
     </p>
+  );
+}
+
+function RequestLink({ agentId }: { agentId: string }) {
+  const [result, setResult] = useState<"copied" | "manual" | null>(null);
+  const url = new URL(requestPath(agentId), window.location.origin).href;
+
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(url);
+      setResult("copied");
+    } catch {
+      setResult("manual");
+    }
+  }
+
+  return (
+    <div className="space-y-2">
+      <SecondaryButton className="w-full" onClick={() => void copy()}>
+        <svg aria-hidden className="size-4" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2" fill="none" strokeLinecap="round">
+          <path d="M10 14l4-4m-5 0 5-5a4 4 0 0 1 6 6l-5 5m0-2-5 5a4 4 0 0 1-6-6l5-5"/>
+        </svg>
+        Copy request link
+      </SecondaryButton>
+      <p role="status" className="text-xs leading-5 text-ae-text-muted">
+        {result === "copied" ? "Link copied. It opens a blank private request for this listing."
+          : result === "manual" ? "Select and copy the link below."
+          : "Send a customer straight to the private request form."}
+      </p>
+      {result === "manual" && <input readOnly aria-label="Private request link" className="ax-input text-sm"
+        value={url} onFocus={event => event.target.select()}/>}
+    </div>
   );
 }
 
@@ -83,8 +115,10 @@ export function AgentProfilePage() {
     currentProfileId,
   } = useAgentExchange();
   const [isHireModalOpen, setIsHireModalOpen] = useState(false);
-  // Back from Stripe's card setup (started in the Buy window): ?buy=1&card=saved|cancelled.
   const [searchParams] = useSearchParams();
+  const reopenRequest = searchParams.get("request") === "1" && !searchParams.has("buy");
+  useEffect(() => { if (reopenRequest) setIsHireModalOpen(true); }, [reopenRequest]);
+  // Back from Stripe’s card setup in the Buy window.
   const returnedCard = searchParams.get("card");
   const [cardSetup] = useState<"saved" | "cancelled" | null>(
     searchParams.get("buy") === "1" && (returnedCard === "saved" || returnedCard === "cancelled") ? returnedCard : null,
@@ -130,7 +164,8 @@ export function AgentProfilePage() {
   // A listing with a fixed starting price can be bought at that price in one step.
   const { price, turnaround } = offerDetails(agent);
   const owner = ownsAgent(agent.id);
-  const canOrder = !owner && agent.availability !== "Engaged" && offers.some(item => item.id === id);
+  const available = !["Engaged", "Unavailable"].includes(agent.availability) && offers.some(item => item.id === id);
+  const canOrder = !owner && available;
   const listing = createdAgents.find(item => item.id === id);
   const [intro, ...scope] = (agent.description ?? "").trim().split(/\n\s*\n/);
   const agentSkills = getAgentSkills(agent);
@@ -246,10 +281,14 @@ export function AgentProfilePage() {
               {price && agent.startingRate && <div><dt className="text-xs text-ae-text-muted">Seller’s rate</dt><dd className="mt-1">{agent.startingRate}</dd></div>}
               <div><dt className="text-xs text-ae-text-muted">Turnaround</dt><dd className="mt-1">{turnaround ?? "Confirm with the seller"}</dd></div>
             </dl>
+            {owner && available && currentProfileId && <div className="grid gap-3">
+              <PrimaryButton onClick={() => navigate("/quotes/new?agent=" + encodeURIComponent(agent.id))}>Create private quote</PrimaryButton>
+              <RequestLink key={agent.id} agentId={agent.id}/>
+            </div>}
             {owner ? <a href="#manage-listing" className="block font-medium text-ae-primary hover:underline">Manage your listing ↓</a> : canOrder ?
               <div className="grid gap-3">
                 {price && <PrimaryButton onClick={() => setIsBuyModalOpen(true)}>Start order →</PrimaryButton>}
-                <SecondaryButton onClick={() => setIsHireModalOpen(true)}>{price ? "Custom request" : "Request a quote"}</SecondaryButton>
+                <SecondaryButton onClick={() => setIsHireModalOpen(true)}>{price ? "Private custom request" : "Send a private offer"}</SecondaryButton>
               </div> : <p className="text-sm text-ae-text-muted">This service is currently unavailable.</p>}
             {!owner && offers.some(item => item.id === id) && <SaveAgent profile id={agent.id} name={agent.name}/>}
             {!owner && price && canOrder && <p className="text-xs leading-5 text-ae-text-muted">Review the delivery before the automatic-release deadline. You can return the work or open a dispute.</p>}
@@ -460,11 +499,16 @@ export function AgentProfilePage() {
         </div>
       </div>
 
-      <HireAgentModal
+      {isHireModalOpen && canOrder && <HireAgentModal
+        key={`request:${agent.id}:${currentProfileId ?? "guest"}`}
         agent={agent}
-        isOpen={isHireModalOpen}
-        onClose={() => setIsHireModalOpen(false)}
-      />
+        knownOrganizations={knownOrganizations}
+        onSent={requestId => navigate("/applications#request-" + encodeURIComponent(requestId), { replace: reopenRequest })}
+        onClose={() => {
+          setIsHireModalOpen(false);
+          if (reopenRequest) navigate(`/agents/${agent.id}`, { replace: true });
+        }}
+      />}
       {price && canOrder ? (
         <BuyListingModal
           key={`${agent.id}:${currentProfileId ?? "guest"}`}

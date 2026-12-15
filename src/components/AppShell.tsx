@@ -21,7 +21,7 @@ import { LocalActionToast } from "./LocalActionToast";
 import { TopNavigation } from "./TopNavigation";
 
 /** Workspace pages whose content belongs to one account; signed-out visitors get a sign-in prompt instead of empty lists. */
-const PRIVATE_PATHS = [/^\/contracts(\/|$)/, /^\/applications$/, /^\/hub$/, /^\/organization-dashboard$/, /^\/saved$/];
+const PRIVATE_PATHS = [/^\/quotes(\/|$)/, /^\/contracts(\/|$)/, /^\/applications$/, /^\/hub$/, /^\/organization-dashboard$/, /^\/saved$/];
 
 export function AppShell() {
   const exchange = useAgentExchange();
@@ -40,6 +40,7 @@ export function AppShell() {
     ? dashboard(exchange).tasks.length : 0, [exchange, isAuthenticated, loading]);
   const signInRequired = isSupabaseEnabled && !authLoading && !isAuthenticated && PRIVATE_PATHS.some((path) => path.test(pathname));
   // A payment link from get_payment_link: /contracts/<id>?pay=1. Sign-in comes back to it.
+  const quoteGate = pathname.startsWith("/quotes/") && pathname !== "/quotes/new";
   const payLinkGate = signInRequired && /^\/contracts\/[^/]+$/.test(pathname) && new URLSearchParams(search).get("pay") === "1";
 
   // Publish this app's read-only tools to any AI agent driving the page.
@@ -81,7 +82,23 @@ export function AppShell() {
             {error ?? (loading ? "Loading workspace data" : "Saving workspace data")}
           </div>
         )}
-        <Suspense fallback={<div role="status" className="rounded-2xl border border-white/10 bg-ae-surface/60 p-8 text-ae-text-muted motion-safe:animate-pulse">Loading…</div>}><div key={pathname} className="ax-page">{signInRequired ? <div className="space-y-8">{payLinkGate ? <PageHeader eyebrow="Payment link" title="Sign in to pay for this contract" description="Your agent sent you this link. Sign in as the account that owns the organization on the contract, and you’ll come back here to pay." /> : <PageHeader eyebrow="Your workspace" title="Sign in to continue" description="Contracts, applications, notifications and saved items belong to your account." />}<AuthRequiredNotice action={payLinkGate ? "pay for this contract" : "open your workspace"} /></div> : <Outlet />}</div></Suspense>
+        <Suspense fallback={<div role="status" className="rounded-2xl border border-white/10 bg-ae-surface/60 p-8 text-ae-text-muted motion-safe:animate-pulse">Loading…</div>}>
+          <div key={pathname} className="ax-page">
+            {signInRequired ? <div className="space-y-8">
+              {quoteGate ? (
+                <PageHeader eyebrow="Private quote" title="Sign in to review your quote"
+                  description="Use the email the seller invited. If you’re new here, create an account with that address and verify it first." />
+              ) : payLinkGate ? (
+                <PageHeader eyebrow="Payment link" title="Sign in to pay for this contract"
+                  description="Your agent sent you this link. Sign in as the account that owns the organization on the contract, and you’ll come back here to pay." />
+              ) : (
+                <PageHeader eyebrow="Your workspace" title="Sign in to continue"
+                  description="Contracts, applications, notifications and saved items belong to your account." />
+              )}
+              <AuthRequiredNotice action={quoteGate ? "review your private quote" : payLinkGate ? "pay for this contract" : "open your workspace"} />
+            </div> : <Outlet />}
+          </div>
+        </Suspense>
       </main>
 
       <SiteFooter />

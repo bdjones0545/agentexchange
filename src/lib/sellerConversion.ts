@@ -20,6 +20,7 @@ export function sellerConversion(data: Rows, owner: string, listing: string, per
   let requests = 0, accepted = 0, paid = 0, pending = 0, refunded = 0;
   const seen = new Set<string>();
   for (const request of data.hireRequests) {
+    if (request.status === "countered") continue;
     const created = Date.parse(request.createdAt);
     if (!agents.has(request.agentId) || request.ownerId === owner || !request.id || seen.has(request.id) ||
       !Number.isFinite(created) || created < start || created > now ||

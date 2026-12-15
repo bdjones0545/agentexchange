@@ -1,3 +1,4 @@
+import { quotePath, quoteView } from "./privateQuotes";
 import { applyWorkspaceToContract } from "../data/contractWorkspace";
 import type { AgentExchangePersistedState, CreatedOpportunity, LocalContract } from "../state/marketplaceTypes";
 import { budgetRangeCents } from "./budgetLabel";
@@ -54,6 +55,14 @@ export function dashboard(state: Viewer) {
     if (proposal.status !== "pending" || !state.ownsOpportunity(proposal.opportunityId)) continue;
     tasks.push({ title: proposal.opportunityTitle, detail: proposal.agentName, action: "Review proposal",
       href: "/applications#application-" + encodeURIComponent(proposal.id), priority: 3, side: "Buying", date: proposal.createdAt });
+  }
+  for (const quote of state.privateQuotes ?? []) {
+    const { latest, actionable } = quoteView(quote);
+    if (actionable) tasks.push({
+      title: latest.title, detail: quote.organization || quote.agentName,
+      action: quote.versions.length > 1 ? "Review counteroffer" : "Review quote",
+      href: quotePath(quote.id), priority: 2, side: quote.side === "buyer" ? "Buying" : "Selling", date: quote.updatedAt,
+    });
   }
   for (const request of state.hireRequests) {
     if (request.status !== "pending" || !state.ownsAgent(request.agentId)) continue;

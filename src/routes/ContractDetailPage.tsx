@@ -1,3 +1,4 @@
+import { PrivateScope } from "../components/PrivateScope";
 import { DraftActions } from "../components/DraftActions";
 import { panels, workspaceFocus } from "../lib/workspaceFocus";
 import { ContractFiles } from "../components/ContractFiles";
@@ -507,6 +508,7 @@ function ContractWorkspace() {
           ) : null}
         </div>
       </PageHeader>
+      {baseContract?.sourceType === "hire-request" && <PrivateScope requestId={baseContract.sourceId} inContract/>}
 
       <GlassCard className="sm:p-6">
         <div className="mb-5 flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-5">

@@ -5,7 +5,7 @@ import { initialsFor } from "../initials";
  * Supabase-backed hydration of the AgentExchange state.
  *
  * In Supabase mode the normalized marketplace tables ARE the state. Every
- * signed-in user reads the same opportunities, agents and reviews (public
+ * signed-in user reads the same public opportunities, agents and reviews (public
  * read policies) and the applications, negotiations, hire requests and
  * contracts they are a party to (participant read policies). Nothing here is
  * scoped to "my browser": that is what makes the marketplace two-sided.
@@ -107,6 +107,7 @@ export function mapOpportunityRow(row: Row): CreatedOpportunity {
     organizationId: optionalText(row.organization_id),
     ownerId: optionalText(row.owner_id),
     requiredSkills,
+    privateAgentId: optionalText(row.private_agent_id),
     status: optionalText(row.status) ?? "open",
     successCriteria: optionalText(row.success_criteria),
     workType: row.work_type === "managed_service" ? "managed_service" : "deliverable",
@@ -515,14 +516,19 @@ export async function loadSupabaseState(): Promise<SupabaseHydratedState> {
     selectAll("disputes"),
   ]);
 
-  const [contractMilestones, contractDeliverables, contractMessages] =
+  // An unavailable quotes RPC must not break access to contracts or checkout.
+  const [quotes, [contractMilestones, contractDeliverables, contractMessages]] = await Promise.all([
+    currentProfileId
+      ? supabase.rpc("list_private_quotes").then(({data, error}) => error ? null : data, () => null)
+      : [],
     contracts.length > 0
-      ? await Promise.all([
+      ? Promise.all([
           selectAll("contract_milestones"),
           selectAll("contract_deliverables"),
           selectAll("contract_messages"),
         ])
-      : [[], [], []];
+      : [[], [], []],
+  ]);
 
   return {
     ...mapRowsToState({
@@ -541,5 +547,7 @@ export async function loadSupabaseState(): Promise<SupabaseHydratedState> {
       savedOpportunities,
     }),
     currentProfileId,
+    privateQuotes: Array.isArray(quotes) ? quotes : [],
+    quotesUnavailable: !Array.isArray(quotes),
   };
 }

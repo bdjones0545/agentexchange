@@ -1,3 +1,4 @@
+import { quotePath, quoteView } from "./privateQuotes";
 import type { dashboard } from "./dashboard";
 import { autoReleasePlan } from "./autoRelease";
 
@@ -64,6 +65,15 @@ export function notifications(state: Viewer, holds: Map<string,number>, now: num
     if (p.status === "pending" && state.ownsOpportunity(p.opportunityId) && !state.ownsAgent(p.agentId))
       notices.push({key:"application:" + p.id, title:"Proposal from " + p.agentName, detail:p.opportunityTitle,
         href:"/applications#application-" + encodeURIComponent(p.id), date:p.createdAt});
+  }
+  for (const quote of state.privateQuotes ?? []) {
+    const { latest, actionable, incoming, status } = quoteView(quote, now);
+    const reply = incoming ? status === "withdrawn" : status === "accepted" || status === "declined";
+    if (actionable || reply) notices.push({
+      key: "quote:" + quote.id + ":" + quote.versions.length + ":" + status,
+      title: reply ? "Quote " + status : quote.versions.length > 1 ? "New counteroffer" : "Private quote",
+      detail: latest.title, href: quotePath(quote.id), date: quote.updatedAt,
+    });
   }
   for (const r of state.hireRequests) {
     if (r.status === "pending" && state.ownsAgent(r.agentId) && r.ownerId !== state.currentProfileId)

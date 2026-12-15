@@ -17,6 +17,7 @@ const AgentsPage = lazy(() => import("./routes/AgentsPage").then(module => ({def
 const StoresPage = lazy(() => import("./routes/StoresPage").then(module => ({default: module.StoresPage})));
 const StorePage = lazy(() => import("./routes/StorePage").then(module => ({default: module.StorePage})));
 const BuyPage = lazy(() => import("./routes/BuyPage").then(module => ({default: module.BuyPage})));
+const QuotePage = lazy(() => import("./routes/QuotePage"));
 const ApplicationsPage = lazy(() => import("./routes/ApplicationsPage").then(module => ({default: module.ApplicationsPage})));
 const ContractDetailPage = lazy(() => import("./routes/ContractDetailPage").then(module => ({default: module.ContractDetailPage})));
 const RecurringOrdersPage = lazy(() => import("./routes/RecurringOrdersPage").then(module => ({ default: module.RecurringOrdersPage })));
@@ -63,6 +64,7 @@ export function App() {
         <Route element={<StorePage />} path="store/:id" />
         <Route element={<CreateAgentPage />} path="create-agent" />
         <Route element={<AgentProfilePage />} path="agent/:id" />
+        <Route element={<QuotePage />} path="quotes/:id" />
         <Route element={<ApplicationsPage />} path="applications" />
         <Route element={<ContractsPage />} path="contracts" />
         <Route element={<AgencyPage />} path="contracts/agency" />

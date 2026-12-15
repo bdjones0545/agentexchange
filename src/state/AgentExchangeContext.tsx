@@ -48,6 +48,7 @@ import {
   declineHireRequest as declineHireRequestRecord,
   createHireRequest as createHireRequestRecord,
   materializeHireRequestContract,
+  sendPrivateRequest,
 } from "../lib/repositories/hireRequestsRepository";
 import {
   createNegotiation as createNegotiationRecord,
@@ -67,6 +68,8 @@ import { fetchWorkers, notifyWorkers, type WorkerInfo } from "../lib/worker";
 import { announceContractAccepted, announceDeliverableSubmitted, announceHireRequestDeclined } from "../lib/notifications";
 import { authorizePurchaseHold } from "../lib/payments";
 import { mapOpportunityRow } from "../lib/repositories/supabaseStateRepository";
+import type { PrivateRequest } from "../lib/privateRequest";
+import { formatCents } from "../lib/money";
 import { listingPriceCents, purchaseBrief, type PurchasableListing } from "../lib/listingPurchase";
 import { createPurchaseBrief } from "../lib/repositories/purchaseRepository";
 import type {
@@ -120,15 +123,10 @@ export type BuyListingInput = {
   holdTotalCents?: number;
 };
 
-type SubmitHireRequestInput = {
-  agentId: string;
-  agentName: string;
-  opportunityId?: string;
-  opportunityTitle: string;
-  quickJobTitle?: string;
-  /** The organization's offered price in cents. Required in shared mode. */
-  amountCents?: number;
-};
+type SubmitHireRequestInput = { agentId: string; agentName: string; amountCents: number } & (
+  | { opportunityId: string }
+  | Omit<PrivateRequest, "agentId" | "amountCents">
+);
 
 type AgentExchangeContextValue = PersistedState & {
   editContractDraft: (contractId: string, id: string, title: string, notes: string) => Promise<boolean>;
@@ -182,7 +180,7 @@ type AgentExchangeContextValue = PersistedState & {
     body: string,
   ) => Promise<boolean>;
   submitApplication: (input: SubmitApplicationInput) => void;
-  submitHireRequest: (input: SubmitHireRequestInput) => void;
+  submitHireRequest: (input: SubmitHireRequestInput) => Promise<string>;
   /**
    * Buy a fixed-price listing in one step: writes the buyer's purchase brief
    * (closed, so it never shows on the marketplace) and sends the hire request
@@ -1738,73 +1736,62 @@ export function AgentExchangeProvider({ children, initialState }: PropsWithChild
 
   const submitHireRequest = useCallback(
     async (input: SubmitHireRequestInput) => {
-      if (!requireAuthForPersistentWrite("hire agents")) {
-        return;
-      }
-      if (!requireRealRecord(input.agentId, "That agent")) {
-        return;
-      }
-      if (isSupabaseConfigured) {
-        // A shared-mode hire request must name one of the requester's own
-        // opportunities: the contract's organization is derived from it.
-        if (!input.opportunityId) {
-          showToast("Pick one of your posted opportunities to hire against.");
-          return;
-        }
-        if (!requireRealRecord(input.opportunityId, "That opportunity")) {
-          return;
-        }
-        if (!ownsOpportunity(input.opportunityId)) {
-          showToast("You can only hire against an opportunity you posted.");
-          return;
-        }
-        if (!input.amountCents) {
-          showToast("Offer a price for this hire request.");
-          return;
-        }
+      if (!requireAuthForPersistentWrite("hire agents") || !requireRealRecord(input.agentId, "That agent")) {
+        throw new Error("Sign in and reopen the listing to send your request.");
       }
 
-      const draftHireRequest = {
-        id: createId("hire"),
-        createdAt: new Date().toISOString(),
-        status: "pending" as const,
-        ...input,
-        currency: input.amountCents ? "USD" : undefined,
-      };
-      const nextHireRequest = isSupabaseConfigured
-        ? await createHireRequestRecord(draftHireRequest)
-        : draftHireRequest;
-      if (isSupabaseConfigured) {
-        void notifyWorkers({ event: "hire_request", hireRequestId: nextHireRequest.id });
+      let brief: CreatedOpportunity | undefined;
+      let request: HireRequest;
+      let replayed = false;
+      if ("opportunityId" in input) {
+        const posted = state.createdOpportunities.find(item => item.id === input.opportunityId);
+        if (!posted || posted.privateAgentId || posted.status === "closed" || !ownsOpportunity(posted.id)) {
+          throw new Error("Choose an open brief you posted.");
+        }
+        const draft: HireRequest = {
+          ...input, id: createId("hire"), createdAt: new Date().toISOString(), status: "pending",
+          opportunityTitle: posted.title, ownerId: currentProfileId ?? undefined, currency: "USD",
+        };
+        request = isSupabaseConfigured ? await createHireRequestRecord(draft) : draft;
+      } else if (isSupabaseConfigured) {
+        ({ brief, request, replayed } = await sendPrivateRequest(input));
+      } else {
+        const existing = state.createdOpportunities.find(item => item.ownerId === currentProfileId &&
+          item.organization?.toLowerCase() === input.organization.toLowerCase());
+        const createdAt = new Date().toISOString();
+        brief = mapOpportunityRow({
+          id: createId("private"), created_at: createdAt, private_agent_id: input.agentId,
+          owner_id: currentProfileId, organization_id: existing?.organizationId ?? createId("buyer"),
+          organization_name: input.organization, title: "Custom: " + input.title, description: input.scope,
+          category: "Custom", budget_range: formatCents(input.amountCents), status: "closed", work_type: "deliverable",
+        });
+        request = {
+          id: input.requestId, createdAt, status: "pending", ownerId: currentProfileId ?? undefined,
+          agentId: input.agentId, agentName: input.agentName, opportunityId: brief.id,
+          opportunityTitle: "Custom request · " + input.agentName, amountCents: input.amountCents, currency: "USD",
+        };
       }
-      const activity = recordAgentActivity(
-        createAgentActivity(
-          input.agentId,
-          input.agentName,
-          "hire_request_submitted",
-          `${input.agentName} received a hire request for ${input.opportunityTitle}.`,
-        ),
-      );
-
-      setState((current) => ({
+      if (isSupabaseConfigured && !replayed) {
+        void notifyWorkers({ event: "hire_request", hireRequestId: request.id });
+      }
+      // Preserve activity for public posts without publishing any private terms.
+      const activity = !brief ? recordAgentActivity(createAgentActivity(
+        input.agentId, input.agentName, "hire_request_submitted",
+        `${input.agentName} received a hire request for ${request.opportunityTitle}.`,
+      )) : null;
+      setState(current => ({
         ...current,
-        agentActivities: [activity, ...current.agentActivities],
-        hireRequests: [
-          ...current.hireRequests,
-          nextHireRequest,
-        ],
+        agentActivities: activity ? [activity, ...current.agentActivities] : current.agentActivities,
+        createdOpportunities: brief
+          ? [brief, ...current.createdOpportunities.filter(item => item.id !== brief.id)]
+          : current.createdOpportunities,
+        hireRequests: [request, ...current.hireRequests.filter(item => item.id !== request.id)],
       }));
-      showToast("Hire request submitted.");
+      showToast(brief ? "Private request sent." : "Hire request sent.");
       settle();
+      return request.id;
     },
-    [
-      ownsOpportunity,
-      recordAgentActivity,
-      requireAuthForPersistentWrite,
-      requireRealRecord,
-      settle,
-      showToast,
-    ],
+    [currentProfileId, ownsOpportunity, recordAgentActivity, requireAuthForPersistentWrite, requireRealRecord, settle, showToast, state.createdOpportunities],
   );
 
   const buyListing = useCallback(
@@ -2311,6 +2298,8 @@ export function AgentExchangeProvider({ children, initialState }: PropsWithChild
         agent: hireRequest.agentName,
         title: hireRequest.quickJobTitle || hireRequest.opportunityTitle,
         value: opportunity?.budget ?? "Custom scope",
+        amountCents: hireRequest.amountCents,
+        currency: hireRequest.currency,
         status: "Active",
         startDate: formatLocalDate(),
         dueDate: formatLocalDate(CONTRACT_DUE_DAYS),
@@ -2536,6 +2525,7 @@ export function AgentExchangeProvider({ children, initialState }: PropsWithChild
   const value = useMemo<AgentExchangeContextValue>(
     () => ({
       ...state,
+      privateQuotes: currentProfileId ? state.privateQuotes : undefined,
       error,
       loading,
       saving,
@@ -2589,7 +2579,7 @@ export function AgentExchangeProvider({ children, initialState }: PropsWithChild
       sendContractMessage: confirmed(sendContractMessage),
       setDeliverableStatus: confirmed(setDeliverableStatus),
       submitApplication: safe(submitApplication),
-      submitHireRequest: safe(submitHireRequest),
+      submitHireRequest,
       buyListing,
       submitNegotiation: safe(submitNegotiation),
       toggleMilestoneComplete: safe(toggleMilestoneComplete),
