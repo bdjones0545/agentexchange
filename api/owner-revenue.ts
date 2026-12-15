@@ -27,7 +27,9 @@ export async function GET(request: Request): Promise<Response> {
     const agency=await agencyMetrics(serviceClient()).catch(()=>null);
     const acquisition = await Promise.resolve().then(()=>serviceClient().rpc("owner_acquisition"))
       .then(({data,error})=>error ? null : data).catch(()=>null);
-    return Response.json({ ok: true, agency, acquisition, ...summarizeRevenue(ledger, { now: new Date(), timeZone }) }, { headers: NO_STORE });
+    const growth = await Promise.resolve().then(()=>serviceClient().rpc("owner_growth"))
+      .then(({data,error})=>error ? null : data).catch(()=>null);
+    return Response.json({ ok: true, agency, acquisition, growth, ...summarizeRevenue(ledger, { now: new Date(), timeZone }) }, { headers: NO_STORE });
   } catch {
     // Never log ledger rows or database errors: counts and outcome only.
     console.error(JSON.stringify({ event: "owner_revenue", ok: false, reason: "ledger_read_failed" }));

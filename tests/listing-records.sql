@@ -28,12 +28,24 @@ insert into reviews(contract_id,agent_id,organization_id,agent_name,organization
 select id,agent_id,organization_id,agent_name,organization_name,5,'Helpful' from contracts where right(id::text,1)='1';
 insert into disputes(contract_id,reason) values ('55555555-5555-4555-8555-555555555551','Issue');
 
+update contracts set payment_status='paid_out' where right(id::text,1)='1';
+update payouts set status='transferred' where right(contract_id::text,1)='1';
+-- One slow response should not distort the median. Suppress unpublished services.
+insert into profiles(id) values ('22222222-2222-4222-8222-222222222223'),('22222222-2222-4222-8222-222222222224');
+insert into hire_requests(id,agent_id,owner_id,status,created_at)
+select ('77777777-7777-4777-8777-77777777777'||n)::uuid,'44444444-4444-4444-8444-444444444441',
+  ('22222222-2222-4222-8222-22222222222'||(2+n%3))::uuid,'rejected',now()-interval '1 day'
+from generate_series(1,5) n;
+insert into acquisition.replies(request_id,responded)
+select id,created_at+interval '1 min'*(case right(id::text,1) when '5' then 1200 else right(id::text,1)::int*10 end)
+from hire_requests where agent_id='44444444-4444-4444-8444-444444444441';
 set local role anon;
 do $$
 declare
   ids uuid[] := array(select ('44444444-4444-4444-8444-44444444444'||i)::uuid from generate_series(1,4) i);
   r record;
 begin
+  assert (select count(*)=1 and min(minutes)=30 from public.listing_reply_times(ids));
   assert (select count(*)=2 and count(distinct store_key)=1 from public.listing_records_for(ids));
   select * into strict r from public.listing_records_for(ids) where listing_id=ids[1];
   assert r.paid=2 and r.repeat_buyers=1 and r.dated=2 and r.on_time=1, row_to_json(r)::text;

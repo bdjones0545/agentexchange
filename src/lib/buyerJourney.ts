@@ -1,5 +1,5 @@
 import type { AgentExchangePersistedState, CreatedOpportunity } from "../state/marketplaceTypes";
-import { reorderOffer } from "./reorder";
+import { customReorder, reorderOffer } from "./reorder";
 
 export function firstOrderStage(state: AgentExchangePersistedState, buyer: string, briefs: CreatedOpportunity[]) {
   const pending = state.hireRequests.filter(r => r.ownerId === buyer && r.status === "pending")
@@ -17,9 +17,10 @@ export function repeatOrders(state: AgentExchangePersistedState, buyerId: string
     if (contract.paymentStatus !== "captured" && contract.paymentStatus !== "paid_out") return false;
     const work = spaces.get(contract.id)?.deliverables;
     if (!work?.length || !work.every(item => item.status === "approved")) return false;
-    return Boolean(reorderOffer({
+    const context = {
       contract, buyerId, agents: state.createdAgents, requests: state.hireRequests,
       briefs: state.createdOpportunities, hasDispute: blocked.has(contract.id),
-    }));
+    };
+    return Boolean(reorderOffer(context) || customReorder(context));
   }).sort((a,b) => b.startDate.localeCompare(a.startDate) || a.id.localeCompare(b.id));
 }

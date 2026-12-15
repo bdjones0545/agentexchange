@@ -1,3 +1,5 @@
+import { ResumeOrder } from "./ResumeOrder";
+import { SellerAlert } from "./SellerAlert";
 import { recordLanding } from "../lib/acquisition";
 import { WorkspaceProvider } from "../state/WorkspaceContext";
 import { dashboard } from "../lib/dashboard";
@@ -84,6 +86,8 @@ export function AppShell() {
             {error ?? (loading ? "Loading workspace data" : "Saving workspace data")}
           </div>
         )}
+        <SellerAlert/>
+        <ResumeOrder/>
         <Suspense fallback={<div role="status" className="rounded-2xl border border-white/10 bg-ae-surface/60 p-8 text-ae-text-muted motion-safe:animate-pulse">Loading…</div>}>
           <div key={pathname} className="ax-page">
             {signInRequired ? <div className="space-y-8">

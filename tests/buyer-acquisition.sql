@@ -1,5 +1,6 @@
 select act_as_admin();
 \ir ../supabase/migrations/20261215211127_buyer_acquisition.sql
+\ir ../supabase/migrations/20261215214616_buyer_retention.sql
 select act_as_anon();
 select count_market_step('visit',null);
 select count_market_step('sample','33333333-3333-4333-8333-333333333333');
@@ -48,8 +49,13 @@ do $$ begin
   if not (seller_acquisition() @> '{"steps":{},"linkRequests":0,"paidOrders":0}') then raise exception 'Cross-seller access'; end if;
 end $$;
 select act_as_admin();
+\ir buyer-retention.sql
 insert into payments(contract_id,provider_mode,kind,amount_cents,status)
   select contract_id,'live','refund',80000,'refunded' from quote_private.offers where source_request is not null;
 do $$ begin
   if not (owner_acquisition() @> '{"buyers":1,"repeatBuyers":0,"paidOrders":1,"discountCostCents":4000}') then raise exception 'Refund counted'; end if;
+  if not (owner_growth()->'month'->'totals' @> '{"paid":1,"volume":80000}') then raise exception 'Growth refund counted'; end if;
+end $$;
+do $$ begin
+  if (owner_growth()->'month'->'totals') ? 'converted' then raise exception 'Refund still counted as conversion'; end if;
 end $$;

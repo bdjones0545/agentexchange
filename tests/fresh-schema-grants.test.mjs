@@ -1,7 +1,7 @@
 // Local-only PostgreSQL/WASM regression; never reads project URLs or credentials.
 // Runtime: npm ci --prefix tests/grant-runtime --ignore-scripts --no-audit --no-fund.
 // No application dependency, network service or project credential is used.
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 const { PGlite } = await import(process.env.PGLITE_MODULE || new URL('./grant-runtime/node_modules/@electric-sql/pglite/dist/index.js', import.meta.url).href);
@@ -153,6 +153,10 @@ test('forward migration applied twice supplies the same grants and service-only 
   await fresh.exec(migration); await fresh.exec(migration);
   const workspace=readFileSync(new URL('../supabase/migrations/20261213234101_workspace_bookmarks_and_feedback.sql',import.meta.url),'utf8');
   await fresh.exec(workspace); await fresh.exec(workspace);
+  const migrations=new URL('../supabase/migrations/',import.meta.url);
+  const readMigration=suffix=>readFileSync(new URL(readdirSync(migrations).find(file=>file.endsWith('_'+suffix+'.sql')),migrations),'utf8');
+  for (const suffix of ['private_requests','historical_purchase_privacy','private_quotes','buyer_acquisition','buyer_retention','buyer_retention'])
+    await fresh.exec(readMigration(suffix));
   await as('postgres');
   const aclQuery = `select t.tablename,r.role,p.privilege,has_table_privilege(r.role,quote_ident(t.schemaname)||'.'||quote_ident(t.tablename),p.privilege) as allowed
     from pg_tables t cross join (values ('anon'),('authenticated'),('service_role')) r(role)

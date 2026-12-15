@@ -1,3 +1,4 @@
+import { remember, forget, restore } from "../lib/recovery";
 import { countStep } from "../lib/acquisition";
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 
@@ -12,13 +13,15 @@ import { SecondaryButton } from "./SecondaryButton";
 type Props = {
   agent: Agent;
   initialScope?: string;
+  continueDraft?: boolean;
+  repeat?: {title:string; organization:string; offer:string; scope:string};
   resumeScope?: boolean;
   knownOrganizations: string[];
   onClose: () => void;
   onSent: (id: string) => void;
 };
 
-export function HireAgentModal({ agent, initialScope, resumeScope, knownOrganizations, onClose, onSent }: Props) {
+export function HireAgentModal({ agent, initialScope, resumeScope, continueDraft, repeat, knownOrganizations, onClose, onSent }: Props) {
   useEffect(()=>countStep("start",agent.id),[agent.id]);
   const titleId = useId();
   const dialog = useRef<HTMLDialogElement>(null);
@@ -27,10 +30,12 @@ export function HireAgentModal({ agent, initialScope, resumeScope, knownOrganiza
     !item.privateAgentId && item.status !== "closed" && ownsOpportunity(item.id));
   const [existing, setExisting] = useState(false);
   const [opportunityId, setOpportunityId] = useState("");
-  const [organization, setOrganization] = useState(knownOrganizations[0] ?? "");
-  const [title, setTitle] = useState("");
+  const [saved] = useState(()=>continueDraft ? restore(currentProfileId,agent.id,"request") : undefined);
+  const [organization, setOrganization] = useState(repeat?.organization ?? saved?.organization ?? knownOrganizations[0] ?? "");
+  const [title, setTitle] = useState(repeat?.title ?? saved?.title ?? "");
   const draftKey = "ax-private-scope:" + agent.id;
   const [scope, setScope] = useState(() => {
+    if (repeat || saved) return repeat?.scope ?? saved?.note ?? "";
     if (initialScope) return initialScope;
     if (resumeScope && currentProfileId) {
       try {
@@ -45,7 +50,11 @@ export function HireAgentModal({ agent, initialScope, resumeScope, knownOrganiza
       try { sessionStorage.removeItem(draftKey); } catch { /* optional */ }
     }
   }, [resumeScope,currentProfileId,draftKey]);
-  const [offer, setOffer] = useState("");
+  const [offer, setOffer] = useState(repeat?.offer ?? saved?.offer ?? "");
+  const [edited, setEdited] = useState(false);
+  useEffect(()=>{
+    if (edited && !existing) remember(currentProfileId,agent.id,"request",offer ? "offer" : "details",{organization,title,note:scope,offer});
+  },[edited,existing,organization,title,scope,offer,currentProfileId,agent.id]);
   const [postedOffer, setPostedOffer] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -77,8 +86,10 @@ export function HireAgentModal({ agent, initialScope, resumeScope, knownOrganiza
       const id = await submitHireRequest(existing ? { ...target, opportunityId } : {
         ...target, requestId, organization: organization.trim(), title: title.trim(), scope: scope.trim(),
       });
+      if (!existing && currentProfileId) forget(currentProfileId,agent.id);
       onSent(id);
     } catch (caught) {
+      if (!existing) remember(currentProfileId,agent.id,"request","retry",{organization,title,note:scope,offer});
       setError(caught instanceof Error ? caught.message : "Couldn’t send the request. Try again.");
       setBusy(false);
     }
@@ -121,9 +132,10 @@ export function HireAgentModal({ agent, initialScope, resumeScope, knownOrganiza
             }}
             href={"/sign-in?redirect=" + encodeURIComponent(requestPath(agent.id) + (scope ? "&resume=1" : ""))}>Sign in to continue →</a>
         ) : (
-          <form onSubmit={submit} className="mt-3 space-y-3 sm:mt-5 sm:space-y-4">
+          <form onChange={()=>setEdited(true)} onSubmit={submit} className="mt-3 space-y-3 sm:mt-5 sm:space-y-4">
             <fieldset disabled={busy} className="min-w-0 space-y-3 sm:space-y-4">
-              {posted.length > 0 || existing ? (
+              {repeat && <p className="text-sm text-ae-primary">Review the previous scope and price. Delivery timing needs a new agreement.</p>}
+              {!repeat && (posted.length > 0 || existing) ? (
                 <div className="grid grid-cols-2 gap-1 rounded-xl bg-black/25 p-1">
                   {["Private request", "Use posted brief"].map((name, index) => (
                     <button key={name} type="button" aria-pressed={existing === Boolean(index)}
@@ -165,7 +177,12 @@ export function HireAgentModal({ agent, initialScope, resumeScope, knownOrganiza
                 {!existing && <label className={label}>
                   <span>Organization</span>
                   <input className="ax-input block px-2.5 text-base sm:px-4" required minLength={2} maxLength={120} autoComplete="organization"
-                    placeholder="Business name" list={titleId + "-orgs"} value={organization} onChange={event => setOrganization(event.target.value)}/>
+                    placeholder="Business name" list={titleId + "-orgs"} value={organization} onChange={event => {
+                    if (repeat && organization===repeat.organization && event.target.value!==organization) {
+                      setScope(""); setTitle(""); setOffer("");
+                    }
+                    setOrganization(event.target.value);
+                  }}/>
                   <datalist id={titleId + "-orgs"}>{knownOrganizations.map(name => <option key={name} value={name}/>)}</datalist>
                   <span className="block text-xs font-normal text-ae-text-muted">Public business name</span>
                 </label>}

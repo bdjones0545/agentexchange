@@ -12,17 +12,14 @@ type ReorderContext = {
 
 // Only reuse instructions from the authenticated buyer's original listing purchase.
 // A public brief, another contract with a similar name or a weekly renewal is not a purchase.
-export function reorderOffer({ contract, buyerId, agents, requests, briefs, hasDispute }: ReorderContext) {
+function previousOrder({ contract, buyerId, agents, requests, briefs, hasDispute }: ReorderContext) {
   if (!buyerId || contract.status !== "Completed" || contract.sourceType !== "hire-request" ||
       (contract.currency && contract.currency !== "USD") || contract.serviceTerms || hasDispute || contract.paymentStatus === "refunded" ||
       !contract.agentId || !contract.sourceId || !contract.organizationId) return null;
 
   const listing = agents.find(agent => agent.id === contract.agentId);
-  if (!listing || listing.availability === "Engaged" || listing.listed === false || listing.ownerId === buyerId ||
+  if (!listing || ["Engaged","Unavailable"].includes(listing.availability) || listing.listed === false || listing.ownerId === buyerId ||
       (listing.moderationStatus && listing.moderationStatus !== "approved")) return null;
-  const price = listingPriceCents(listing.startingRate);
-  if (!price) return null;
-
   const request = requests.find(item => item.id === contract.sourceId);
   if (!request?.opportunityId || request.agentId !== listing.id || request.ownerId !== buyerId ||
       request.status !== "accepted") return null;
@@ -30,6 +27,26 @@ export function reorderOffer({ contract, buyerId, agents, requests, briefs, hasD
   if (!brief || brief.ownerId !== buyerId || brief.organizationId !== contract.organizationId ||
       brief.status !== "closed" || brief.workType === "managed_service") return null;
 
+  if (brief.privateAgentId && brief.privateAgentId!==listing.id) return null;
+  return { listing, brief, contract };
+}
+
+export function customReorder(context:ReorderContext) {
+  const prior=previousOrder(context);
+  if (!prior) return null;
+  const {listing,brief,contract}=prior;
+  if (brief.privateAgentId!==listing.id || !brief.title.startsWith("Custom: ") ||
+      !contract.amountCents || !["captured","paid_out"].includes(contract.paymentStatus ?? "") ||
+      listing.moderationStatus!=="approved" || !listing.ownerId) return null;
+  return {listing,organization:contract.organization,scope:brief.summary,title:brief.title.slice(8),amount:contract.amountCents};
+}
+
+export function reorderOffer(context:ReorderContext) {
+  const prior=previousOrder(context);
+  if (!prior) return null;
+  const {listing,brief,contract}=prior;
+  const price=listingPriceCents(listing.startingRate);
+  if (!price || brief.title.startsWith("Custom: ")) return null;
   const note = previousPurchaseNote(brief.summary);
   if (note === null) return null;
   return { listing, price, organization: contract.organization, note };

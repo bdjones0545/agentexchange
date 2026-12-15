@@ -1,3 +1,4 @@
+import { channelFor } from "./channels";
 import { isAppUserAgent, refusesTracking } from "./metaPixel";
 import { supabase } from "./supabase";
 
@@ -30,11 +31,32 @@ export function referralFrom(path: string, search: string) {
   return path === "/agents/" + ref || /^\/store\/[a-f0-9]{64}$/.test(path) ? ref : null;
 }
 
+const campaignKey = "ax-source";
+type ChannelStep = Exclude<ActivityStep,"link"> | "card" | "resume" | "details" | "offer" | "retry" | "request";
+
+function currentChannel() {
+  const item = JSON.parse(sessionStorage.getItem(campaignKey) ?? "null");
+  return item?.until>Date.now() && typeof item.code==="string" ? item.code as string : null;
+}
+
+export function trackChannel(action:ChannelStep, requestId?:string) {
+  if (!supabase || !allowed()) return;
+  try {
+    const code = currentChannel();
+    if (!code) return;
+    const key = ["ax-step",new Date().toISOString().slice(0,10),code,action].join(":");
+    if (!requestId && sessionStorage.getItem(key)) return;
+    if (!requestId) sessionStorage.setItem(key,"1");
+    void Promise.resolve(supabase.rpc("market_channel",{code,action,request_id:requestId ?? null})).catch(()=>undefined);
+  } catch { /* Never block a purchase. */ }
+}
+
 // Only fixed event names and public listing IDs. No browser ID or search text.
 // Counts are approximate and must never authorize discounts or payments.
 export function countStep(step: ActivityStep, id?: string) {
   if (!supabase || !allowed() || (step !== "visit" && (!id || !validId.test(id)))) return;
   try {
+    if (step!=="link") trackChannel(step);
     const key = ["ax-metric",new Date().toISOString().slice(0,10),step,step === "link" ? id : ""].join(":");
     if (sessionStorage.getItem(key)) return;
     sessionStorage.setItem(key,"1");
@@ -45,8 +67,14 @@ export function countStep(step: ActivityStep, id?: string) {
 
 export function recordLanding(path: string, search: string) {
   if (!supabase || !allowed() || !/^\/(?:$|(?:agents?|store|stores|buy|services|marketplace)(?:\/|$))/.test(path)) return;
-  countStep("visit");
   const ref = referralFrom(path, search);
+  try {
+    const code = channelFor(path,search,typeof document==="undefined" ? "" : document.referrer,!!ref);
+    if (!currentChannel() || ref || /^(workforcio|partner)-/.test(code)) {
+      sessionStorage.setItem(campaignKey,JSON.stringify({code,until:Date.now()+86400000}));
+    }
+  } catch { /* optional */ }
+  countStep("visit");
   if (ref) {
     countStep("link",ref);
     try { sessionStorage.setItem(refKey,JSON.stringify({ref,until:Date.now()+86400000})); } catch { /* optional */ }
@@ -56,6 +84,7 @@ export function recordLanding(path: string, search: string) {
 export function attributeRequest(requestId: string) {
   if (!supabase || !allowed()) return;
   try {
+    trackChannel("request",requestId);
     const link = JSON.parse(sessionStorage.getItem(refKey) ?? "null");
     if (link && link.until > Date.now() && validId.test(link.ref)) {
       void Promise.resolve(supabase.rpc("attribute_seller_link",{request_id:requestId,referred_by:link.ref}))

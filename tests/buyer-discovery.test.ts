@@ -78,11 +78,12 @@ it("honors tracking preferences, deduplicates tabs and expires seller attributio
   expect(rpc).not.toHaveBeenCalled();
   vi.stubGlobal("navigator",{userAgent:"Browser"});
   land(); land();
-  expect(rpc).toHaveBeenCalledTimes(2);
+  expect(rpc).toHaveBeenCalledTimes(3);
+  expect(rpc).toHaveBeenCalledWith("market_channel",{code:"seller/listing",action:"visit",request_id:null});
   expect(JSON.stringify(rpc.mock.calls)).not.toContain("never-send");
   attributeRequest("first");
   expect(rpc).toHaveBeenCalledWith("attribute_seller_link",{request_id:"first",referred_by:id});
   vi.advanceTimersByTime(86400001);
   attributeRequest("expired");
-  expect(rpc).toHaveBeenCalledTimes(3);
+  expect(rpc).toHaveBeenCalledTimes(5);
 });

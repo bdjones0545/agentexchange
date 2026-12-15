@@ -2,10 +2,11 @@ import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { downloadTextFile } from "../lib/deliverableExport";
 import { PLATFORM_FEE_BPS, quoteContract } from "../../server/pricing";
-import { formatCents } from "../lib/money";
+import { HireAgentModal } from "./HireAgentModal";
+import { centsToDollarsInput, formatCents } from "../lib/money";
 import { reorderCalendar } from "../lib/reorderCalendar";
 import { repeatOrders } from "../lib/buyerJourney";
-import { earlierDelivery, reorderOffer } from "../lib/reorder";
+import { earlierDelivery, reorderOffer, customReorder } from "../lib/reorder";
 import { useAgentExchange } from "../state/AgentExchangeContext";
 import type { LocalContract } from "../state/marketplaceTypes";
 import { BuyListingModal } from "./BuyListingModal";
@@ -16,10 +17,27 @@ export function RunAgain({ contract, hasDispute }: { contract: LocalContract; ha
   const navigate = useNavigate();
   const [client, setClient] = useState<"same" | "new" | null>(null);
   const { createdAgents, createdOpportunities, currentProfileId, hireRequests, localContracts, contractWorkspaces, contractDisputes } = useAgentExchange();
-  const offer = reorderOffer({
-    contract, buyerId: currentProfileId, agents: createdAgents, briefs: createdOpportunities,
-    requests: hireRequests, hasDispute,
-  });
+  const context = {contract, buyerId: currentProfileId, agents: createdAgents, briefs: createdOpportunities,
+    requests: hireRequests, hasDispute};
+  const custom=customReorder(context);
+  if (custom) {
+    const {listing,organization,title,scope,amount}=custom;
+    const pending=hireRequests.find(r=>r.status==="pending" && r.agentId===listing.id && r.ownerId===currentProfileId &&
+      createdOpportunities.some(b=>b.id===r.opportunityId && b.organizationId===contract.organizationId && b.privateAgentId===listing.id));
+    return <section aria-label="Repeat private order" className="flex flex-wrap items-center gap-5 rounded-2xl border border-ae-primary/25 bg-ae-primary/[.05] p-5">
+      <div className="min-w-0 flex-1 basis-64 space-y-2 [overflow-wrap:anywhere]">
+        <p className="text-xs font-semibold uppercase tracking-widest text-ae-primary">Private order · {listing.name}</p>
+        <h3 className="text-lg font-semibold">{title}</h3>
+        <p className="text-sm leading-6 text-ae-text-muted">Your last offer was {formatCents(amount)} before fees. Edit the scope and price before sending a new request.</p>
+      </div>
+      {pending ? <Link className="py-3 text-ae-primary" to={"/applications#request-"+pending.id}>View pending request →</Link>
+        : <PrimaryButton onClick={()=>setClient("same")}>Request again →</PrimaryButton>}
+      {client && !pending && <HireAgentModal agent={listing} knownOrganizations={[organization]}
+        repeat={{title,scope,organization,offer:centsToDollarsInput(amount)}} onClose={()=>setClient(null)}
+        onSent={id=>navigate("/applications#request-"+encodeURIComponent(id))}/>}
+    </section>;
+  }
+  const offer = reorderOffer(context);
   if (!offer) return null;
   const { listing, organization, note, price } = offer;
   const previousPrice = contract.amountCents;

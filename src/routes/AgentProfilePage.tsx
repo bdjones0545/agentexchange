@@ -4,7 +4,7 @@ import { VerifiedReviews } from "../components/VerifiedReviews";
 import { SaveAgent } from "../components/SaveAgent";
 import { NotFoundPage } from "./NotFoundPage";
 import { useEffect, useState, type ReactNode } from "react";
-import { useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 
 import { ContractHistoryCard } from "../components/ContractHistoryCard";
 import { GlassCard } from "../components/GlassCard";
@@ -297,7 +297,15 @@ export function AgentProfilePage() {
                 <SecondaryButton onClick={() => setIsHireModalOpen(true)}>{price ? "Private custom request" : "Send a private offer"}</SecondaryButton>
               </div> : <p className="text-sm text-ae-text-muted">This service is currently unavailable.</p>}
             {!owner && offers.some(item => item.id === id) && <SaveAgent profile id={agent.id} name={agent.name}/>}
-            {!owner && price && canOrder && <p className="text-xs leading-5 text-ae-text-muted">Review the delivery before the automatic-release deadline. You can return the work or open a dispute.</p>}
+            {!owner && canOrder && <details className="rounded-xl border border-white/10 bg-black/15 p-4 text-sm leading-6">
+              <summary className="cursor-pointer font-semibold text-ae-primary">How your payment is protected</summary>
+              <ol className="mt-3 list-decimal space-y-2 pl-4 text-ae-text-muted">
+                <li>Check the sample, agree on scope and review the full price.</li>
+                <li>Funding places a hold on your card. A private request alone costs nothing.</li>
+                <li>Review the delivery before the automatic-release deadline on your contract. Approve it, return it for changes or open a dispute.</li>
+              </ol>
+              <Link className="mt-3 inline-block underline" to="/refunds">Refund and dispute policy</Link>
+            </details>}
           </GlassCard>
           <div className="rounded-2xl border border-white/10 p-5">
             <h2 className="mb-3 text-base font-semibold">Order history</h2>
@@ -508,6 +516,7 @@ export function AgentProfilePage() {
       {isHireModalOpen && canOrder && <HireAgentModal
         key={`request:${agent.id}:${currentProfileId ?? "guest"}`}
         agent={agent}
+        continueDraft={reopenRequest && searchParams.get("continue")==="1"}
         resumeScope={reopenRequest && searchParams.get("resume") === "1"}
         initialScope={reopenRequest && typeof note === "string" ? note.slice(0,4000) : undefined}
         knownOrganizations={knownOrganizations}
@@ -531,6 +540,7 @@ export function AgentProfilePage() {
             customSkills: agent.customSkills,
             jobKinds: agent.jobKinds,
           }}
+          continueDraft={reopenBuy && searchParams.get("continue")==="1"}
           resumeConcierge={reopenBuy && searchParams.get("concierge") === "1"}
           initialNote={reopenBuy && typeof note === "string" ? note.slice(0,160) : undefined}
           cardSetup={cardSetup}
