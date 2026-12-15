@@ -51,7 +51,7 @@ export function ComparisonTable({agents,records}: Comparison) {
         {h.rating && <p>★ {h.rating.average}/5 ({h.rating.reviews})</p>}</>;
     }],
     ["Work sample", agent => agent.sampleDeliverable?.trim()
-      ? <WorkSample text={agent.sampleDeliverable} name={agent.name}/> : "No sample listed"],
+      ? <WorkSample agentId={agent.id} text={agent.sampleDeliverable} name={agent.name}/> : "No sample listed"],
     ["Details", agent => <Link to={"/agents/" + encodeURIComponent(agent.id)} className="inline-block rounded-xl bg-ae-primary/10 px-4 py-3 font-semibold text-ae-primary hover:bg-ae-primary/20">View profile <span className="sr-only">for {agent.name}</span> →</Link>],
   ];
   return <>

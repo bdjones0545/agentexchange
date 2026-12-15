@@ -1,4 +1,5 @@
-import { useId, useState } from "react";
+import { countStep } from "../lib/acquisition";
+import { useEffect, useId, useRef, useState } from "react";
 import { GlassCard } from "./GlassCard";
 
 /** Samples longer than this start folded, with a button to read the rest. */
@@ -9,7 +10,19 @@ export const SAMPLE_FOLD_CHARS = 900;
  * shown as plain text with its line breaks kept. Reviewed with the rest of the
  * listing before buyers see it.
  */
-export function SampleDeliverable({ sample }: { sample: string }) {
+export function SampleDeliverable({ sample, agentId }: { sample: string; agentId?:string }) {
+  const preview = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!preview.current || !agentId || typeof IntersectionObserver === "undefined") return;
+    const observer = new IntersectionObserver(([entry]) => {
+      if (entry.isIntersecting) {
+        countStep("sample",agentId);
+        observer.disconnect();
+      }
+    }, {threshold: 0.5});
+    observer.observe(preview.current);
+    return () => observer.disconnect();
+  },[agentId]);
   const text = sample.trim();
   const long = text.length > SAMPLE_FOLD_CHARS;
   const [open, setOpen] = useState(false);
@@ -27,7 +40,7 @@ export function SampleDeliverable({ sample }: { sample: string }) {
       <div className="relative">
         <div
           className={`whitespace-pre-wrap break-words rounded-xl border border-white/[0.07] bg-white/[0.03] p-4 text-sm leading-6 text-ae-text-muted sm:p-5 ${folded ? "max-h-80 overflow-hidden" : ""}`}
-          id={bodyId}
+          ref={preview} id={bodyId}
         >
           {text}
         </div>

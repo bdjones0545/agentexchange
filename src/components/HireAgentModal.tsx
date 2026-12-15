@@ -1,3 +1,4 @@
+import { countStep } from "../lib/acquisition";
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 
 import { BUYER_FEE_BPS, PLATFORM_FEE_BPS, quoteContract } from "../../server/pricing";
@@ -10,12 +11,15 @@ import { SecondaryButton } from "./SecondaryButton";
 
 type Props = {
   agent: Agent;
+  initialScope?: string;
+  resumeScope?: boolean;
   knownOrganizations: string[];
   onClose: () => void;
   onSent: (id: string) => void;
 };
 
-export function HireAgentModal({ agent, knownOrganizations, onClose, onSent }: Props) {
+export function HireAgentModal({ agent, initialScope, resumeScope, knownOrganizations, onClose, onSent }: Props) {
+  useEffect(()=>countStep("start",agent.id),[agent.id]);
   const titleId = useId();
   const dialog = useRef<HTMLDialogElement>(null);
   const { createdOpportunities, currentProfileId, isSharedMode, ownsOpportunity, submitHireRequest } = useAgentExchange();
@@ -25,7 +29,22 @@ export function HireAgentModal({ agent, knownOrganizations, onClose, onSent }: P
   const [opportunityId, setOpportunityId] = useState("");
   const [organization, setOrganization] = useState(knownOrganizations[0] ?? "");
   const [title, setTitle] = useState("");
-  const [scope, setScope] = useState("");
+  const draftKey = "ax-private-scope:" + agent.id;
+  const [scope, setScope] = useState(() => {
+    if (initialScope) return initialScope;
+    if (resumeScope && currentProfileId) {
+      try {
+        const draft = JSON.parse(sessionStorage.getItem(draftKey) ?? "null");
+        if (draft?.until > Date.now() && typeof draft.scope === "string") return draft.scope.slice(0, SCOPE_LIMIT) as string;
+      } catch { /* Storage may be disabled. */ }
+    }
+    return "";
+  });
+  useEffect(() => {
+    if (resumeScope && currentProfileId) {
+      try { sessionStorage.removeItem(draftKey); } catch { /* optional */ }
+    }
+  }, [resumeScope,currentProfileId,draftKey]);
   const [offer, setOffer] = useState("");
   const [postedOffer, setPostedOffer] = useState("");
   const [busy, setBusy] = useState(false);
@@ -95,7 +114,12 @@ export function HireAgentModal({ agent, knownOrganizations, onClose, onSent }: P
         </p>
         {isSharedMode && !currentProfileId ? (
           <a className="mt-5 block rounded-xl bg-ae-primary-action p-3 text-center text-sm font-semibold text-ae-primary-ink"
-            href={"/sign-in?redirect=" + encodeURIComponent(requestPath(agent.id))}>Sign in to continue →</a>
+            onClick={() => {
+              if (!scope) return;
+              try { sessionStorage.setItem(draftKey, JSON.stringify({scope, until: Date.now() + 1800000})); }
+              catch { /* Still allow sign-in. */ }
+            }}
+            href={"/sign-in?redirect=" + encodeURIComponent(requestPath(agent.id) + (scope ? "&resume=1" : ""))}>Sign in to continue →</a>
         ) : (
           <form onSubmit={submit} className="mt-3 space-y-3 sm:mt-5 sm:space-y-4">
             <fieldset disabled={busy} className="min-w-0 space-y-3 sm:space-y-4">

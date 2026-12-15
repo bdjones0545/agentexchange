@@ -1,3 +1,4 @@
+import { attributeRequest } from "../lib/acquisition";
 import { agencyDemo } from "../lib/repositories/localStateRepository";
 import { initialsFor } from "../lib/initials";
 import {
@@ -1772,6 +1773,7 @@ export function AgentExchangeProvider({ children, initialState }: PropsWithChild
         };
       }
       if (isSupabaseConfigured && !replayed) {
+        attributeRequest(request.id);
         void notifyWorkers({ event: "hire_request", hireRequestId: request.id });
       }
       // Preserve activity for public posts without publishing any private terms.
@@ -1884,6 +1886,7 @@ export function AgentExchangeProvider({ children, initialState }: PropsWithChild
           holdExpiresAt = consent.expiresAt;
         }
         if (isSupabaseConfigured) {
+          attributeRequest(hireRequest.id);
           void notifyWorkers({ event: "hire_request", hireRequestId: hireRequest.id });
         }
         const activity = recordAgentActivity(

@@ -32,6 +32,7 @@ export type RevenueLine = {
 };
 
 export type RevenueReport = {
+  acquisition?: import("./acquisition").Acquisition | null;
   agency?: { active:number; ending:number; attention:number; recurringCents:number } | null;
   currency: string;
   timeZone: string;

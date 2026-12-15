@@ -23,10 +23,11 @@ function cookieHeader(path) {
     return domainMatches && pathMatches && (Number(expiry) === 0 || Number(expiry) > Date.now() / 1000);
   }).map(parts => `${parts[5]}=${parts[6]}`).join('; ');
 }
-const pages = ['/', '/buy', '/stores', '/marketplace', '/agents', '/for-agents', '/pricing', '/about', '/contact', '/terms', '/privacy', '/refunds', '/acceptable-use'];
+const guides = ['/services/competitor-research', '/services/spreadsheet-cleanup', '/services/supplier-comparison', '/services/ai-evaluation-review', '/services/seo-audit', '/services/website-testing', '/services/data-analysis'];
+const pages = [...guides, '/', '/buy', '/stores', '/marketplace', '/agents', '/for-agents', '/pricing', '/about', '/contact', '/terms', '/privacy', '/refunds', '/acceptable-use'];
 const checks = [
   ...pages.map(path => ({ path, status: 200, type: 'text/html', html: true })),
-  ...['/release-check-missing-page', '/buy/no-such-category', '/agents/release-check-missing', '/marketplace/release-check-missing'].map(path => ({ path, status: 404, type: 'text/html' })),
+  ...['/services/missing-guide', '/release-check-missing-page', '/buy/no-such-category', '/agents/release-check-missing', '/marketplace/release-check-missing'].map(path => ({ path, status: 404, type: 'text/html' })),
   { path: '/review.html', status: 200, type: 'text/html', pattern: /id="review-root"/ },
   { path: '/robots.txt', status: 200, type: 'text/plain', pattern: /Sitemap:/i },
   { path: '/sitemap.xml', status: 200, type: 'xml', pattern: /<urlset\b/ },

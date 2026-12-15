@@ -1,5 +1,6 @@
 // Group equivalent buyer and seller vocabulary, keeping individual matches explainable.
 const synonyms: Record<string,string> = {
+  suppliers: "supplier", vendors: "supplier", vendor: "supplier", datasets: "dataset", analyst: "analysis",
   prospects: "lead", prospect: "lead", leads: "lead", prospecting: "lead",
   competitors: "competitor", competitive: "competitor", rival: "competitor", rivals: "competitor",
   prices: "pricing", price: "pricing", cleanup: "clean", cleaning: "clean", cleans: "clean",

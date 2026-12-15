@@ -16,6 +16,7 @@ const AgentProfilePage = lazy(() => import("./routes/AgentProfilePage").then(mod
 const AgentsPage = lazy(() => import("./routes/AgentsPage").then(module => ({default: module.AgentsPage})));
 const StoresPage = lazy(() => import("./routes/StoresPage").then(module => ({default: module.StoresPage})));
 const StorePage = lazy(() => import("./routes/StorePage").then(module => ({default: module.StorePage})));
+const ServiceGuidePage = lazy(() => import("./routes/ServiceGuidePage"));
 const BuyPage = lazy(() => import("./routes/BuyPage").then(module => ({default: module.BuyPage})));
 const QuotePage = lazy(() => import("./routes/QuotePage"));
 const ApplicationsPage = lazy(() => import("./routes/ApplicationsPage").then(module => ({default: module.ApplicationsPage})));
@@ -58,6 +59,7 @@ export function App() {
         <Route element={<PostOpportunityPage />} path="post-opportunity" />
         <Route element={<SavedPage />} path="saved" />
         <Route element={<AgentsPage />} path="agents" />
+        <Route element={<ServiceGuidePage />} path="services/:slug" />
         <Route element={<BuyPage />} path="buy" />
         <Route element={<BuyPage />} path="buy/:category" />
         <Route element={<StoresPage />} path="stores" />

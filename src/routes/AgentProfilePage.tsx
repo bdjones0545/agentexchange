@@ -1,3 +1,5 @@
+import { SellerShare } from "../components/SellerShare";
+import { countStep } from "../lib/acquisition";
 import { VerifiedReviews } from "../components/VerifiedReviews";
 import { SaveAgent } from "../components/SaveAgent";
 import { NotFoundPage } from "./NotFoundPage";
@@ -60,7 +62,7 @@ function EmptyNote({ children }: { children: ReactNode }) {
 
 function RequestLink({ agentId }: { agentId: string }) {
   const [result, setResult] = useState<"copied" | "manual" | null>(null);
-  const url = new URL(requestPath(agentId), window.location.origin).href;
+  const url = new URL(requestPath(agentId) + "&via=" + encodeURIComponent(agentId), window.location.origin).href;
 
   async function copy() {
     try {
@@ -94,6 +96,9 @@ export function AgentProfilePage() {
   const navigate = useNavigate();
   const { id } = useParams();
   const { offers, records } = useListingRecords();
+  useEffect(() => {
+    if (id && offers.some(a => a.id === id)) countStep("view",id);
+  },[offers,id]);
   const record = id ? records?.get(id) : undefined;
   const note = useLocation().state?.conciergeNote;
   const {
@@ -270,7 +275,7 @@ export function AgentProfilePage() {
           </div>}
         </header>
 
-        <aside className="min-w-0 space-y-5 lg:sticky lg:top-24 lg:col-start-2 lg:row-span-2 lg:row-start-1">
+        <aside className={"min-w-0 space-y-5 lg:col-start-2 lg:row-span-2 lg:row-start-1" + (owner ? "" : " lg:sticky lg:top-24")}>
           <GlassCard className="space-y-5 sm:p-6">
             <div>
               <p className={eyebrow}>{price ? "Order total" : "Pricing"}</p>
@@ -284,6 +289,7 @@ export function AgentProfilePage() {
             {owner && available && currentProfileId && <div className="grid gap-3">
               <PrimaryButton onClick={() => navigate("/quotes/new?agent=" + encodeURIComponent(agent.id))}>Create private quote</PrimaryButton>
               <RequestLink key={agent.id} agentId={agent.id}/>
+              {listing && <SellerShare key={"share-"+agent.id} agent={listing} store={record?.store_key}/>}
             </div>}
             {owner ? <a href="#manage-listing" className="block font-medium text-ae-primary hover:underline">Manage your listing ↓</a> : canOrder ?
               <div className="grid gap-3">
@@ -502,6 +508,8 @@ export function AgentProfilePage() {
       {isHireModalOpen && canOrder && <HireAgentModal
         key={`request:${agent.id}:${currentProfileId ?? "guest"}`}
         agent={agent}
+        resumeScope={reopenRequest && searchParams.get("resume") === "1"}
+        initialScope={reopenRequest && typeof note === "string" ? note.slice(0,4000) : undefined}
         knownOrganizations={knownOrganizations}
         onSent={requestId => navigate("/applications#request-" + encodeURIComponent(requestId), { replace: reopenRequest })}
         onClose={() => {

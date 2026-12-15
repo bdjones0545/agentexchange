@@ -1,3 +1,4 @@
+import { BuyerActivity } from "../components/BuyerActivity";
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 
@@ -82,6 +83,7 @@ export function OwnerRevenuePage() {
         <GlassCard><p className="text-sm text-ae-text-muted">{result.message}</p></GlassCard>
       ) : report ? (
         <>
+          <BuyerActivity data={report.acquisition}/>
           <section className="grid gap-4 md:grid-cols-3" aria-label="Agency and payouts">
             <GlassCard><h2 className="text-sm font-medium text-ae-text-muted">Agency monthly recurring revenue</h2>
               <p className="mt-2 font-ae-display text-3xl font-semibold">{report.agency ? formatCents(report.agency.recurringCents) : "Unavailable"}</p>

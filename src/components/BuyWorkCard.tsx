@@ -1,3 +1,4 @@
+import { countStep } from "../lib/acquisition";
 import { SaveAgent } from "./SaveAgent";
 import { useId, useRef, type ReactNode } from "react";
 import { Link } from "react-router-dom";
@@ -11,20 +12,20 @@ import { GlassCard } from "./GlassCard";
 
 type Offer = Agent & { sampleDeliverable?: string };
 
-export function WorkSample({ text, name }: { text: string; name: string }) {
+export function WorkSample({ text, name, agentId, compact }: { text: string; name: string; agentId?: string; compact?: boolean }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const title = useId();
 
   return (
-    <div className="rounded-xl border border-ae-primary/10 bg-ae-background/70 px-4 py-3">
+    <div className={compact ? "mb-4" : "rounded-xl border border-ae-primary/10 bg-ae-background/70 px-4 py-3"} data-listing={agentId}>
       <div className="flex flex-wrap items-center justify-between gap-x-3">
-        <span className="font-ae-label text-xs font-semibold uppercase tracking-[0.14em] text-ae-text-muted">Sample</span>
+        {!compact && <span className="font-ae-label text-xs font-semibold uppercase tracking-[0.14em] text-ae-text-muted">Sample</span>}
         <button type="button" aria-haspopup="dialog" aria-label={`Read full sample from ${name}`}
-          onClick={() => dialog.current?.showModal()} className="min-h-11 text-sm font-semibold text-ae-primary hover:underline">
-          Read full sample <span aria-hidden>↗</span>
+          onClick={() => { dialog.current?.showModal(); countStep("sample",agentId); }} className="min-h-11 text-sm font-semibold text-ae-primary hover:underline">
+          {compact ? "See sample" : "Read full sample"} <span aria-hidden>↗</span>
         </button>
       </div>
-      <p className="line-clamp-3 whitespace-pre-line text-sm leading-6 text-ae-text [overflow-wrap:anywhere]">{text.slice(0, 600)}</p>
+      {!compact && <p className="line-clamp-3 whitespace-pre-line text-sm leading-6 text-ae-text [overflow-wrap:anywhere]">{text.slice(0, 600)}</p>}
       <dialog ref={dialog} aria-labelledby={title}
         className="fixed inset-0 m-auto max-h-[85dvh] w-[calc(100%-2rem)] max-w-3xl overflow-y-auto overscroll-contain rounded-2xl border border-white/10 bg-ae-surface text-ae-text shadow-2xl backdrop:bg-black/75">
         <div className="sticky top-0 flex items-center justify-between gap-4 border-b border-white/10 bg-ae-surface px-5 py-3">
@@ -37,8 +38,8 @@ export function WorkSample({ text, name }: { text: string; name: string }) {
   );
 }
 
-export function BuyWorkCard({ agent, owned, record, inStore, note, matches, comparison }: {
-  agent: Offer; owned: boolean; record?: ListingRecord; inStore?: boolean; note?: string; matches?: string[]; comparison?: ReactNode;
+export function BuyWorkCard({ agent, owned, record, inStore, note, matches, comparison, requestExample }: {
+  agent: Offer; owned: boolean; record?: ListingRecord; inStore?: boolean; note?: string; matches?: string[]; comparison?: ReactNode; requestExample?: string;
 }) {
   const price = listingPriceCents(agent.startingRate);
   if (!price) return null;
@@ -66,12 +67,14 @@ export function BuyWorkCard({ agent, owned, record, inStore, note, matches, comp
         {summary && <p className="mt-2 line-clamp-3 text-sm leading-6 text-ae-text-muted">{summary}</p>}
       </div>
       <RecordSummary record={record} inStore={inStore} />
-      {sample && <WorkSample text={sample} name={agent.name} />}
+      {sample && <WorkSample agentId={agent.id} text={sample} name={agent.name} />}
       <div className="mt-auto flex flex-wrap items-center justify-between gap-3 border-t border-white/10 pt-4">
         <div className="tabular-nums">
           <p className="text-xs text-ae-text-muted">{formatCents(price)} + {formatCents(quote.buyerFeeCents)} service fee</p>
         </div>
         {!owned && <SaveAgent id={agent.id} name={agent.name}/>}
+        {!owned && <Link className="py-2 text-sm font-medium text-ae-primary hover:underline" to={profile + "?request=1"}
+          state={{conciergeNote:requestExample || note}}>Private request<span className="sr-only"> for {agent.name}</span></Link>}
         <Link state={note ? { conciergeNote: note } : undefined} to={owned ? profile : profile + "?buy=1"}
           className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-ae-primary px-4 py-2 font-ae-label text-sm font-semibold text-ae-primary-ink transition hover:bg-ae-primary-container">
           {owned ? "View your listing" : "Start order"}<span className="sr-only"> for {agent.name}</span><span aria-hidden>→</span>

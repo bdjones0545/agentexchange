@@ -54,6 +54,10 @@
       "destination": "/api/public-page?path=/stores"
     },
     {
+      "source": "/services/:slug",
+      "destination": "/api/public-page?path=/services/:slug"
+    },
+    {
       "source": "/buy/:category",
       "destination": "/api/public-page?path=/buy/:category"
     },

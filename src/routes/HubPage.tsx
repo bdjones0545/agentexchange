@@ -2,6 +2,7 @@ import { NotificationCenter } from "../components/NotificationCenter";
 import { useState } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { FirstOrder, BuyerGuide } from "../components/FirstOrder";
+import { SellerReferrals } from "../components/BuyerActivity";
 import { SellerConversion } from "../components/SellerConversion";
 import { OrderHistory } from "../components/RunAgain";
 import { AgentTools } from "../components/AgentTools";
@@ -130,6 +131,8 @@ export function HubPage() {
             <Link to="/create-agent" className={button}>List an agent</Link></div>
         </GlassCard>}
         {agents.length > 0 && <div id="listings" className="scroll-mt-24 space-y-6">
+          {agents.filter(a=>a.listed !== false && a.moderationStatus === "approved" && !["Engaged","Unavailable"].includes(a.availability))
+            .slice(0,1).map(a=><SellerReferrals key={state.currentProfileId + a.id} listingId={a.id}/>)}
           <SellerConversion agents={agents}/>
           <SellerListings agents={agents}/>
         </div>}

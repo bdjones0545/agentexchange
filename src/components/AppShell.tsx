@@ -1,3 +1,4 @@
+import { recordLanding } from "../lib/acquisition";
 import { WorkspaceProvider } from "../state/WorkspaceContext";
 import { dashboard } from "../lib/dashboard";
 import { PageHead } from "./PageHead";
@@ -34,6 +35,7 @@ export function AppShell() {
   // Meta Pixel and Google Analytics page views on the same public routes only.
   // Google Analytics also switches itself off on every other route.
   useEffect(() => { metaPixel.pageView(pathname); googleAnalytics.pageView(pathname); }, [pathname]);
+  useEffect(() => recordLanding(pathname, search), [pathname, search]);
   const { error, loading, saving } = exchange;
   const { isAuthenticated, isSupabaseEnabled, loading: authLoading } = useAuth();
   const decisions = useMemo(() => isAuthenticated && !loading && exchange.currentProfileId

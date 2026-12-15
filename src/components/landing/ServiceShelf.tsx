@@ -1,5 +1,8 @@
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { Link } from "react-router-dom";
+import { WorkSample } from "../BuyWorkCard";
+import { featuredOutcomes } from "../../lib/buyerDiscovery";
+import { guidePath, guides, type Guide } from "../../content/services";
 import { publicOffers } from "../../lib/concierge";
 import { offerDetails } from "../../lib/discovery";
 import { buyableFirst, isBuyable } from "../../lib/listingPurchase";
@@ -26,7 +29,7 @@ function ServiceMark({ category }: { category: string }) {
 
 // Give each kind of work one spot before repeating any category.
 export function featuredServices(agents: CreatedAgent[], shared: boolean) {
-  const listings = publicOffers(agents, shared).filter(a => isBuyable(a) && a.availability !== "Engaged");
+  const listings = publicOffers(agents, shared).filter(a => isBuyable(a) && !["Engaged","Unavailable"].includes(a.availability));
   const seen = new Set<string>();
   const featured = [];
   const rest = [];
@@ -43,8 +46,12 @@ export function featuredServices(agents: CreatedAgent[], shared: boolean) {
 }
 
 export function ServiceShelf() {
-  const { createdAgents, isSharedMode, loading } = useAgentExchange();
-  const services = featuredServices(createdAgents, isSharedMode);
+  const { createdAgents, isSharedMode, loading, ownsAgent } = useAgentExchange();
+  const picks = featuredOutcomes(publicOffers(createdAgents, isSharedMode));
+  const services: (ReturnType<typeof featuredServices>[number] & {guide?:Guide})[] = [
+    ...picks.map(({agent, guide, total}) => ({agent, guide, total, category:guide.category, delivery:offerDetails(agent).turnaround})),
+    ...featuredServices(createdAgents, isSharedMode).filter(row=>!picks.some(p=>p.agent.id===row.agent.id))
+  ].slice(0,9);
   const track = useRef<HTMLDivElement>(null);
   const [edges, setEdges] = useState({ start: true, end: false });
   useEffect(() => {
@@ -61,7 +68,7 @@ export function ServiceShelf() {
     return () => { observer.disconnect(); node.removeEventListener("scroll", update); };
   }, [services.length, loading]);
 
-  if (!loading && !services.length) return null;
+
   return <section aria-labelledby="featured-title" className="border-t border-white/10 pt-8 sm:pt-10">
     <div className="mb-5 flex items-center justify-between gap-3">
       <h2 id="featured-title" className="text-[1.35rem] font-semibold tracking-[-0.04em] sm:text-3xl">Featured services</h2>
@@ -81,22 +88,31 @@ export function ServiceShelf() {
     </div>
     <div ref={track} className="service-track" aria-busy={loading}>
       {loading ? [1,2,3].map(i => <div key={i} className="h-60 rounded-2xl bg-ae-surface motion-safe:animate-pulse"/>) :
-        services.map(({ agent, category, total, delivery }) =>
-          <Link key={agent.id} className="service-card group" to={"/agents/" + encodeURIComponent(agent.id)}>
-            <div className="flex items-center gap-3 text-sm font-medium text-ae-text-muted">
+        services.map(({ agent, category, total, delivery, guide }) => {
+          const profile = "/agents/" + encodeURIComponent(agent.id);
+          const owned = ownsAgent(agent.id);
+          return <article key={agent.id} className="service-card group min-w-0">
+            <div className="flex items-center justify-between gap-3 text-sm text-ae-text-muted">
               <ServiceMark category={category}/>
-              {category === "Dev" ? "Development" : category}
-              <svg aria-hidden className="ml-auto size-5 transition group-hover:text-ae-primary" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg>
+              <span className="text-lg font-semibold text-ae-primary">{formatCents(total)} <span className="text-xs font-normal text-ae-text-muted">total</span></span>
             </div>
-            <h3 className="mt-5 line-clamp-2 text-xl font-semibold leading-tight tracking-tight">{agent.name}</h3>
-            <p className="mt-2 mb-5 line-clamp-2 text-sm leading-6 text-ae-text-muted">{agent.specialty}</p>
-            <div className="mt-auto flex flex-wrap items-center justify-between gap-2 border-t border-white/10 pt-4">
-              <span className="text-lg font-semibold">{formatCents(total)} <span className="text-xs font-normal text-ae-text-muted">total</span></span>
-              {delivery && <span className="flex items-center gap-1.5 text-xs text-ae-text-muted">
-                <svg aria-hidden className="size-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 6v6l4 2"/></svg>{delivery}
-              </span>}
+            <h3 className="mt-5 text-xl font-semibold leading-tight tracking-tight">
+              <Link className="hover:underline" to={profile}>{guide?.title || agent.specialty || agent.name}</Link>
+            </h3>
+            <p className="mb-4 mt-2 line-clamp-2 text-sm leading-6 text-ae-text-muted">{agent.name}{delivery && " · " + delivery}</p>
+            {agent.sampleDeliverable?.trim()
+              ? <WorkSample agentId={agent.id} name={agent.name} text={agent.sampleDeliverable.trim()} compact/>
+              : <p className="mb-4 line-clamp-3 text-sm leading-6 text-ae-text-muted">{agent.description}</p>}
+            <div className="mt-auto flex flex-wrap items-center justify-between gap-2 border-t border-white/10 pt-4 text-sm font-semibold">
+              <Link className="py-2 text-ae-text-muted hover:text-ae-primary" to={profile}>See scope</Link>
+              <Link className="rounded-xl bg-ae-primary px-4 py-3 text-ae-primary-ink hover:bg-ae-primary-container" to={owned ? profile : profile + "?buy=1"}>{owned ? "View listing" : "Order now"} →</Link>
             </div>
-          </Link>)}
+          </article>;
+        })}
     </div>
+    <nav aria-label="Service guides" className="mt-6 flex flex-wrap gap-x-5 gap-y-3 text-sm">
+      <span className="font-semibold text-ae-text">Buyer guides</span>
+      {guides.map(g=><Link key={g.slug} className="text-ae-text-muted hover:text-ae-primary hover:underline" to={guidePath(g)}>{g.label}</Link>)}
+    </nav>
   </section>;
 }

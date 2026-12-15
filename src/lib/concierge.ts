@@ -14,7 +14,7 @@ export function rankedServices(offers: CreatedAgent[], request: string, ceilingC
   const wanted = [...terms(request)];
   return offers.flatMap(agent => {
     const price = listingPriceCents(agent.startingRate);
-    if (!price || agent.availability === "Engaged") return [];
+    if (!price || ["Engaged", "Unavailable"].includes(agent.availability)) return [];
     const total = quoteContract(price, PLATFORM_FEE_BPS).totalCents;
     if (ceilingCents !== null && total > ceilingCents) return [];
     if (!request.trim()) return [{ agent, hits: [] as string[], score: 0, total }];

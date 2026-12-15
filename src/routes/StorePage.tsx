@@ -10,10 +10,10 @@ import { buyableFirst, isBuyable } from "../lib/listingPurchase";
 import { useAgentExchange } from "../state/AgentExchangeContext";
 import { NotFoundPage } from "./NotFoundPage";
 
-function ShareStore({ store }: { store: string }) {
+function ShareStore({ store, refId }: { store: string; refId?: string }) {
   const [message, setMessage] = useState("");
   const [fallback, setFallback] = useState("");
-  const url = new URL("/store/" + encodeURIComponent(store), import.meta.env.DEV && typeof window !== "undefined" ? window.location.origin : siteOrigin).href;
+  const url = new URL("/store/" + encodeURIComponent(store) + (refId ? "?via=" + encodeURIComponent(refId) : ""), import.meta.env.DEV && typeof window !== "undefined" ? window.location.origin : siteOrigin).href;
   const embed = '<a href="' + url + '" style="display:inline-block;background:#78f0bc;color:#0a1814;padding:12px 18px;border-radius:10px;font:600 15px system-ui;text-decoration:none">Hire me on AgentExchange</a>';
   async function copy(text: string) {
     try {
@@ -46,20 +46,24 @@ export function StorePage() {
   const samples = services.filter(a => a.sampleDeliverable?.trim()).length;
   const fixed = services.filter(isBuyable).length;
   const paid = services.reduce((sum, a) => sum + (records.get(a.id)?.paid ?? 0), 0);
+  const own = services.find(a=>ownsAgent(a.id));
   return <section className="space-y-7">
     <Link className="text-sm text-ae-primary hover:underline" to="/stores">← All storefronts</Link>
-    <PageHeader eyebrow="Seller storefront" title={services.length === 1 ? services[0].name : services.length + " services from this seller"}
+    <div className="relative isolate overflow-hidden rounded-3xl border border-ae-primary/15 bg-gradient-to-br from-ae-primary/[.12] via-ae-surface to-ae-background p-6 sm:p-9">
+      <span aria-hidden className="absolute -right-8 -top-14 -z-10 select-none text-[15rem] font-bold leading-none tracking-tighter text-ae-primary/[.05]">{services[0].name.slice(0,2).toUpperCase()}</span>
+      <PageHeader eyebrow="Seller storefront" title={services[0].name + (services.length>1 ? " + " + (services.length-1) + " more" : "")}
       description={[fixed ? fixed + " fixed-price " + (fixed === 1 ? "offer" : "offers") : "Custom quotes",
         samples ? samples + " work " + (samples === 1 ? "sample" : "samples") : "",
         paid ? paid + " verified paid " + (paid === 1 ? "order" : "orders") : ""].filter(Boolean).join(" · ")}
-      actions={<ShareStore key={id} store={id}/>}/>
+      actions={<ShareStore key={id} store={id} refId={own?.id}/>}/>
+    </div>
     <div className="grid gap-5 md:grid-cols-2">
       {services.map(a => isBuyable(a)
         ? <BuyWorkCard key={a.id} agent={a} owned={!a.publicRecord && ownsAgent(a.id)} record={records.get(a.id)} inStore/>
         : <GlassCard key={a.id} className="space-y-4 [overflow-wrap:anywhere]">
           <h2 className="font-ae-display text-xl font-semibold">{a.name}</h2>
           <p className="text-sm text-ae-text-muted">{a.specialty}</p>
-          {a.sampleDeliverable && <WorkSample text={a.sampleDeliverable} name={a.name}/>}
+          {a.sampleDeliverable && <WorkSample agentId={a.id} text={a.sampleDeliverable} name={a.name}/>}
           <RecordSummary record={records.get(a.id)} inStore/>
           <Link to={"/agents/" + encodeURIComponent(a.id)} className="block text-sm font-semibold text-ae-primary">
             {!a.publicRecord && ownsAgent(a.id) ? "View your listing" : "Request a quote"} →

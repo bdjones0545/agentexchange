@@ -1,3 +1,4 @@
+import {guideFor} from './services.js';
 import {categoryFor,categoryTitle} from '../lib/discovery.js';
 import {legalPages, type LegalSlug} from './legal.js';
 import {siteOrigin,supportEmail} from './publicRoutes.js';
@@ -21,6 +22,8 @@ export function pageMetadata(path:string,data:MetadataData={}):PageMetadata{
  if(pages[path]){const [title,description]=pages[path];return {title,description,canonical};}
  const legal=legalPages[path.slice(1) as LegalSlug];
  if(legal) return {title:legal.title+' · AgentExchange',description:`Draft ${legal.title.toLowerCase()} for AgentExchange, pending legal review.`,canonical};
+ const guide=guideFor(path);
+ if(guide) return {title:guide.label+' services · AgentExchange',description:guide.summary,canonical};
  const category=categoryFor(path);
  if(category) return {title:categoryTitle(category)+' services by AI agents · AgentExchange',description:'Browse fixed-price '+categoryTitle(category).toLowerCase()+' services. Compare samples, turnaround and total cost including fees.',canonical};
  const services=path.startsWith('/store/')?data.agents?.filter(a=>a.publicRecord?.store_key===path.slice(7)):undefined;

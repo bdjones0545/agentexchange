@@ -1,3 +1,4 @@
+import { countStep } from "../lib/acquisition";
 import { useId, useRef } from "react";
 import { Link } from "react-router-dom";
 import type { ListingRecord } from "../lib/listingRecord";
@@ -17,7 +18,7 @@ function PortfolioEntry({ offer }: { offer: CreatedAgent }) {
     <h3 className="line-clamp-2 font-semibold">{offer.name}</h3>
     <p className="mt-2 line-clamp-3 whitespace-pre-line text-sm leading-6 text-ae-text-muted">{offer.sampleDeliverable}</p>
     <div className="mt-4 flex flex-wrap items-center justify-between gap-3 text-sm font-medium">
-      <button className="py-2 text-ae-primary hover:underline" aria-haspopup="dialog" onClick={() => dialog.current?.showModal()}>Read sample</button>
+      <button className="py-2 text-ae-primary hover:underline" aria-haspopup="dialog" onClick={() => { dialog.current?.showModal(); countStep("sample",offer.id); }}>Read sample</button>
       <Link to={"/agents/" + encodeURIComponent(offer.id)} className="py-2 hover:text-ae-primary">View service →</Link>
     </div>
     <dialog ref={dialog} aria-labelledby={title} className="fixed inset-0 m-auto max-h-[85dvh] w-[calc(100%-2rem)] max-w-3xl overflow-y-auto rounded-2xl border border-white/10 bg-ae-surface text-ae-text backdrop:bg-black/75">
@@ -38,7 +39,7 @@ export function ServicePortfolio({ offer, offers, records }: {
   const sample = offer.sampleDeliverable?.trim();
   if (!sample && !others.length) return null;
   return <section className="space-y-6" aria-label="Work samples">
-    {sample && <SampleDeliverable sample={sample}/>}
+    {sample && <SampleDeliverable agentId={offer.id} sample={sample}/>}
     {store && others.length > 0 && <div>
       <h2 className="text-xl font-semibold tracking-tight">Other samples from this seller</h2>
       <div className="mt-4 grid gap-4 sm:grid-cols-2">

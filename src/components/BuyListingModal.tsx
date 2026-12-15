@@ -1,3 +1,4 @@
+import { countStep } from "../lib/acquisition";
 import { useEffect, useId, useState, type FormEvent } from "react";
 
 import { PURCHASE_NOTE_MAX, listingPriceCents, type PurchasableListing } from "../lib/listingPurchase";
@@ -57,6 +58,7 @@ const cardName = (card: SavedCard) =>
 export function BuyListingModal({ listing, isOpen, onClose, onBought, knownOrganizations = [], initialNote, resumeConcierge, repeatDraft, scheduled, cardSetup = null }: BuyListingModalProps) {
   const titleId = useId();
   const { buyListing, currentProfileId, isSharedMode } = useAgentExchange();
+  useEffect(()=>{ if (isOpen) countStep("start",listing.id); },[isOpen,listing.id]);
   const storageKey = !scheduled && currentProfileId ? draftKey(listing.id, currentProfileId) : null;
   const [draft] = useState(() => repeatDraft ?? (cardSetup && storageKey ? readDraft(storageKey) : {}));
   const [organization, setOrganization] = useState(draft.organization ?? knownOrganizations[0] ?? "");

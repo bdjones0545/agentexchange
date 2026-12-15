@@ -252,7 +252,7 @@ button:not(:disabled), summary { cursor: pointer; }
 
 body:has(dialog[open]) { overflow: hidden; }
 @media (max-width: 380px) {
-  .exchange-search > svg { display: none; }
+  .exchange-search svg { display: none; }
   .exchange-search input::placeholder { font-size: 14px; }
 }
 @media (min-width: 820px) and (max-width: 930px) {

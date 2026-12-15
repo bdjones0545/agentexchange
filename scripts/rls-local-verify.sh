@@ -520,6 +520,8 @@ echo "  PASS  Historical purchases, orphan protection, reopened posts and old cl
 
 psql -d "$DB" -v ON_ERROR_STOP=1 -q -f tests/private-quotes.sql >/dev/null
 echo "  PASS  Private quotes and counteroffers"
+psql -d "$DB" -v ON_ERROR_STOP=1 -q -f tests/buyer-acquisition.sql >/dev/null
+echo "  PASS  Owner and seller acquisition, verified purchases, referrals and refunds"
 
 echo
 if [ "$FAILED" -ne 0 ]; then echo "RLS LOCAL VERIFY: FAILED"; exit 1; fi

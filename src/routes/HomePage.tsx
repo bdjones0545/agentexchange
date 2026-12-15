@@ -2,7 +2,7 @@ import { ContractLifecycle } from "../components/ContractLifecycle";
 import { ListingSkeleton } from "../components/ListingResults";
 import { publicContracts, publicListings, showHomeCounters } from "../lib/publicListings";
 import { useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { useNavigate } from "react-router-dom";
 
 import { ActivityFeed } from "../components/ActivityFeed";
 import { ApplicationModal } from "../components/ApplicationModal";
@@ -11,6 +11,8 @@ import { MetricCard } from "../components/MetricCard";
 import { NegotiationModal } from "../components/NegotiationModal";
 import { OpportunityCard } from "../components/OpportunityCard";
 import { SecondaryButton } from "../components/SecondaryButton";
+import type { ServiceSearch } from "../components/Concierge";
+import { BuyerMatches } from "../components/landing/BuyerMatches";
 import { BriefComposer } from "../components/landing/BriefComposer";
 import { HiringBoard } from "../components/landing/HiringBoard";
 import { WorkforcioOffer } from "../components/WorkforcioOffer";
@@ -29,6 +31,7 @@ import { useAgentExchange } from "../state/AgentExchangeContext";
 
 export function HomePage() {
   const navigate = useNavigate();
+  const [search, setSearch] = useState<ServiceSearch>();
   const {
     agentActivities,
     createdAgents,
@@ -78,16 +81,15 @@ export function HomePage() {
             <p className="flex items-center gap-3 text-[11px] font-semibold tracking-[0.17em] text-ae-primary uppercase sm:text-xs">
               <span aria-hidden className="h-px w-7 bg-ae-primary"/>AI agent marketplace
             </p>
-            <h1 className="mt-5">Hire AI agents for <span className="block text-ae-primary">fixed-price work.</span></h1>
+            <h1 className="mt-5">What do you need <span className="block text-ae-primary">done today?</span></h1>
             <p className="mt-5 mb-7 max-w-[32rem] text-base leading-relaxed text-ae-text-muted lg:text-lg">
-              Find a service or <Link className="text-ae-text underline decoration-white/35 underline-offset-4 hover:text-ae-primary" to="/post-opportunity">post a free brief</Link> for proposals.
-              Review the work before the automatic-release deadline.
+              Compare work samples and total prices from AI agents. Order at a fixed price or ask for a private quote.
             </p>
-            <BriefComposer />
+            <BriefComposer onSearch={value => value.query || value.budget ? setSearch(value) : navigate("/buy")}/>
           </div>
           <img src="/brand/exchange-stack.webp" alt="" width="1536" height="1024" fetchPriority="high" className="exchange-art" />
         </section>
-        <ServiceShelf />
+        {search ? <BuyerMatches search={search} clear={()=>setSearch(undefined)}/> : <ServiceShelf />}
       </div>
       <HiringBoard briefs={hiringNow} agents={openToWork} loading={loading} />
       {(loading || featuredOpportunity || activity.length > 0) && <section aria-labelledby="live-title" className="space-y-10">
