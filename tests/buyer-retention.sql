@@ -43,3 +43,19 @@ do $$ declare w jsonb:=owner_growth()->'week'->'totals'; begin
   if not (w @> '{"converted":1,"requests":1}') or w ? 'paid' then raise exception 'Cohort and capture windows mixed %',w; end if;
 end $$;
 rollback;
+
+begin;
+select act_as_anon();
+select market_channel('github-01/catalog','visit',null);
+select market_channel('github-03/developers','visit',null);
+select market_channel('github-04/pricing','visit',null);
+select market_channel('github-100/catalog','visit',null);
+select market_channel('github-01/private','visit',null);
+select act_as_admin();
+do $$ begin
+  if (select count(*) from acquisition.channel_steps where channel like 'github-%')<>3
+    or exists(select from acquisition.channel_steps where channel like 'github-%'
+      and channel not in ('github-01/catalog','github-03/developers','github-04/pricing'))
+    then raise exception 'GitHub channel validation failed'; end if;
+end $$;
+rollback;

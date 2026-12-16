@@ -1,4 +1,4 @@
-import { channelFor } from "./channels";
+import { channelFor, shouldReplaceChannel } from "./channels";
 import { isAppUserAgent, refusesTracking } from "./metaPixel";
 import { supabase } from "./supabase";
 
@@ -66,11 +66,11 @@ export function countStep(step: ActivityStep, id?: string) {
 }
 
 export function recordLanding(path: string, search: string) {
-  if (!supabase || !allowed() || !/^\/(?:$|(?:agents?|store|stores|buy|services|marketplace)(?:\/|$))/.test(path)) return;
+  if (!supabase || !allowed() || !/^\/(?:$|(?:agents?|store|stores|buy|services|marketplace|for-agents|pricing)(?:\/|$))/.test(path)) return;
   const ref = referralFrom(path, search);
   try {
     const code = channelFor(path,search,typeof document==="undefined" ? "" : document.referrer,!!ref);
-    if (!currentChannel() || ref || /^(workforcio|partner)-/.test(code)) {
+    if (!currentChannel() || ref || shouldReplaceChannel(code)) {
       sessionStorage.setItem(campaignKey,JSON.stringify({code,until:Date.now()+86400000}));
     }
   } catch { /* optional */ }
