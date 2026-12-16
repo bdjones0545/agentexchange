@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { campaignUrl, channelFor, channelLabel } from "../src/lib/channels";
+import { campaignUrl, channelFor, channelLabel, shouldReplaceChannel } from "../src/lib/channels";
 import { conversion, nextExperiment, rankedChannels, weeklyBrief } from "../src/lib/growth";
 import { progress, forget, remember, restore } from "../src/lib/recovery";
 import { replyTime } from "../src/components/ListingRecord";
@@ -81,4 +81,17 @@ it("repeats only the buyer's final accepted private scope and offer",()=>{
     {contract:{...contract,paymentStatus:"refunded" as const}},{requests:[{...request,ownerId:"other"}]}]){
     expect(customReorder({...context,...changes})).toBeNull();
   }
+});
+
+it("distinguishes tagged and untagged GitHub traffic without retaining paths",()=>{
+  const url = new URL(campaignUrl("github",1,"/buy"));
+  expect(channelFor("/buy",url.search,"",false)).toBe("github-01/catalog");
+  expect(channelFor("/pricing",url.search,"",false)).toBe("github-01/pricing");
+  expect(channelFor("/for-agents",url.search,"",false)).toBe("github-01/developers");
+  expect(channelFor("/","","https://github.com/private/repo",false)).toBe("github-00/home");
+  expect(channelFor("/","","https://fakegithub.com/private",false)).toBe("referral/home");
+  expect(channelFor("/","?utm_source=github&utm_campaign=private","",false)).toBe("direct/home");
+  expect(shouldReplaceChannel("github-00/listing")).toBe(false);
+  expect(shouldReplaceChannel("github-01/catalog")).toBe(true);
+  expect(channelLabel("github-02/catalog")).toBe("GitHub #02 · catalog");
 });

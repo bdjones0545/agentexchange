@@ -1,6 +1,7 @@
 select act_as_admin();
 \ir ../supabase/migrations/20261215211127_buyer_acquisition.sql
 \ir ../supabase/migrations/20261215214616_buyer_retention.sql
+\ir ../supabase/migrations/20261216185000_github_channels.sql
 select act_as_anon();
 select count_market_step('visit',null);
 select count_market_step('sample','33333333-3333-4333-8333-333333333333');

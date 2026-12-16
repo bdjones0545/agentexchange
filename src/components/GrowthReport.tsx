@@ -18,15 +18,15 @@ function Copy({text,label}:{text:string; label:string}) {
 }
 
 function CampaignBuilder() {
-  const [source,setSource]=useState<"partner"|"workforcio">("workforcio");
+  const [source,setSource]=useState<"partner"|"workforcio"|"github">("workforcio");
   const [number,setNumber]=useState("1");
   const [path,setPath]=useState("/services/competitor-research");
   const url=campaignUrl(source,Number(number),path);
   return <details className="border-t border-white/10 pt-5">
     <summary className="cursor-pointer font-semibold text-ae-primary">Create a campaign link</summary>
     <div className="mt-4 grid gap-4 text-sm sm:grid-cols-[1fr_.7fr_1.5fr]">
-      <label>Source<select className="ax-input mt-1 w-full" value={source} onChange={e=>setSource(e.target.value==="partner"?"partner":"workforcio")}>
-        <option value="workforcio">Workforcio</option><option value="partner">Partner</option>
+      <label>Source<select className="ax-input mt-1 w-full" value={source} onChange={e=>setSource(e.target.value==="github"?"github":e.target.value==="partner"?"partner":"workforcio")}>
+        <option value="workforcio">Workforcio</option><option value="partner">Partner</option><option value="github">GitHub</option>
       </select></label>
       <label>Campaign number<input type="number" min="1" max="99" className="ax-input mt-1 w-full" value={number} onChange={e=>setNumber(e.target.value)}/></label>
       <label>Destination<select className="ax-input mt-1 w-full" value={path} onChange={e=>setPath(e.target.value)}>
