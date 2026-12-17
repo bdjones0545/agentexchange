@@ -74,9 +74,9 @@ export async function fetchOwnerRevenue(timeZone: string): Promise<RevenueResult
 /** One status a person can read, from the payout and the contract's payment state. */
 export function revenueStatusLabel(line: Pick<RevenueLine, "payoutStatus" | "paymentStatus" | "refundedCents">): string {
   if (line.paymentStatus === "refunded") return "Refunded";
-  if (line.payoutStatus === "reversed") return "Transfer reversed";
+  if (line.payoutStatus === "reversed") return "Adjusted for refund or dispute";
   if (line.refundedCents > 0) return "Partly refunded";
-  if (line.payoutStatus === "transferred" || line.payoutStatus === "paid") return "Paid to operator";
+  if (line.payoutStatus === "transferred" || line.payoutStatus === "paid") return "Sent to Stripe";
   if (line.payoutStatus === "pending") return "Operator payout pending";
   return line.payoutStatus;
 }

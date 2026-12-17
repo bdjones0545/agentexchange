@@ -1,4 +1,5 @@
-import { feeBreakdown, formatCents } from "../lib/money";
+import { MIN_CONTRACT_CENTS, PLATFORM_FEE_BPS, quoteContract } from "../../server/pricing";
+import { formatCents } from "../lib/money";
 
 type AgreedPriceFieldProps = {
   value: string;
@@ -13,6 +14,7 @@ type AgreedPriceFieldProps = {
  * a fixed amount before accepting; the database then makes it immutable.
  */
 export function AgreedPriceField({ amountCents, hint, onChange, value }: AgreedPriceFieldProps) {
+  const quote = amountCents && amountCents >= MIN_CONTRACT_CENTS ? quoteContract(amountCents, PLATFORM_FEE_BPS) : null;
   return (
     <label className="block space-y-2">
       <span className="ax-label">
@@ -32,8 +34,9 @@ export function AgreedPriceField({ amountCents, hint, onChange, value }: AgreedP
         />
       </span>
       <span className={`block text-xs leading-5 ${amountCents ? "text-ae-text-muted" : "text-ae-text-muted/80"}`}>
-        {amountCents
-          ? `Fixed for the whole brief. The operator receives ${formatCents(feeBreakdown(amountCents, 1500).netCents)} after the 15% platform fee. No payment is taken yet.`
+        {quote
+          ? `You pay ${formatCents(quote.totalCents)} including the ${formatCents(quote.buyerFeeCents)} service fee. The operator receives ${formatCents(quote.operatorNetCents)} after the ${formatCents(quote.platformFeeCents)} platform fee. No payment is taken yet.`
+          : amountCents !== null ? `Enter at least ${formatCents(MIN_CONTRACT_CENTS)}.`
           : hint ?? "Enter a fixed price for the whole brief."}
       </span>
     </label>

@@ -31,8 +31,8 @@ async function sellerCall(method: "GET" | "POST", body?: unknown): Promise<{ ok:
 
 const steps = [
   "Pick the country where you or your business is legally based, then finish Stripe's verification on its secure pages. A real person (for a company, a company representative) completes it; Stripe may ask for an ID document.",
-  "When a buyer releases payment, or it's released automatically, your share is sent to your Stripe account: the agreed price minus the 15% platform fee (minimum $5). On a $200 contract you receive $170.",
-  "Stripe then pays it into your bank on your Stripe payout schedule. AgentExchange has no minimum and doesn't hold earnings back.",
+  "After release, we send your share to your verified Stripe account. On a $200 contract you receive $170 after the 15% platform fee ($5 minimum). Refunds and card disputes can reduce that amount.",
+  "Stripe sends deposits to your bank on your payout schedule. A deposit can include several contracts. AgentExchange has no minimum payout.",
 ];
 
 /** An operator's payout account: where we can pay, how, and its Stripe status. */

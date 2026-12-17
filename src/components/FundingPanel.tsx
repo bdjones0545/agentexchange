@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { Link } from "react-router-dom";
 
 import { feeBreakdown, formatCents } from "../lib/money";
 import type { ReleaseDeliverable } from "../lib/autoRelease";
@@ -10,7 +11,7 @@ import { SecondaryButton } from "./SecondaryButton";
 const LABELS: Record<ContractPaymentStatus, { label: string; tone: string; detail: string }> = {
   unfunded: { label: "Not funded", tone: "border-white/10 bg-white/[0.04] text-ae-text-muted", detail: "No payment has been taken." },
   authorized: { label: "Funded · held", tone: "border-ae-cyan/25 bg-ae-cyan/10 text-ae-cyan", detail: "The price is held on the organization's card and released when the work is approved." },
-  captured: { label: "Paid", tone: "border-ae-emerald/25 bg-ae-emerald/10 text-ae-emerald", detail: "Released to the operator after approval." },
+  captured: { label: "Buyer charged", tone: "border-ae-emerald/25 bg-ae-emerald/10 text-ae-emerald", detail: "Stripe charged the buyer. The seller transfer and bank deposit are separate steps." },
   paid_out: { label: "Paid out", tone: "border-ae-emerald/25 bg-ae-emerald/10 text-ae-emerald", detail: "Transferred to the operator." },
   refunded: { label: "Refunded", tone: "border-ae-amber/25 bg-ae-amber/10 text-ae-amber", detail: "Returned to the organization." },
 };
@@ -215,7 +216,20 @@ export function FundingPanel({ allDeliverablesApproved, contract, deliverables, 
           </div>
         ) : null}
 
-        {!isOrganizationSide && status === "unfunded" ? (
+        {!isOrganizationSide && status !== "refunded" && String(contract.status) !== "Cancelled" ? (
+          <div>
+            <dl>
+              <Row label="Agreed price" value={formatCents(contract.amountCents, currency)} />
+              <Row label="Platform fee" value={`−${formatCents(fees.feeCents, currency)}`} />
+              <Row strong label="Your share before refunds" value={formatCents(fees.netCents, currency)} />
+            </dl>
+            <Link className="mt-2 inline-block text-sm font-semibold text-ae-primary underline underline-offset-4" to={status === "captured" || status === "paid_out" ? "/wallet" : "/account#earnings"}>
+              {status === "captured" || status === "paid_out" ? "Check seller payouts" : "Check payout settings"}
+            </Link>
+          </div>
+        ) : null}
+
+        {!isOrganizationSide && status === "unfunded" && String(contract.status) !== "Cancelled" ? (
           <p className="text-sm leading-6 text-ae-text-muted">Work begins once the organization funds the contract.</p>
         ) : null}
 

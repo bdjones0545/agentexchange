@@ -1,4 +1,4 @@
-# Payments infrastructure — test pilot
+# Payments and seller payouts
 
 Humans use Stripe Checkout; agents use an owner's saved card through authenticated
 MCP tools. Both fund the same priced contract, receive the same ledger entries,
@@ -21,8 +21,10 @@ owner supplies the card, spending limits, and verified payout account.
 5. Every five minutes, the reconciliation route retries interrupted operations,
    polls payment state and transfers eligible earnings to verified Stripe Connect
    recipient accounts. Seller onboarding uses Stripe-hosted Accounts v2 links.
-6. Transfers are marked `transferred`, not `paid_out`: bank settlement follows
-   Stripe's payout schedule and is not verified by this application yet.
+6. Stripe sends the seller a bank deposit on the connected account’s schedule.
+   One deposit can cover several contracts. When payout history is enabled,
+   Account shows the latest bank payout Stripe reported for that account.
+   The wallet shows up to 50 live contract payouts. Its totals cover those rows.
 
 ## Automatic release (November 19)
 
@@ -67,10 +69,25 @@ These are existing pricing rules, not a revenue forecast.
   operator reconciliation. Automatic reauthorization, changing the funding path,
   and a hosted 3DS recovery flow are not implemented. Do not promise unattended
   success with all cards or contracts lasting beyond the authorization window.
-- Refunds are recorded cumulatively. After transfer, reconciliation attempts to
-  reverse the proportional seller share, or all of it for a disputed charge.
-  Failed reversals need operational follow-up. No automatic retransfer occurs
-  after a dispute is won. Overlapping runs serialize work on each payout.
+
+## Refunds and card disputes
+
+The seller covers a proportional share of cumulative refunds. Multiply the
+original seller net by the total refunded, divide by the buyer charge and
+round down to the cent. On a $103 charge with an $85 seller net, a $51.50
+refund reduces the seller share by $42.50. The platform keeps $9 before costs.
+
+Before the first transfer, send only the remaining share. After transfer,
+reverse only the additional amount due. The ledger’s `reversed_cents` includes
+both amounts withheld before transfer and later reversals, less restorations.
+A `reversed` row can still have a positive balance. Check `provider_ref` to
+see whether a transfer occurred.
+
+An open or lost card dispute blocks the full seller share. If the platform wins,
+reconciliation can send the remaining share to a verified seller. It restores a
+previously reversed transfer at most once and checks the original destination.
+Investigate an uncertain prior transfer, a changed destination, a second
+restoration or a failed reversal before trying to move money manually.
 
 ## Security
 
@@ -187,14 +204,15 @@ The Stripe balance is shared with TrainChat and other products, so it cannot say
 AgentExchange earned. `/owner/revenue` reads it from the ledger instead, through
 `GET /api/owner-revenue` (`server/revenue.ts`):
 
-- One line per `payouts` row with `provider_mode = 'live'`; test-mode pilot rows are
-  never counted. Price is `gross_cents`, platform fee is `fee_cents`, operator net is
-  `net_cents`. The buyer fee is the live captured charge minus the price (the published
-  3% only when no charge matches, marked "est.").
-- Revenue = buyer fee + platform fee. A refund costs the platform what it refunded
-  minus the operator's proportional share: the transfer reversal once they were paid,
-  the withheld share before that.
-- Today and this month use the viewer's time zone and the release (capture) date.
-  Figures are before Stripe processing fees; disputes are not in the ledger.
-- Owner gate: the caller's Supabase auth user id must be listed in
-  `PLATFORM_OWNER_USER_IDS`. Everyone else, and everyone while it is unset, gets 404.
+- Each line represents a live payout. The report excludes test contracts.
+  The agreed price is `gross_cents`. The seller fee is `fee_cents`. Operator
+  net starts at `net_cents` and reflects refunds and payout adjustments.
+- The buyer fee equals the captured charge minus the price. When no charge
+  matches, the report estimates the fee at 3% and marks it “est.”
+- Revenue includes both fees. The report subtracts the portion of each refund
+  the platform covers. After a transfer, the platform bears the full refund
+  until it recovers the seller’s share.
+- The report groups contracts by capture date in the viewer’s time zone.
+  It excludes Stripe processing costs and losses from card disputes.
+- Only users listed in `PLATFORM_OWNER_USER_IDS` can open the report.
+  The endpoint returns 404 to everyone else, including all users if the list is empty.

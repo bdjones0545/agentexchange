@@ -89,7 +89,7 @@ export async function listMyPayouts(profileId: string): Promise<PayoutRow[]> {
   const db = client();
   const { data, error } = await db.from("payouts")
     .select("id,contract_id,gross_cents,fee_cents,net_cents,reversed_cents,currency,status,transferred_at,created_at")
-    .eq("operator_profile_id", profileId).order("created_at", { ascending: false }).limit(50);
+    .eq("operator_profile_id", profileId).eq("provider_mode", "live").order("created_at", { ascending: false }).limit(50);
   if (error) throw new Error(error.message);
   const rows = (data ?? []) as Record<string, unknown>[];
   const ids = [...new Set(rows.map((r) => String(r.contract_id)))];
@@ -108,10 +108,11 @@ export async function listMyPayouts(profileId: string): Promise<PayoutRow[]> {
 /** Plain words for a payout's state. */
 export function payoutStateText(p: Pick<PayoutRow, "status" | "transferredAt">): string {
   switch (p.status) {
+    case "paid":
     case "transferred": return `Sent to your Stripe account${p.transferredAt ? ` ${new Date(p.transferredAt).toLocaleDateString()}` : ""}`;
-    case "reversed": return "Pulled back after a refund";
-    case "pending": return "Waiting for release or your payout setup";
-    case "failed": return "Failed; contact support";
+    case "reversed": return p.transferredAt ? "Stripe transfer adjusted for a refund or card dispute" : "Withheld for a refund or card dispute";
+    case "pending": return "Transfer pending · Check your payout settings";
+    case "failed": return "Transfer failed. Contact support.";
     default: return p.status;
   }
 }

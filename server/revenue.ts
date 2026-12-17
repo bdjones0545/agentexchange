@@ -10,7 +10,7 @@
 // 'test'. Figures are before Stripe's processing fees, which come out of the
 // shared balance and are not recorded in the ledger.
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { BUYER_FEE_BPS } from "./pricing.js";
+import { BUYER_FEE_BPS, sellerRefundCents } from "./pricing.js";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -115,9 +115,10 @@ export function revenueLine(payout: PayoutLedgerRow, contract: ContractTitleRow 
   const refundedCents = own.filter((p) => p.kind === "refund").reduce((t, p) => t + p.amount_cents, 0);
   // A refund takes back the operator's proportional share: reversed from the
   // transfer once they were paid (server/connect.ts), withheld before that.
-  const recoveredCents = payout.provider_ref
-    ? (payout.reversed_cents ?? 0)
-    : Math.floor((payout.net_cents * refundedCents) / Math.max(1, chargedCents));
+  const share = sellerRefundCents(payout.net_cents, refundedCents, chargedCents);
+  // A dispute may have reversed more than the refund. That extra amount
+  // must not offset the platform's share of the refund.
+  const recoveredCents = payout.provider_ref ? Math.min(share, payout.reversed_cents ?? 0) : share;
   const revenueCents = buyerFeeCents + payout.fee_cents;
   const refundCostCents = Math.max(0, refundedCents - recoveredCents);
   return {
@@ -129,7 +130,7 @@ export function revenueLine(payout: PayoutLedgerRow, contract: ContractTitleRow 
     buyerFeeCents,
     buyerFeeFromCharge: fromCharge,
     platformFeeCents: payout.fee_cents,
-    operatorNetCents: payout.net_cents,
+    operatorNetCents: Math.max(0, payout.net_cents - Math.max(share, payout.reversed_cents ?? 0)),
     revenueCents,
     refundedCents,
     refundCostCents,

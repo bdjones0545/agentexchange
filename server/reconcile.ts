@@ -99,21 +99,23 @@ export async function reconcileMoney(client: SupabaseClient, deps: FundingDeps, 
     finally { await client.from('payments').update({checked_at:new Date().toISOString()}).eq('provider_ref',row.provider_ref); }
   }
   // Only objects in the current Stripe mode: test-mode ids do not exist in the live account.
-  const {data: payouts,error:payoutError}=await client.from('payouts').select('*').eq('provider_mode',mode).in('status',['pending','transferred','reversed'])
+  const {data: payouts,error:payoutError}=await client.from('payouts').select('id').eq('provider_mode',mode).in('status',['pending','transferred','reversed'])
     .order('checked_at',{nullsFirst:true}).limit(8);
   if(payoutError) throw new Error('Could not read seller payouts');
-  for(const payout of (payouts ?? []) as PayoutRow[]) {
+  for(const candidate of payouts ?? []) {
     if(now()>=deadline) break;
     const leaseUntil=new Date(now()+120_000).toISOString();
-    const {data:claimed,error:claimError}=await client.from('payouts').update({check_until:leaseUntil}).eq('id',payout.id)
-      .or(`check_until.is.null,check_until.lt.${new Date(now()).toISOString()}`).select('id').maybeSingle();
+    const {data:claimed,error:claimError}=await client.from('payouts').update({check_until:leaseUntil}).eq('id',candidate.id)
+      .or(`check_until.is.null,check_until.lt.${new Date(now()).toISOString()}`).select('*').maybeSingle();
     if(claimError) {report.failed++;continue;}
     if(!claimed) continue;
+    // Another worker may have finished since the initial batch read.
+    const payout = claimed as PayoutRow;
     try {
       const decisions=await deps.ledger.deliverableSummary(payout.contract_id);
-      if(!payout.provider_ref && (decisions.total===0 || decisions.approved!==decisions.total)) continue;
+      if(!payout.provider_ref && (decisions.total===0 || decisions.approved!==decisions.total || (decisions.openDisputes ?? 0)>0)) continue;
       const result=await transferPayout(client,deps.operations,sellers,deps.stripe,payout);
-      if(result.state==='transferred') report.transfers++;
+      if(result.state==='transferred' || result.state==='restored') report.transfers++;
     } catch { report.failed++; }
     finally { await client.from('payouts').update({checked_at:new Date().toISOString(),check_until:null}).eq('id',payout.id).eq('check_until',leaseUntil); }
   }

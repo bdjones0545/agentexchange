@@ -39,7 +39,7 @@ function gateway(overrides: Partial<SellerGateway> = {}): SellerGateway & { call
     onboarding: async (id) => `https://connect.stripe.test/${id}`,
     readiness: async () => ({ transfers: false, payouts: false }),
     transfer: async () => "tr_1",
-    retrieveTransfer: async () => ({ reversed: 0, amount: 0 }),
+    retrieveTransfer: async () => ({ reversed: 0, amount: 0, destination: "acct_seller" }),
     reverseTransfer: async () => {},
     ...overrides,
   };

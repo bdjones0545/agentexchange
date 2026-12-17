@@ -1,4 +1,5 @@
 import Stripe from 'stripe';
+import { sellerRefundCents } from './pricing.js';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { runMoneyOperation, type OperationStore } from './moneyOperations.js';
 import { disputeState, type PaymentSnapshot, type StripeGateway } from './stripe.js';
@@ -32,7 +33,7 @@ export interface SellerGateway {
   transfer(input: { payoutId: string; destination: string; amount: number; currency: string; chargeId: string }): Promise<string>;
   /** Send a seller back a share taken during a card dispute the platform then won. From the platform balance; once per payout. */
   restoreTransfer(input: { payoutId: string; destination: string; amount: number; currency: string }): Promise<string>;
-  retrieveTransfer(id: string): Promise<{ reversed: number; amount: number }>;
+  retrieveTransfer(id: string): Promise<{ reversed: number; amount: number; destination: string }>;
   reverseTransfer(id: string, amount: number, target: number): Promise<void>;
 }
 export function sellerGateway(key: string): SellerGateway {
@@ -85,7 +86,12 @@ export function sellerGateway(key: string): SellerGateway {
         { idempotencyKey: `restore:${input.payoutId}` });
       return transfer.id;
     },
-    async retrieveTransfer(id) { const t = await stripe.transfers.retrieve(id); return { reversed: t.amount_reversed, amount: t.amount }; },
+    async retrieveTransfer(id) {
+      const t = await stripe.transfers.retrieve(id);
+      const destination = typeof t.destination === 'string' ? t.destination : t.destination?.id;
+      if (!destination) throw new Error('Missing transfer destination');
+      return { reversed: t.amount_reversed, amount: t.amount, destination };
+    },
     async reverseTransfer(id, amount, target) {
       await stripe.transfers.createReversal(id, { amount }, { idempotencyKey: `reverse:${id}:${target}` });
     },
@@ -104,11 +110,23 @@ export function fundsInDispute(payment: Pick<PaymentSnapshot, 'disputed' | 'disp
   return state === 'open' || state === 'lost';
 }
 
-export function assertTransferable(payment: PaymentSnapshot, payout: PayoutRow) {
-  if (payment.status !== 'succeeded' || payment.contractId !== payout.contract_id || payment.currency !== payout.currency ||
-    payment.amountReceived !== payment.amount || !payment.chargeId || payment.refunded > 0 || fundsInDispute(payment) || payout.net_cents > payment.amountReceived) {
+/** Total reduction from the original seller net, before or after transfer. */
+function payoutReduction(payment: PaymentSnapshot, payout: PayoutRow): number {
+  if (payment.id !== payout.payment_intent_id || payment.status !== 'succeeded' ||
+      payment.contractId !== payout.contract_id || payment.currency !== payout.currency ||
+      payment.amountReceived !== payment.amount || !payment.chargeId || payout.net_cents <= 0) {
     throw new Error('Payment is not eligible for seller transfer');
   }
+  const share = sellerRefundCents(payout.net_cents, payment.refunded, payment.amount);
+  return fundsInDispute(payment) ? payout.net_cents : share;
+}
+
+export function assertTransferable(payment: PaymentSnapshot, payout: PayoutRow, expectedRefund = 0) {
+  const reduction = payoutReduction(payment, payout);
+  if (payment.refunded !== expectedRefund || reduction === payout.net_cents) {
+    throw new Error('Payment is not eligible for seller transfer');
+  }
+  return payout.net_cents - reduction;
 }
 
 /** The seller's public listing page (their oldest approved, listed agent), used as the business website. */
@@ -142,16 +160,20 @@ export async function onboardSeller(client: SupabaseClient, operations: Operatio
 export async function transferPayout(client: SupabaseClient, operations: OperationStore, gateway: SellerGateway, payments: StripeGateway, payout: PayoutRow) {
   if (!payout.payment_intent_id || !payout.operator_profile_id) throw new Error('Payout needs payment/operator reconciliation');
   const payment = await payments.retrievePaymentIntent(payout.payment_intent_id);
+  const target = payoutReduction(payment, payout);
   if (payout.provider_ref) {
     // Refunds and disputes can arrive after a transfer. The seller must not keep
     // what a card dispute is holding (open or lost), or their share of a refund.
     // When the platform wins the dispute, what was taken is sent back once, by a
     // second transfer; a refund after that comes out of that transfer first.
-    const refundShare = Math.min(payout.net_cents, Math.floor(payout.net_cents * payment.refunded / Math.max(1, payment.amount)));
-    const target = fundsInDispute(payment) ? payout.net_cents : refundShare;
     const original = await gateway.retrieveTransfer(payout.provider_ref);
     const restore = payout.restore_ref ? await gateway.retrieveTransfer(payout.restore_ref) : { amount: 0, reversed: 0 };
-    const takenBack = original.reversed - (restore.amount - restore.reversed);
+    // The original transfer may already exclude a pre-transfer refund.
+    const withheld = payout.net_cents - original.amount;
+    if (withheld < 0 || withheld > target || restore.amount > original.reversed) {
+      throw new Error('Unexpected transfer amounts require review');
+    }
+    const takenBack = withheld + original.reversed - (restore.amount - restore.reversed);
     const reverseTo = async (transferId: string, cumulative: number) => runMoneyOperation(operations,
       {key:`reverse:${transferId}:${cumulative}`,kind:'reversal',contractId:payout.contract_id,request:{transferId,target:cumulative}}, async () => {
         const latest = await gateway.retrieveTransfer(transferId);
@@ -169,9 +191,17 @@ export async function transferPayout(client: SupabaseClient, operations: Operati
       if (need > 0) await reverseTo(payout.provider_ref, original.reversed + need);
     } else if (target < takenBack) {
       // Only a won dispute gives money back: refunds never shrink.
+      if (disputeState(payment) !== 'won') throw new Error('Unexpected reversal requires review');
       if (payout.restore_ref) throw new Error('Payout was already restored once; it needs review');
       const { data: seller, error } = await client.from('seller_accounts').select('stripe_account_id').eq('profile_id',payout.operator_profile_id).maybeSingle();
       if (error || !seller) throw new Error('Could not read seller account');
+      if (seller.stripe_account_id !== original.destination) throw new Error('Seller account changed before restoration');
+      const ready = await gateway.readiness(seller.stripe_account_id);
+      if (!ready.transfers || !ready.payouts) return {state:'awaiting_verification'};
+      const fresh = await payments.retrievePaymentIntent(payment.id);
+      if (disputeState(fresh) !== 'won' || fresh.chargeId !== payment.chargeId || payoutReduction(fresh, payout) !== target) {
+        throw new Error('Payment changed before restoration');
+      }
       const amount = takenBack - target;
       const restoreRef = await runMoneyOperation(operations, {key:`restore:${payout.id}`,kind:'transfer',profileId:payout.operator_profile_id,
         contractId:payout.contract_id,request:{payoutId:payout.id,destination:seller.stripe_account_id,amount}}, async () =>
@@ -186,19 +216,37 @@ export async function transferPayout(client: SupabaseClient, operations: Operati
     }
     return {state};
   }
-  assertTransferable(payment,payout);
+  // Record the adjustment even if the seller has not yet finished setup.
+  // A previous attempt with an uncertain Stripe result must be reconciled
+  // before changing its amount or treating the payout as fully withheld.
+  if (target !== (payout.reversed_cents ?? 0)) {
+    const prior = await client.from('money_operations').select('key').eq('key', `transfer:${payout.id}`).maybeSingle();
+    if (prior.error || prior.data) throw new Error('Check prior transfer before adjusting payout');
+    const { error } = await client.from('payouts').update({
+      reversed_cents: target, status: target === payout.net_cents ? 'reversed' : 'pending',
+    }).eq('id', payout.id);
+    if (error) throw new Error('Could not record payout adjustment');
+  }
+  if (target === payout.net_cents) return {state:'withheld'};
+  const amount = payout.net_cents - target;
   const { data: seller, error } = await client.from('seller_accounts').select('stripe_account_id').eq('profile_id',payout.operator_profile_id).maybeSingle();
   if(error) throw new Error('Could not read seller account');
   if(!seller) return {state:'awaiting_onboarding'};
   const ready = await gateway.readiness(seller.stripe_account_id);
   if(!ready.transfers || !ready.payouts) return {state:'awaiting_verification'};
+  // Check before journaling so a changed refund cannot pin a stale amount
+  // to the immutable transfer key when no Stripe call has happened yet.
+  const fresh = await payments.retrievePaymentIntent(payment.id);
+  if (fresh.chargeId !== payment.chargeId || assertTransferable(fresh, payout, payment.refunded) !== amount) {
+    throw new Error('Payment changed before transfer');
+  }
   return runMoneyOperation(operations, {key:`transfer:${payout.id}`,kind:'transfer',profileId:payout.operator_profile_id,
-    contractId:payout.contract_id,request:{payoutId:payout.id,destination:seller.stripe_account_id,amount:payout.net_cents}}, async () => {
-    // Recheck immediately before mutation; old webhook payloads are not authority.
-    const fresh = await payments.retrievePaymentIntent(payout.payment_intent_id!);
-    assertTransferable(fresh,payout);
-    const id = await gateway.transfer({payoutId:payout.id,destination:seller.stripe_account_id,amount:payout.net_cents,currency:payout.currency,chargeId:fresh.chargeId!});
-    const {error: saveError} = await client.from('payouts').update({provider_ref:id,status:'transferred',transferred_at:new Date().toISOString()}).eq('id',payout.id);
+    contractId:payout.contract_id,request:{payoutId:payout.id,destination:seller.stripe_account_id,amount}}, async () => {
+    const id = await gateway.transfer({payoutId:payout.id,destination:seller.stripe_account_id,amount,currency:payout.currency,chargeId:fresh.chargeId!});
+    const {error: saveError} = await client.from('payouts').update({
+      provider_ref: id, reversed_cents: target, status: target > 0 ? 'reversed' : 'transferred',
+      transferred_at: new Date().toISOString(),
+    }).eq('id',payout.id);
     if(saveError) throw new Error('Could not record seller transfer');
     return {state:'transferred',transferId:id};
   });

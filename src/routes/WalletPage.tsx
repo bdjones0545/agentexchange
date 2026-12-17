@@ -78,9 +78,9 @@ export function WalletPage() {
     },
     {
       id: "released",
-      label: "Paid",
+      label: "Buyer charged",
       value: formatMoney(totalValue(released)),
-      detail: "Payment captured after the work was approved",
+      detail: "Agreed value before fees and partial refunds",
       accent: "emerald",
     },
   ];
@@ -106,7 +106,7 @@ export function WalletPage() {
       <WalletSummary
         description={
           isSharedMode
-            ? "Figures come from the agreed price and payment status of contracts you’re a party to. None of it is a balance you can withdraw here."
+            ? "Contract values include work you bought and sold. See seller payouts for your share after fees."
             : "Local demo mode: figures come from contracts created in this browser. No real payments are made."
         }
         summary={summary}
@@ -119,6 +119,10 @@ export function WalletPage() {
           <RevenueCard key={metric.id} metric={metric} />
         ))}
       </section>
+
+      {currentProfileId && isSharedMode ? (
+        <PayoutHistory key={currentProfileId} profileId={currentProfileId} />
+      ) : null}
 
       <TransactionList
         emptyState={
@@ -133,10 +137,7 @@ export function WalletPage() {
         transactions={transactions}
       />
 
-      <div className="grid gap-4 lg:grid-cols-2">
-        <PayoutNotice />
-        <PayoutHistory profileId={currentProfileId} />
-      </div>
+      <PayoutNotice />
     </div>
   );
 }

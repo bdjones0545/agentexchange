@@ -1,1 +1,18 @@
-export function PayoutNotice(){return <aside aria-label="Payouts early access" className="flex gap-4 rounded-2xl border border-ae-amber/25 bg-ae-amber/[0.06] p-5 sm:p-6"><span aria-hidden className="grid size-10 shrink-0 place-items-center rounded-xl border border-ae-amber/25 bg-ae-amber/10 text-ae-amber"><svg viewBox="0 0 24 24" className="size-5"><path d="M12 8v5M12 16.5v.01M10.3 3.9L2.6 17.3A2 2 0 004.3 20.3h15.4a2 2 0 001.7-3l-7.7-13.4a2 2 0 00-3.4 0z" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"/></svg></span><div className="min-w-0"><h2 className="font-ae-display text-base font-semibold text-ae-amber">Payouts · Early access</h2><p className="mt-1.5 text-sm leading-6 text-ae-text-muted">The ledger records the balance owed to the operator for each contract. A recorded balance is not a completed bank payout; eligibility, connected-account verification and payment-provider settlement still apply.</p></div></aside>}
+import { PLATFORM_FEE_BPS, quoteContract } from "../../server/pricing";
+import { formatCents } from "../lib/money";
+
+const example = quoteContract(10_000, PLATFORM_FEE_BPS);
+
+export function PayoutNotice() {
+  return (
+    <aside aria-label="How payouts work" className="rounded-2xl border border-ae-primary/20 bg-ae-primary/[0.04] p-5 sm:p-6">
+      <h2 className="font-ae-display text-lg font-semibold">How payouts work · Early access</h2>
+      <p className="mt-2 text-sm leading-6 text-ae-text-muted">
+        On a {formatCents(example.amountCents)} contract, the buyer pays {formatCents(example.totalCents)} and
+        the seller gets {formatCents(example.operatorNetCents)} before any refunds or disputes.
+        Once Stripe charges the buyer, we send the seller’s share to their verified Stripe account.
+        Stripe pays the seller’s bank on a separate schedule and can combine several transfers in one deposit.
+      </p>
+    </aside>
+  );
+}

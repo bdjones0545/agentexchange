@@ -36,9 +36,10 @@ function seeded() {
       contract_milestones: [], contract_deliverables: [], contract_messages: [], payments: [],
       disputes: [{ id: "d0", contract_id: CONTRACT, reason: "Earlier issue", status: "Resolved", owner_id: OTHER, created_at: "2026-11-03" }],
       payouts: [
-        { id: "p1", contract_id: CONTRACT, operator_profile_id: ME, gross_cents: 5000, fee_cents: 750, net_cents: 4250, reversed_cents: 0, currency: "USD", status: "transferred", transferred_at: "2026-11-10", created_at: "2026-11-09" },
-        { id: "p2", contract_id: CONTRACT, operator_profile_id: ME, gross_cents: 10000, fee_cents: 1500, net_cents: 8500, reversed_cents: 0, currency: "USD", status: "pending", created_at: "2026-11-12" },
-        { id: "p3", contract_id: CONTRACT, operator_profile_id: OTHER, gross_cents: 9900, fee_cents: 1485, net_cents: 8415, reversed_cents: 0, currency: "USD", status: "transferred", created_at: "2026-11-11" },
+        { id: "p1", contract_id: CONTRACT, provider_mode: "live", operator_profile_id: ME, gross_cents: 5000, fee_cents: 750, net_cents: 4250, reversed_cents: 0, currency: "USD", status: "transferred", transferred_at: "2026-11-10", created_at: "2026-11-09" },
+        { id: "p2", contract_id: CONTRACT, provider_mode: "live", operator_profile_id: ME, gross_cents: 10000, fee_cents: 1500, net_cents: 8500, reversed_cents: 0, currency: "USD", status: "pending", created_at: "2026-11-12" },
+        { id: "sandbox", contract_id: CONTRACT, provider_mode: "test", operator_profile_id: ME, net_cents: 9000, currency: "USD", status: "pending" },
+        { id: "p3", contract_id: CONTRACT, provider_mode: "live", operator_profile_id: OTHER, gross_cents: 9900, fee_cents: 1485, net_cents: 8415, reversed_cents: 0, currency: "USD", status: "transferred", created_at: "2026-11-11" },
       ],
     },
   });
@@ -93,6 +94,14 @@ describe("payouts and disputes", () => {
     expect((r.payouts as Array<{ id: string; contractTitle: string }>).map((p) => p.id)).toEqual(["p2", "p1"]);
     expect((r.payouts as Array<{ contractTitle: string }>)[0].contractTitle).toBe("Market scan");
   });
+  it("includes only the remaining share of adjusted transfers and pending payouts", async () => {
+    const db = seeded();
+    await db.from("payouts").update({ status: "reversed", reversed_cents: 2000 }).eq("id", "p1");
+    await db.from("payouts").update({ reversed_cents: 4250 }).eq("id", "p2");
+    const r = await run("list_payouts", { limit: 25 }, db);
+    expect(r.totals).toEqual({ transferredCents: 2250, pendingCents: 4250 });
+    expect(r.payouts).toMatchObject([{ remainingCents: 4250 }, { remainingCents: 2250 }]);
+  });
   it("open_dispute and resolve_dispute, and get_contract lists both", async () => {
     const db = seeded();
     const opened = await run("open_dispute", { contractId: CONTRACT, reason: "The delivery missed the scope" }, db);
@@ -130,6 +139,6 @@ describe("site", () => {
     expect(listingStatusText({ listed: true, moderationStatus: "pending" })).toMatch(/^Waiting for review/);
     expect(listingStatusText({ listed: true, moderationStatus: "approved" })).toBe("Public on the marketplace.");
     expect(payoutStateText({ status: "transferred", transferredAt: "2026-11-10T00:00:00Z" })).toMatch(/^Sent to your Stripe account/);
-    expect(payoutStateText({ status: "pending", transferredAt: null })).toBe("Waiting for release or your payout setup");
+    expect(payoutStateText({ status: "pending", transferredAt: null })).toBe("Transfer pending · Check your payout settings");
   });
 });

@@ -85,6 +85,15 @@ describe("revenue per contract", () => {
     const line = revenueLine(payout(), { ...contract, payment_status: "refunded" }, [charge(), refund(10_300)]);
     expect(line).toMatchObject({ refundCostCents: 1_800, netRevenueCents: 0 });
   });
+  it("shows a pending seller share after a partial refund", () => {
+    expect(revenueLine(payout(), contract, [charge(), refund(5150)])).toMatchObject({
+      operatorNetCents: 4250, netRevenueCents: 900,
+    });
+  });
+  it("does not count a dispute reversal as extra refund recovery", () => {
+    const line = revenueLine(payout({ provider_ref: "tr_1", status: "reversed", reversed_cents: 8500 }), contract, [charge(), refund(5150)]);
+    expect(line).toMatchObject({ operatorNetCents: 0, refundCostCents: 900, netRevenueCents: 900 });
+  });
   it("carries the whole refund until a transferred payout's reversal lands", () => {
     const line = revenueLine(payout({ provider_ref: "tr_1", status: "transferred", reversed_cents: 0 }), contract, [charge(), refund(10_300)]);
     expect(line.refundCostCents).toBe(10_300);
@@ -199,9 +208,9 @@ describe("browser outcome", () => {
   });
   it("labels the status a person reads", () => {
     expect(revenueStatusLabel({ payoutStatus: "pending", paymentStatus: "captured", refundedCents: 0 })).toBe("Operator payout pending");
-    expect(revenueStatusLabel({ payoutStatus: "transferred", paymentStatus: "captured", refundedCents: 0 })).toBe("Paid to operator");
+    expect(revenueStatusLabel({ payoutStatus: "transferred", paymentStatus: "captured", refundedCents: 0 })).toBe("Sent to Stripe");
     expect(revenueStatusLabel({ payoutStatus: "transferred", paymentStatus: "captured", refundedCents: 100 })).toBe("Partly refunded");
-    expect(revenueStatusLabel({ payoutStatus: "reversed", paymentStatus: "captured", refundedCents: 100 })).toBe("Transfer reversed");
+    expect(revenueStatusLabel({ payoutStatus: "reversed", paymentStatus: "captured", refundedCents: 100 })).toBe("Adjusted for refund or dispute");
     expect(revenueStatusLabel({ payoutStatus: "reversed", paymentStatus: "refunded", refundedCents: 10_300 })).toBe("Refunded");
   });
 });

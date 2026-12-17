@@ -79,7 +79,9 @@ export function disputeState(payment: Pick<PaymentSnapshot, 'disputed' | 'disput
 }
 
 export function disputeStateFromStatuses(statuses: string[]): DisputeState {
-  if (statuses.some((s) => s === 'needs_response' || s === 'under_review')) return 'open';
+  // Includes appeals. Never infer a win from missing or unfamiliar evidence.
+  const resolved = ['won', 'lost', 'prevented', 'warning_closed', 'warning_needs_response', 'warning_under_review'];
+  if (!statuses.length || statuses.some((s) => !resolved.includes(s))) return 'open';
   if (statuses.includes('lost')) return 'lost';
   if (statuses.includes('won')) return 'won';
   return 'none';
@@ -211,13 +213,17 @@ export function realStripe(secretKey: string): StripeGateway {
     async retrievePaymentIntent(id) {
       const pi = await stripe.paymentIntents.retrieve(id, { expand: ['latest_charge'] });
       const charge = typeof pi.latest_charge === 'object' ? pi.latest_charge : null;
+      const statuses: string[] = [];
+      if (charge?.disputed) {
+        for await (const dispute of stripe.disputes.list({ charge: charge.id, limit: 100 })) {
+          statuses.push(dispute.status);
+        }
+      }
       return { id: pi.id, status: pi.status, amount: pi.amount, amountReceived: pi.amount_received,
         currency: pi.currency.toUpperCase(), contractId: pi.metadata.contractId ?? null,
         chargeId: charge?.id ?? null, captureBefore: charge?.payment_method_details?.card?.capture_before ?? null,
         refunded: charge?.amount_refunded ?? 0, disputed: charge?.disputed ?? false,
-        dispute: charge?.disputed
-          ? disputeStateFromStatuses((await stripe.disputes.list({ payment_intent: pi.id, limit: 10 })).data.map((d) => d.status))
-          : 'none' };
+        dispute: charge?.disputed ? disputeStateFromStatuses(statuses) : 'none' };
     },
     async retrieveCheckoutSession(id) {
       const session = await stripe.checkout.sessions.retrieve(id);

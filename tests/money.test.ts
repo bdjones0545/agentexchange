@@ -17,7 +17,7 @@ describe("money", () => {
   });
   it("splits a price at the snapshotted fee", () => {
     expect(feeBreakdown(60000, 1500)).toEqual({ grossCents: 60000, feeCents: 9000, netCents: 51000 });
-    expect(feeBreakdown(999, 1500)).toEqual({ grossCents: 999, feeCents: 150, netCents: 849 });
+    expect(feeBreakdown(5000, 500)).toEqual({ grossCents: 5000, feeCents: 500, netCents: 4500 });
   });
   it("validates a dollars field", () => {
     expect(dollarsInputToCents("600")).toBe(60000);

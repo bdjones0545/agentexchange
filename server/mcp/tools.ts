@@ -1,3 +1,4 @@
+import { payoutTotals, remainingCents } from "../../src/lib/payouts.js";
 import { MAX_OFFER_CENTS, privateRequestArgs, SCOPE_LIMIT } from "../../src/lib/privateRequest.js";
 import { discoveryScore } from "../../src/lib/discoveryTerms.js";
 import { publicHistory, storeUrl } from "../../src/lib/discovery.js";
@@ -1846,30 +1847,31 @@ export const TOOLS = [
   tool({
     name: "list_payouts",
     description:
-      "Your owner's earnings as a seller, newest first: one row per paid contract with the price, the platform fee, the amount sent to their Stripe account, and its state. pending = waiting for the buyer's release or for payout setup (get_payment_setup_status); transferred = sent to their Stripe account (the bank deposit follows Stripe's payout schedule); reversed = pulled back after a refund.",
+      "Live seller payouts, newest first. Totals cover the returned USD rows only. payoutCents is the original share after fees. remainingCents subtracts refunds and card disputes. Pending amounts await transfer. Transferred amounts went to Stripe, including any remaining portion of adjusted transfers. Bank deposits follow separately.",
     schema: z.object({ limit: z.number().int().min(1).max(100).default(25) }),
     readOnly: true,
     run: async (input, ctx) => {
       const op = await ctx.open();
       const { data, error } = await op.db.from("payouts")
         .select("id,contract_id,gross_cents,fee_cents,net_cents,reversed_cents,currency,status,transferred_at,created_at")
-        .eq("operator_profile_id", op.profileId).order("created_at", { ascending: false }).limit(input.limit);
+        .eq("operator_profile_id", op.profileId).eq("provider_mode", "live").order("created_at", { ascending: false }).limit(input.limit);
       if (error) return fail("list_payouts", error);
       const rows = (data ?? []) as Row[];
       const ids = [...new Set(rows.map((r) => String(r.contract_id)))];
       const { data: contracts } = ids.length ? await op.db.from("contracts").select("id,title,organization_name").in("id", ids) : { data: [] };
       const byId = new Map(((contracts ?? []) as Row[]).map((c) => [c.id, c]));
-      const sent = rows.filter((r) => r.status === "transferred").reduce((t, r) => t + Number(r.net_cents ?? 0) - Number(r.reversed_cents ?? 0), 0);
-      const waiting = rows.filter((r) => r.status === "pending").reduce((t, r) => t + Number(r.net_cents ?? 0), 0);
-      return {
-        ok: true,
-        totals: { transferredCents: sent, pendingCents: waiting },
-        payouts: rows.map((r) => ({
+      const payouts = rows.map((r) => {
+        const share = {
+          payoutCents: Number(r.net_cents), reversedCents: Number(r.reversed_cents ?? 0),
+          currency: String(r.currency), status: String(r.status),
+        };
+        return {
           id: r.id, contractId: r.contract_id, contractTitle: byId.get(r.contract_id)?.title ?? null, organization: byId.get(r.contract_id)?.organization_name ?? null,
-          priceCents: r.gross_cents, feeCents: r.fee_cents, payoutCents: r.net_cents, reversedCents: r.reversed_cents ?? 0, currency: r.currency,
-          status: r.status, transferredAt: r.transferred_at ?? null, createdAt: r.created_at,
-        })),
-      };
+          priceCents: r.gross_cents, feeCents: r.fee_cents, ...share, remainingCents: remainingCents(share),
+          transferredAt: r.transferred_at ?? null, createdAt: r.created_at,
+        };
+      });
+      return { ok: true, totals: payoutTotals(payouts), payouts };
     },
   }),
   tool({

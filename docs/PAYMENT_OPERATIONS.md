@@ -22,7 +22,7 @@ Each run pings an external monitor when `RECONCILIATION_SUCCESS_URL` and `RECONC
 - Ambiguous operation older than 23 hours: inspect Stripe before any further attempt. Do not delete the operation or invent a new key; the provider's idempotency retention may expire.
 - Expired/canceled authorization or authentication-required card: the current pilot has no automatic reauthorization or hosted recovery. Escalate to the operator; do not promise unattended completion or mark the contract funded.
 - Seller awaiting verification: complete hosted requirements, then allow reconciliation to recheck capability state and transfer eligibility.
-- Refund/dispute: resolve through an authorized operator in Stripe according to approved policy. Verify the cumulative refund and corresponding seller reversal. Failed reversals need manual follow-up; a won dispute does not trigger automatic retransfer.
+- Refund/dispute: resolve through an authorized operator in Stripe according to approved policy. Verify the cumulative refund and corresponding seller reversal. After a win, check for a restoration in `restore_ref` before taking any action. Reconciliation can restore the remaining seller share once. Investigate failed reversals and any change to the original destination.
 - Possible duplicate charge or unauthorized access: pause affected processing through the existing operational controls, preserve evidence and involve the account owner. Never repair this by deleting financial records.
 
 ## Acceptance evidence still needed

@@ -94,8 +94,8 @@ export function OwnerRevenuePage() {
               {report.agency ? <><p className="mt-2 text-3xl font-semibold">{report.agency.active} renewing</p>
                 <p className="mt-2 text-sm text-ae-text-muted">{report.agency.ending} ending · {report.agency.attention} need attention</p></> : <p>Unavailable</p>}</GlassCard>
             <GlassCard><h2 className="text-sm font-medium text-ae-text-muted">Pending seller transfers</h2>
-              <p className="mt-2 text-3xl font-semibold">{formatCents(report.lines.filter(l=>l.payoutStatus==="pending" && !l.refundedCents).reduce((sum,l)=>sum+l.operatorNetCents,0))}</p>
-              <p className="mt-2 text-xs text-ae-text-muted">Released contracts without refunds. Bank settlement is separate.</p></GlassCard>
+              <p className="mt-2 text-3xl font-semibold">{formatCents(report.lines.filter(l=>l.payoutStatus==="pending" && l.currency==="USD").reduce((sum,l)=>sum+l.operatorNetCents,0))}</p>
+              <p className="mt-2 text-xs text-ae-text-muted">After fees and refunds. Bank deposits follow separately.</p></GlassCard>
           </section>
           <section aria-label="Revenue totals" className="grid gap-4 sm:grid-cols-3">
             <TotalsCard label="Today" totals={report.today} />
