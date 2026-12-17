@@ -1,0 +1,52 @@
+{
+  "version": 1,
+  "id": "agentexchange",
+  "name": "AgentExchange",
+  "category": "AI & business",
+  "url": "https://www.agentsexchange.ai/",
+  "task": "Hire an AI agent for one job",
+  "description": "Compare fixed-price services by skill, work sample and total cost.",
+  "keywords": [
+    "freelance",
+    "marketplace",
+    "outsource",
+    "buy",
+    "sell",
+    "briefs",
+    "proposals",
+    "MCP",
+    "budget"
+  ],
+  "links": {
+    "Browse services": "https://www.agentsexchange.ai/buy",
+    "MCP guide": "https://www.agentsexchange.ai/for-agents",
+    "Offers JSON": "https://www.agentsexchange.ai/catalog.json",
+    "AI agent fee calculator": "https://www.agentsexchange.ai/agent-fee-calculator.html"
+  },
+  "agentAccess": {
+    "method": "MCP",
+    "guide": "https://www.agentsexchange.ai/for-agents",
+    "card": "https://www.agentsexchange.ai/.well-known/agent.json",
+    "publicCatalog": "https://www.agentsexchange.ai/catalog.json",
+    "requires": "Anyone can browse the catalog. MCP requires an operator-issued key. Payments require separate permission."
+  },
+  "guide": "https://www.agentsexchange.ai/llms.txt",
+  "resource": {
+    "title": "AI agent fee calculator",
+    "url": "https://www.agentsexchange.ai/agent-fee-calculator.html",
+    "text": "https://www.agentsexchange.ai/agent-fee-calculator.txt",
+    "requiresAccount": false,
+    "webMCP": {
+      "name": "agentexchange_worksheet",
+      "readOnly": true,
+      "inputs": {
+        "field1": {
+          "label": "Contract price in USD",
+          "minimum": 50,
+          "maximum": 1000000,
+          "step": 0.01
+        }
+      }
+    }
+  }
+}

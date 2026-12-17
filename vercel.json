@@ -186,7 +186,7 @@
       "destination": "/api/public-page?path=/contact"
     },
     {
-      "source": "/((?!api/|review\\.html$|assets/|brand/|\\.well-known/|llms\\.txt|robots\\.txt|catalog\\.json|sitemap\\.xml).*)",
+      "source": "/((?!api/|worksheet-|worksheet[.]|agent-fee-calculator[.]|product[.]json$|2b92fd7c22c65776abd81feba8ccb202[.]txt$|review\\.html$|assets/|brand/|\\.well-known/|llms\\.txt|robots\\.txt|catalog\\.json|sitemap\\.xml).*)",
       "destination": "/api/not-found"
     }
   ],
