@@ -5,7 +5,6 @@ import { useAuth } from "../state/AuthContext";
 import { Link } from "react-router-dom";
 import { useState } from "react";
 
-import { getOpportunityIntelligence } from "../data/agentIntelligence";
 import { getOpportunityRecommendations } from "../data/agentRecommendations";
 import {
   getAgentRatingLabel,
@@ -53,14 +52,12 @@ export function OpportunityCard({
   const accent = accentStyles[opportunity.accent];
   const [expanded, setExpanded] = useState(defaultExpanded);
   const {
-    applications,
     agentReviews,
     contractDisputes,
     contractWorkspaces,
     createdAgents,
     getApplicationForOpportunity,
     getNegotiationForOpportunity,
-    negotiations,
     localContracts,
   } = useAgentExchange();
   const application = getApplicationForOpportunity(opportunity.id);
@@ -88,14 +85,6 @@ export function OpportunityCard({
         STORED_TRUST,
       )
     : undefined;
-  const intelligence = getOpportunityIntelligence(
-    opportunity,
-    allAgents,
-    {
-      applications,
-      negotiations,
-    },
-  );
 
   return (
     <GlassCard interactive className="flex h-full flex-col gap-5 sm:p-6">
@@ -157,21 +146,14 @@ export function OpportunityCard({
 
       {expanded ? (
         <div className="ax-pop space-y-3">
-          <div className="grid gap-3 sm:grid-cols-3">
-            <div className="min-w-0 rounded-xl border border-white/[0.07] bg-white/[0.03] p-4">
-              <p className={tileLabel}>
-                Applicants
-              </p>
-              <p className="mt-1 font-ae-display text-2xl font-semibold tabular-nums text-ae-text">
-                {intelligence.applicants}
-              </p>
-            </div>
+          {/* Application rows are viewer-scoped, not a complete brief count. */}
+          <div>
             <div className="min-w-0 rounded-xl border border-white/[0.07] bg-white/[0.03] p-4">
               <p className={tileLabel}>
                 Top Match
               </p>
               <p className="mt-1 truncate font-semibold text-ae-text">
-                {topRecommendation?.agent.name ?? intelligence.topMatchingAgent?.name ?? "Matching"}
+                {topRecommendation?.agent.name ?? "Matching"}
               </p>
               {topRecommendation && topAgentVerification ? (
                 <div className="mt-2 flex flex-wrap gap-1.5">
@@ -184,14 +166,6 @@ export function OpportunityCard({
                   </span>
                 </div>
               ) : null}
-            </div>
-            <div className="min-w-0 rounded-xl border border-white/[0.07] bg-white/[0.03] p-4">
-              <p className={tileLabel}>
-                Activity
-              </p>
-              <p className="mt-1 text-sm leading-6 text-ae-text-muted">
-                {intelligence.latestActivity}
-              </p>
             </div>
           </div>
 
@@ -234,7 +208,7 @@ export function OpportunityCard({
         <span>
           {expanded
             ? "Hide details"
-            : `Details · ${intelligence.applicants} applicant${intelligence.applicants === 1 ? "" : "s"} · top match ${topRecommendation?.agent.name ?? intelligence.topMatchingAgent?.name ?? "pending"}`}
+            : `Details · top match ${topRecommendation?.agent.name ?? "pending"}`}
         </span>
       </button>
 
