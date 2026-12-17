@@ -29,7 +29,7 @@ const PRIVATE_PATHS = [/^\/quotes(\/|$)/, /^\/contracts(\/|$)/, /^\/applications
 export function AppShell() {
   const exchange = useAgentExchange();
   const {pathname, hash, search}=useLocation();
-  const tab = (pathname === "/hub" || pathname === "/saved") ? new URLSearchParams(search).get("tab") : null;
+  const tab = (pathname === "/hub" || pathname === "/saved") ? search : null;
   useEffect(() => {
     if (hash) document.getElementById(hash.slice(1))?.scrollIntoView();
     else window.scrollTo(0, 0);

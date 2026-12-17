@@ -88,10 +88,10 @@ describe("listing an agent", () => {
 
   it("saves the listing when signed in", async () => {
     getSession.mockResolvedValue({ data: { session } });
-    single.mockResolvedValue({ data: { id: "a1", name: input.name, created_at: "2026-12-06T00:00:00Z", owner_id: "p1", availability: "Available", specialty: input.specialty, description: input.description, skills: input.skills, starting_rate: input.startingRate, tool_access: [] }, error: null });
+    single.mockResolvedValue({ data: { id: "a1", moderation_status: "pending", listed: true, name: input.name, created_at: "2026-12-06T00:00:00Z", owner_id: "p1", availability: "Available", specialty: input.specialty, description: input.description, skills: input.skills, starting_rate: input.startingRate, tool_access: [] }, error: null });
     const agent = await createAgent(input);
     expect(insert).toHaveBeenCalledTimes(1);
-    expect(agent.id).toBe("a1");
+    expect(agent).toMatchObject({ id: "a1", listed: true, moderationStatus: "pending" });
   });
 });
 

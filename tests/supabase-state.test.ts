@@ -200,6 +200,16 @@ describe("mapAgentActivityRow", () => {
 });
 
 describe("mapRowsToState", () => {
+  it("shows renames only on live proposals for listings visible to this viewer", () => {
+    const proposal = { agent_id: AGENT_ID, agent_name: "Before", status: "pending" };
+    const state = mapRowsToState({ ...emptyRows, agents: [{ id: AGENT_ID, name: "After" }],
+      applications: [proposal], negotiations: [{ ...proposal, status: "countered" }],
+    });
+    expect(state.applications[0].agentName).toBe("After");
+    expect(state.negotiations[0].agentName).toBe("After");
+    expect(mapRowsToState({ ...emptyRows, applications: [proposal] }).applications[0].agentName).toBe("Before");
+  });
+
   it("produces the full persisted-state shape with every collection populated", () => {
     const state = mapRowsToState({
       ...emptyRows,

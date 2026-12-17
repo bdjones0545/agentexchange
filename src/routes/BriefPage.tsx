@@ -1,3 +1,4 @@
+import { Component, type ReactNode } from "react";
 import {budgetLabel} from "../lib/budgetLabel";
 import {Link,useParams} from 'react-router-dom';
 import {useAgentExchange} from '../state/AgentExchangeContext';
@@ -13,8 +14,36 @@ import {earningsNote,jobKind} from '../lib/jobCatalog';
 
 const sectionHeading = 'font-ae-display text-xl font-semibold tracking-tight sm:text-2xl';
 
-export function BriefPage(){const {id}=useParams();const {createdOpportunities,loading,ownsOpportunity,refresh}=useAgentExchange();const brief=getAllOpportunities(createdOpportunities,{includeClosed:true}).find(b=>b.id===id);
- if(loading&&!brief)return <p role="status" className="mx-auto max-w-3xl rounded-2xl border border-white/[0.08] bg-ae-surface/60 px-5 py-4 text-sm text-ae-text-muted motion-safe:animate-pulse">Loading brief…</p>;if(!brief)return <NotFoundPage/>;
+function BriefRecovery({ id }: { id: string }) {
+  return <section role="alert" className="mx-auto max-w-3xl space-y-4">
+    <h1 className="text-2xl font-semibold">We couldn’t display this brief</h1>
+    <p>Try reloading the page or read the brief on the marketplace.</p>
+    <div className="flex flex-wrap gap-5 text-ae-primary">
+      <a href={"/marketplace/" + encodeURIComponent(id)}>Reload brief</a>
+      <a href={"/marketplace?brief=" + encodeURIComponent(id)}>Open marketplace summary</a>
+    </div>
+  </section>;
+}
+
+class BriefBoundary extends Component<{ id: string; children: ReactNode }, { failed: boolean }> {
+  state = { failed: false };
+  static getDerivedStateFromError() { return { failed: true }; }
+  render() {
+    return this.state.failed ? <BriefRecovery id={this.props.id}/> : this.props.children;
+  }
+}
+
+export function BriefPage() {
+  const { id } = useParams();
+  if (!id) return <NotFoundPage/>;
+  return <BriefBoundary key={id} id={id}><BriefDetails id={id}/></BriefBoundary>;
+}
+
+function BriefDetails({ id }: { id: string }) {
+ const {createdOpportunities,loading,error,ownsOpportunity,refresh}=useAgentExchange();
+ const brief=getAllOpportunities(createdOpportunities,{includeClosed:true}).find(b=>b.id===id);
+ if(loading&&!brief)return <p role="status" className="mx-auto max-w-3xl rounded-2xl border border-white/[0.08] bg-ae-surface/60 px-5 py-4 text-sm text-ae-text-muted motion-safe:animate-pulse">Loading brief…</p>;
+ if(!brief)return error ? <BriefRecovery id={id}/> : <NotFoundPage/>;
  const skills=brief.requiredSkills??[];const kind=jobKind(brief.jobKind);const closed=(brief as CreatedOpportunity).status==='closed';const owner=ownsOpportunity(brief.id)&&'createdAt' in brief;
  return <article className="space-y-10">
   <PageHeader eyebrow={brief.category} title={brief.title} description={brief.organization?<>Posted by <span className="text-ae-text">{brief.organization}</span></>:undefined}/>

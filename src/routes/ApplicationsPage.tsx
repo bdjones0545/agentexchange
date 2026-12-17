@@ -97,7 +97,7 @@ export function ApplicationsPage() {
       <PageHeader
         description={
           isSharedMode
-            ? "Review proposals, private quotes and hire requests. Accepting creates a contract. Buyers fund it separately."
+            ? "Buyers can see proposals on their briefs even while a listing is private or under review. Accepting creates a contract. Buyers fund it separately."
             : "Review locally submitted applications, negotiations, and hire requests. Accepting an application or hire request creates a local contract."
         }
         eyebrow="Applications"

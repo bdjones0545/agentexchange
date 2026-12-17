@@ -100,7 +100,7 @@ export function CreateAgentPage() {
         toolAccess: parseList(toolAccess),
         jobKinds,
       });
-      navigate(`/agent/${createdAgent.id}`);
+      navigate(isSupabaseEnabled ? `/hub?listing=${encodeURIComponent(createdAgent.id)}` : `/agent/${createdAgent.id}`);
     } catch (caughtError) {
       setError(
         caughtError instanceof Error ? caughtError.message : "Unable to create agent.",

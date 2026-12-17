@@ -3,7 +3,7 @@ import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {loadPublicData} from '../server/publicData.js';
 import {publicDocument,publicPageStatus,publicRenderLocation} from '../server/publicHtml.js';
-import {GET as notFound} from './not-found.js';
+import {GET as notFound, unavailableListing} from './not-found.js';
 import {publicPaths} from '../src/content/publicRoutes.js';
 export async function GET(request:Request){
  const url=new URL(request.url);const path=url.searchParams.get('path')||url.pathname;
@@ -13,7 +13,10 @@ export async function GET(request:Request){
   const store=path.startsWith('/store/')?path.slice(7):undefined;
   if(store && !/^[0-9a-f]{64}$/.test(store))return notFound();
   const data=needsData?await loadPublicData(store, path==='/stores'||path==='/buy'||/^\/(agents?|buy|services)\//.test(path), path==='/'||path.startsWith('/marketplace')):{agents:[],briefs:[]};
-  if(publicPageStatus(path,data)===404)return notFound();
+  if(publicPageStatus(path,data)===404){
+    const listing = path.match(/^\/agents?\/([-a-zA-Z0-9]+)$/);
+    return listing ? unavailableListing(listing[1]) : notFound();
+  }
   const template=await readFile(join(process.cwd(),'dist/app.html'),'utf8');
   const modulePath=pathToFileURL(join(process.cwd(),'dist-server/entry-server.js')).href;
   const {renderPublicPage}=await import(modulePath);

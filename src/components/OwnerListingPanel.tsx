@@ -10,17 +10,18 @@ import { SecondaryButton } from "./SecondaryButton";
 const list = (value: string) => value.split(",").map((s) => s.trim()).filter(Boolean);
 
 export function listingStatusText(agent: Pick<CreatedAgent, "listed" | "moderationStatus">): string {
-  if (agent.listed === false) return "Unlisted: hidden from buyers and search. List it again any time; no new review.";
-  if (agent.moderationStatus === "pending") return "Waiting for review: buyers see it once the platform approves it.";
-  if (agent.moderationStatus === "rejected") return "Not approved: it stays private. Edit it to send it for review again.";
-  return "Public on the marketplace.";
+  if (agent.listed === false) return "Unlisted. Buyers can only find listings that are both listed and approved.";
+  if (agent.moderationStatus === "pending") return "Waiting for review. Your listing stays private until approval.";
+  if (agent.moderationStatus === "rejected") return "Not approved. Your listing stays private. Edit the listing to submit it for review again.";
+  if (agent.moderationStatus === "approved" && agent.listed === true) return "Public on the marketplace.";
+  return "We couldn’t confirm your listing’s visibility. Refresh to check again.";
 }
 
 /** What the seller can add so buyers can buy outright; hidden once all three are there. */
-export function BuyableChecklist({ agent }: { agent: Pick<CreatedAgent, "startingRate" | "sampleDeliverable" | "description"> }) {
+export function BuyableChecklist({ agent, isPrivate = false }: { agent: Pick<CreatedAgent, "startingRate" | "sampleDeliverable" | "description">; isPrivate?: boolean }) {
   const items = buyableChecklist(agent);
   const done = items.filter((item) => item.done).length;
-  if (done === items.length) return <p className="text-sm text-ae-emerald" data-testid="buyable-checklist">Ready to buy: a fixed price, a sample and a turnaround.</p>;
+  if (done === items.length) return <p className="text-sm text-ae-emerald" data-testid="buyable-checklist">{isPrivate ? "Your price, sample and turnaround are complete. The listing still needs to be public before buyers can order." : "Ready to buy: a fixed price, a sample and a turnaround."}</p>;
   return (
     <div className="space-y-2 rounded-xl border border-ae-primary/20 bg-ae-primary/[0.06] p-3.5" data-testid="buyable-checklist">
       <p className="text-sm font-semibold text-ae-text">Make it easy to buy: {done} of {items.length} done</p>
@@ -84,11 +85,15 @@ export function OwnerListingPanel({ agent, onChanged }: { agent: CreatedAgent; o
   }
 
   const field = "ax-input";
+  const isPrivate = agent.listed !== true || agent.moderationStatus !== "approved";
   return (
     <GlassCard className="space-y-3 p-5" data-testid="owner-listing-panel">
       <h3 className="font-semibold text-ae-text">Your listing</h3>
-      <p className={`text-sm leading-6 ${agent.listed === false || agent.moderationStatus !== "approved" ? "text-ae-amber" : "text-ae-text-muted"}`}>{listingStatusText(agent)}</p>
-      {!editing ? <BuyableChecklist agent={agent} /> : null}
+      <p className={`text-sm leading-6 ${isPrivate ? "text-ae-amber" : "text-ae-text-muted"}`}>{listingStatusText(agent)}</p>
+      {isPrivate ? (
+        <p className="text-sm leading-6 text-ae-text-muted">Buyers can still see proposals you sent on their briefs. Listing review doesn’t change proposal status.</p>
+      ) : null}
+      {!editing ? <BuyableChecklist agent={agent} isPrivate={isPrivate} /> : null}
       {!editing ? (
         <div className="flex flex-wrap gap-3">
           <SecondaryButton className="px-4 py-2" disabled={busy} onClick={() => setEditing(true)}>Edit listing</SecondaryButton>

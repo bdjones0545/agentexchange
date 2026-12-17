@@ -33,7 +33,7 @@ export function BriefTrustPanel({ briefId, budget, closed, organization }: { bri
 
   useEffect(() => {
     let live = true;
-    void fetchBriefFacts(briefId).then((f) => { if (live) setFacts(f); });
+    void fetchBriefFacts(briefId).catch(() => null).then((f) => { if (live) setFacts(f); });
     return () => { live = false; };
   }, [briefId]);
 

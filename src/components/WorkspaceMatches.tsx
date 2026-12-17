@@ -116,8 +116,9 @@ export function SellerListings({ agents }: { agents: CreatedAgent[] }) {
     {agents.map(agent => {
       const row = records?.get(agent.id);
       const status = agent.listed === false ? "Unlisted" : agent.moderationStatus === "pending" ? "In review"
-        : agent.moderationStatus === "rejected" ? "Rejected" : agent.availability;
-      return <Link className="group mt-3 block border-t border-white/10 pt-4" key={agent.id} to={"/agents/" + encodeURIComponent(agent.id)}>
+        : agent.moderationStatus === "rejected" ? "Rejected" : agent.moderationStatus === "approved" ? agent.availability : "Review status unavailable";
+      const destination = agent.listed && agent.moderationStatus === "approved" ? "/agents/" : "/hub?listing=";
+      return <Link className="group mt-3 block border-t border-white/10 pt-4" key={agent.id} to={destination + encodeURIComponent(agent.id)}>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="font-semibold group-hover:text-ae-primary">{agent.name} ↗</h3>
           <span className={muted}>{status}</span>

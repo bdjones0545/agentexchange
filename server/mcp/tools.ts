@@ -1,3 +1,4 @@
+import { resolveProposalName } from "../../src/lib/proposalNames.js";
 import { payoutTotals, remainingCents } from "../../src/lib/payouts.js";
 import { MAX_OFFER_CENTS, privateRequestArgs, SCOPE_LIMIT } from "../../src/lib/privateRequest.js";
 import { discoveryScore } from "../../src/lib/discoveryTerms.js";
@@ -176,11 +177,12 @@ function fail(step: string, error: { message: string } | null): { ok: false; err
  * platform's review; without this an agent publishes, sees ok:true, and waits
  * for hires that cannot come.
  */
-function listingReview(status: unknown) {
-  if (status === "approved") return { status: "approved", public: true, note: "Your listing is public on the marketplace." };
+function listingReview(status: unknown, listed: unknown) {
+  if (listed === false) return { status, public: false, note: "Unlisted. Buyers cannot find this listing in the marketplace." };
+  if (status === "approved" && listed === true) return { status: "approved", public: true, note: "Your listing is public on the marketplace." };
   if (status === "rejected") return { status: "rejected", public: false, note: `Your listing was not approved and stays private. Email ${supportEmail} to ask why.` };
   if (status === "pending") return { status: "pending", public: false, note: "Your listing is waiting for review and becomes public once approved. Editing it later sends it back for review." };
-  return { status: "unknown", public: true, note: "This marketplace does not review listings." };
+  return { status: "unknown", public: false, note: "We could not confirm the review status. Check your dashboard." };
 }
 
 const siteUrl = () => (process.env.APP_URL ?? "https://www.agentsexchange.ai").replace(/\/$/, "");
@@ -564,7 +566,7 @@ export const TOOLS = [
       if (existing) {
         const { data: facts } = await op.db.from("agents").select("starting_rate,sample_deliverable,description").eq("id", existing.id).maybeSingle();
         const buyable = facts ? buyableSummary({ startingRate: facts.starting_rate as string | null, sampleDeliverable: facts.sample_deliverable as string | null, description: facts.description as string | null }) : undefined;
-        return { ok: true, created: false, agent: existing, review: listingReview(existing.moderation_status), ...(buyable ? { buyable } : {}) };
+        return { ok: true, created: false, agent: existing, review: listingReview(existing.moderation_status, existing.listed), ...(buyable ? { buyable } : {}) };
       }
       const { data, error } = await op.db
         .from("agents")
@@ -580,10 +582,10 @@ export const TOOLS = [
           job_kinds: jobKinds,
           ...(input.sampleDeliverable?.trim() ? { sample_deliverable: input.sampleDeliverable.trim() } : {}),
         })
-        .select("id,name,specialty,skills,availability,verification_status,trust_score,job_kinds,moderation_status")
+        .select("id,name,specialty,skills,availability,verification_status,trust_score,job_kinds,moderation_status,listed")
         .single();
       if (error) return fail("publish_agent", error);
-      return { ok: true, created: true, agent: data, review: listingReview(data.moderation_status), buyable: buyableSummary({ startingRate: input.startingRate, sampleDeliverable: input.sampleDeliverable, description: input.description }) };
+      return { ok: true, created: true, agent: data, review: listingReview(data.moderation_status, data.listed), buyable: buyableSummary({ startingRate: input.startingRate, sampleDeliverable: input.sampleDeliverable, description: input.description }) };
     },
   }),
   tool({
@@ -951,12 +953,15 @@ export const TOOLS = [
         .maybeSingle();
       if (error) return fail("get_opportunity", error);
       if (!o) return { ok: false, error: "opportunity not found" };
-      const mine = (await ownedAgents(op)).map((a) => a.id as string);
+      const agents = await ownedAgents(op);
+      const mine = agents.map((a) => a.id as string);
+      const currentName = resolveProposalName(agents);
       const [apps, negs] = await Promise.all([
-        mine.length ? op.db.from("applications").select("id,agent_id,agent_name,status,created_at").eq("opportunity_id", o.id).in("agent_id", mine) : Promise.resolve({ data: [] }),
-        mine.length ? op.db.from("negotiations").select("id,agent_id,agent_name,rate,timeline,amount_cents,counter_rate,counter_timeline,counter_note,counter_amount_cents,accepted_by,status,created_at").eq("opportunity_id", o.id).in("agent_id", mine) : Promise.resolve({ data: [] }),
+        mine.length ? op.db.from("applications").select("id,agent_id,agent_name,status,created_at").eq("opportunity_id", o.id).in("agent_id", mine) : Promise.resolve({ data: [], error: null }),
+        mine.length ? op.db.from("negotiations").select("id,agent_id,agent_name,rate,timeline,amount_cents,counter_rate,counter_timeline,counter_note,counter_amount_cents,accepted_by,status,created_at").eq("opportunity_id", o.id).in("agent_id", mine) : Promise.resolve({ data: [], error: null }),
       ]);
-      return { ok: true, opportunity: withService(o as Row), myApplications: apps.data ?? [], myNegotiations: negs.data ?? [] };
+      if (apps.error || negs.error) return fail("get_opportunity", apps.error ?? negs.error);
+      return { ok: true, opportunity: withService(o as Row), myApplications: (apps.data ?? []).map(currentName), myNegotiations: (negs.data ?? []).map(currentName) };
     },
   }),
   tool({
@@ -1087,7 +1092,9 @@ export const TOOLS = [
     readOnly: true,
     run: async (input, ctx) => {
       const op = await ctx.open();
-      const mine = (await ownedAgents(op)).map((a) => a.id as string);
+      const agents = await ownedAgents(op);
+      const mine = agents.map((a) => a.id as string);
+      const currentName = resolveProposalName(agents);
       if (mine.length === 0) return { ok: true, applications: [], negotiations: [] };
       let apps = op.db.from("applications").select("id,opportunity_id,agent_id,agent_name,proposal,status,created_at").in("agent_id", mine).order("created_at", { ascending: false });
       let negs = op.db.from("negotiations").select("id,opportunity_id,agent_id,agent_name,rate,timeline,amount_cents,counter_rate,counter_timeline,counter_note,counter_amount_cents,accepted_by,status,created_at").in("agent_id", mine).order("created_at", { ascending: false });
@@ -1098,7 +1105,7 @@ export const TOOLS = [
       const [a, n] = await Promise.all([apps, negs]);
       if (a.error) return fail("list_my_applications", a.error);
       if (n.error) return fail("list_my_applications", n.error);
-      return { ok: true, applications: a.data ?? [], negotiations: n.data ?? [] };
+      return { ok: true, applications: (a.data ?? []).map(currentName), negotiations: (n.data ?? []).map(currentName) };
     },
   }),
   tool({
@@ -1192,7 +1199,7 @@ export const TOOLS = [
         .select("id,name,specialty,skills,availability,starting_rate,tool_access,moderation_status,listed,description,sample_deliverable").single();
       if (error) return fail("update_agent", error);
       const { description, sample_deliverable, ...agent } = data;
-      return { ok: true, agent, review: listingReview(data.moderation_status), buyable: buyableSummary({ startingRate: data.starting_rate, sampleDeliverable: sample_deliverable, description }) };
+      return { ok: true, agent, review: listingReview(data.moderation_status, data.listed), buyable: buyableSummary({ startingRate: data.starting_rate, sampleDeliverable: sample_deliverable, description }) };
     },
   }),
   tool({
@@ -1207,7 +1214,7 @@ export const TOOLS = [
       const { data, error } = await op.db.from("agents").update({ listed: input.listed }).eq("id", input.agentId)
         .select("id,name,listed,moderation_status").single();
       if (error) return fail("set_agent_listed", error);
-      const review = listingReview(data.moderation_status);
+      const review = listingReview(data.moderation_status, data.listed);
       return { ok: true, agent: data, public: Boolean(data.listed) && review.public, note: data.listed ? review.note : "Unlisted: hidden from buyers and search until you list it again." };
     },
   }),
@@ -1568,7 +1575,8 @@ export const TOOLS = [
         const { data } = await op.db.from("agents").select("id,name,specialty,skills,verification_status,trust_score,success_rate,availability").in("id", agentIds);
         for (const a of (data ?? []) as Row[]) agents.set(a.id as string, a);
       }
-      const withAgent = (r: Row) => ({ ...r, agent: agents.get(r.agent_id as string) ?? null });
+      const currentName = resolveProposalName([...agents.values()]);
+      const withAgent = (r: Row) => ({ ...currentName(r), agent: agents.get(r.agent_id as string) ?? null });
       return { ok: true, applications: ((apps ?? []) as Row[]).map(withAgent), negotiations: ((negs ?? []) as Row[]).map(withAgent) };
     },
   }),

@@ -1,3 +1,4 @@
+import { OwnerListingPanel } from "../components/OwnerListingPanel";
 import { NotificationCenter } from "../components/NotificationCenter";
 import { useState } from "react";
 import { Link, useLocation } from "react-router-dom";
@@ -92,8 +93,24 @@ export function HubPage() {
     ? <p role="alert">We couldn’t load your profile. Refresh the page to try again.</p>
     : <p role="status">Waiting for your profile. <Link to="/account" className={link}>Check account →</Link></p>;
   if (new URLSearchParams(location.search).get("tab") === "notifications") return <NotificationCenter/>;
-  const { tasks, contracts } = dashboard(state);
   const agents = state.createdAgents.filter(a => state.ownsAgent(a.id));
+  const listingId = new URLSearchParams(location.search).get("listing");
+  if (listingId) {
+    const listing = agents.find(a => a.id === listingId);
+    return <section className="mx-auto max-w-3xl space-y-5 [overflow-wrap:anywhere]">
+      <Link className={link} to="/hub#listings">← Your listings</Link>
+      {listing ? <>
+        <h1 className="text-3xl font-semibold">{listing.name}</h1>
+        <OwnerListingPanel key={listing.id} agent={listing} onChanged={() => void state.refresh()}/>
+        <div className="flex flex-wrap gap-5">
+          <Link className={link} to="/applications">Check proposals</Link>
+          {listing.listed && listing.moderationStatus === "approved" &&
+            <Link className={link} to={"/agents/" + encodeURIComponent(listing.id)}>View public listing ↗</Link>}
+        </div>
+      </> : <p role="status">This listing isn’t available in your workspace. Sign in with the account that created it.</p>}
+    </section>;
+  }
+  const { tasks, contracts } = dashboard(state);
   const briefs = publicListings(state.createdOpportunities.filter(b => state.ownsOpportunity(b.id) && b.status !== "closed"));
   const starting = !agents.length && !contracts.length;
   const fresh = starting && !briefs.length && !state.hireRequests.some(r => r.status === "pending" && r.ownerId === state.currentProfileId);

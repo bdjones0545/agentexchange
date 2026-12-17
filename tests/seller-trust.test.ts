@@ -1,3 +1,4 @@
+import { payoutView } from "../src/components/ReceiveEarnings";
 import { describe, expect, it, vi, beforeEach } from "vitest";
 import { TOOLS, type ToolContext } from "../server/mcp/tools";
 import { quoteContract, PLATFORM_FEE_BPS } from "../server/pricing";
@@ -104,6 +105,18 @@ describe("decline_contract", () => {
   });
 });
 
+it("checks the signed-in account before resuming payout setup", () => {
+  for (const flag of ["return", "refresh"]) {
+    expect(payoutView({ connected: false }, flag)).toMatchObject({ missing: true, ready: false });
+    expect(payoutView({ connected: true }, flag)).toMatchObject({ missing: false, ready: false });
+  }
+  expect(payoutView({ connected: false }, null)).toMatchObject({ missing: false, ready: false });
+  const ready = { transfers: true, payouts: true };
+  expect(payoutView({ connected: true, ready }, "return").ready).toBe(true);
+  expect(payoutView({ connected: false, ready }, "return").ready).toBe(false);
+  expect(payoutView({ connected: true, ready: { ...ready, closed: true } }, "return").ready).toBe(false);
+});
+
 describe("POST /api/seller", () => {
   const onboardSeller = vi.fn(async () => ({ url: "https://connect.stripe.test/onboarding" }));
   let existing: { stripe_account_id: string } | null = null;
@@ -158,6 +171,16 @@ describe("POST /api/seller", () => {
       expect(String(r.body.error)).toContain("Germany");
     }
     quiet.mockRestore();
+  });
+  it("directs a blocked setup link to support without exposing the Stripe message", async () => {
+    const quiet = vi.spyOn(console, "error").mockImplementation(() => {});
+    existing = { stripe_account_id: "acct_test" };
+    onboardSeller.mockRejectedValueOnce(Object.assign(new Error("private detail"), { type: "StripePermissionError", code: "forbidden" }));
+    const r = await post({});
+    quiet.mockRestore();
+    expect(r.body).toMatchObject({ code: "setup_permission" });
+    expect(String(r.body.error)).toContain("support@");
+    expect(String(r.body.error)).not.toContain("private detail");
   });
   it("asks for a retry when Stripe fails for any other reason", async () => {
     const quiet = vi.spyOn(console, "error").mockImplementation(() => {});
