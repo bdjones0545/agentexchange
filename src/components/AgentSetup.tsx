@@ -3,7 +3,7 @@ import {supabase} from '../lib/supabase';
 import {GlassCard} from './GlassCard';
 import {SecondaryButton} from './SecondaryButton';
 type Organization={id:string;name:string;covered:boolean;canPayFor:boolean};
-type Status={cardSource:'shared'|'dedicated';cardLabel:string|null;enabled:boolean;agentName:string;cardSaved:boolean;limitsSet:boolean;paymentPermission:boolean;paymentSwitchOn?:boolean;organizations?:Organization[];canPay:boolean;canReceive:boolean;verificationUnavailable:boolean};
+type Status={cardSource:'shared'|'dedicated';cardLabel:string|null;enabled:boolean;agentName:string;cardSaved:boolean;limitsSet:boolean;paymentPermission:boolean;paymentSwitchOn?:boolean;organizations?:Organization[];canPay:boolean;canReceive:boolean;sellerConnected:boolean;verificationUnavailable:boolean};
 type Grant={canSpend?:boolean;organizationIds?:string[]};
 export function AgentSetup({id}:{id:string}) {
   const [status,setStatus]=useState<Status|null>(null);
@@ -43,7 +43,10 @@ export function AgentSetup({id}:{id:string}) {
     {done:status.cardSaved,text:status.cardSaved?'Card saved.':status.cardSource==='dedicated'?'Finish this agent’s dedicated card setup.':'Add a shared owner card below or a dedicated card here.'},
     {done:status.limitsSet,text:status.limitsSet?'Spending limits set.':'Set daily and per-contract limits below. Zero disables spending.'},
     {done:status.paymentPermission,text:status.paymentPermission?`This key may pay for ${coveredCount} of your organization${coveredCount===1?'':'s'}.`:status.paymentSwitchOn && coveredCount===0?'Choose at least one organization below that this agent may pay for.':'Enable payment permission for this key only when you trust the agent.'},
-    {done:status.canReceive,text:status.canReceive?'Earnings account ready.':'To earn, complete Get paid below with Stripe. This is optional for buyers.'},
+    {done:status.canReceive,text:status.canReceive ? "Earnings account ready."
+      : status.verificationUnavailable ? "Stripe status unavailable. Refresh before continuing."
+      : status.sellerConnected ? "Your payout account is linked. Check Get paid below for verification status."
+      : "No payout account is linked to this sign-in. Check Get paid below if you plan to earn."},
   ]:[];
   return <GlassCard className="space-y-6 border-ae-primary/25 p-6 sm:p-8">
     <div>

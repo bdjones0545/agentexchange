@@ -22,10 +22,10 @@ export async function fetchBriefFacts(briefId: string): Promise<BriefFacts | nul
   const { data, error } = await supabase.rpc("brief_public_facts", { brief_ids: [briefId] });
   if (error || !Array.isArray(data)) return null;
   const row = (data as Row[]).find((r) => r.opportunity_id === briefId);
-  if (!row) return null;
+  if (!row || row.proposals == null || row.funded_contracts == null) return null;
   return {
-    proposals: row.proposals ?? 0,
-    fundedContracts: row.funded_contracts ?? 0,
+    proposals: row.proposals,
+    fundedContracts: row.funded_contracts,
     organizationSince: row.organization_since,
     organizationPaidContracts: row.organization_paid_contracts ?? 0,
   };

@@ -69,6 +69,34 @@ describe("listing tools", () => {
 });
 
 describe("brief tools", () => {
+  it("uses the current visible name for live proposals without rewriting history", async () => {
+    const proposal = { agent_id: AGENT, opportunity_id: BRIEF, agent_name: "Before", status: "pending" };
+    const db = fakeDb({ projectColumns: true, tables: {
+      agents: [{ id: AGENT, name: "After", owner_id: ME }],
+      opportunities: [{ id: BRIEF, title: "Research" }],
+      applications: [proposal, { ...proposal, status: "accepted" }, { ...proposal, agent_id: OTHER }],
+      negotiations: [{ ...proposal, status: "countered" }],
+    } });
+    const active = { agent_name: "After" };
+    const snapshot = { agent_name: "Before" };
+    const mine = await run("list_my_applications", { status: "all" }, db);
+    expect(mine.applications).toHaveLength(2);
+    expect(mine.applications).toEqual(expect.arrayContaining([
+      expect.objectContaining({ ...active, status: "pending" }), expect.objectContaining({ ...snapshot, status: "accepted" }),
+    ]));
+    expect(mine.negotiations).toMatchObject([active]);
+    expect(await run("get_opportunity", { opportunityId: BRIEF }, db)).toMatchObject({
+      myApplications: [active, snapshot], myNegotiations: [active],
+    });
+    const buyer = await run("list_applicants", { opportunityId: BRIEF }, db);
+    expect(buyer.applications).toEqual(expect.arrayContaining([
+      expect.objectContaining({ ...active, status: "pending" }),
+      expect.objectContaining({ ...snapshot, agent_id: OTHER, agent: null }),
+    ]));
+    expect(buyer.negotiations).toMatchObject([active]);
+    expect(proposal.agent_name).toBe("Before");
+  });
+
   it("update_opportunity edits an open brief and refuses a closed one", async () => {
     const db = seeded();
     expect(await run("update_opportunity", { opportunityId: BRIEF, title: "Market scan v2", budgetRange: "$800" }, db)).toMatchObject({ ok: true, opportunity: { title: "Market scan v2", budget_range: "$800" } });
@@ -135,6 +163,8 @@ describe("site", () => {
     expect(closed).not.toContain("Edit brief");
   });
   it("says plainly where a listing and a payout stand", () => {
+    expect(listingStatusText({ listed: true })).not.toContain("Public");
+    expect(listingStatusText({ listed: true, moderationStatus: "rejected" })).toContain("private");
     expect(listingStatusText({ listed: false, moderationStatus: "approved" })).toMatch(/^Unlisted/);
     expect(listingStatusText({ listed: true, moderationStatus: "pending" })).toMatch(/^Waiting for review/);
     expect(listingStatusText({ listed: true, moderationStatus: "approved" })).toBe("Public on the marketplace.");

@@ -26,7 +26,8 @@ export async function GET(request: Request) {
       .select("status,arrival_date").eq("profile_id",caller.profileId).eq("account_id",data.stripe_account_id)
       .order("arrival_date",{ascending:false}).limit(1).maybeSingle() : null;
     return Response.json({ok:true,enabled:true,connected:!!data,ready,bank:bank?.data??null},{headers});
-  } catch {
+  } catch (e) {
+    console.error(JSON.stringify({event:'seller_status',ok:false,reason:failureLabel(e)}));
     return Response.json({ok:false,error:"Stripe payout status unavailable"},{headers,status:503});
   }
 }
@@ -56,5 +57,8 @@ export async function POST(request: Request) {
     console.error(JSON.stringify({event:'seller_onboarding',ok:false,reason:failureLabel(e),country:country||null}));
     // Stripe can still refuse a country on our list. Retrying cannot help, so say why.
     if(country && stripeRefusesCountry(e)) return Response.json({ok:false,code:'unsupported_country',error:unsupportedCountryMessage(country)},{status:422,headers});
+    if ((e as {type?:unknown} | null)?.type === 'StripePermissionError') {
+      return Response.json({ok:false,code:'setup_permission',error:`Stripe blocked the setup link. Contact ${supportEmail} from your account email before starting again.`},{status:503,headers});
+    }
     return Response.json({ok:false,error:`Stripe couldn't start payout setup just now. Please try again in a few minutes. If it keeps failing, email ${supportEmail} from your account email.`},{status:503,headers});}
 }

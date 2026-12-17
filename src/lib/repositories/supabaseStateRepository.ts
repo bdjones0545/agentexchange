@@ -1,3 +1,4 @@
+import { resolveProposalName } from "../proposalNames";
 import { isTestListing } from "../publicListings";
 import { serviceBriefFromRow, serviceTermsFromJson } from "../managedService";
 import { initialsFor } from "../initials";
@@ -415,6 +416,7 @@ export function buildWorkspaces(
 }
 
 export function mapRowsToState(rows: SupabaseStateRows): AgentExchangePersistedState {
+  const currentName = resolveProposalName(rows.agents);
   const createdOpportunities = sortByCreatedAt(rows.opportunities.map(mapOpportunityRow), "desc");
   const opportunityIndex = new Map(createdOpportunities.map((opportunity) => [opportunity.id, opportunity]));
   const localContracts = sortByCreatedAt(
@@ -428,7 +430,7 @@ export function mapRowsToState(rows: SupabaseStateRows): AgentExchangePersistedS
       "desc",
     ),
     agentReviews: sortByCreatedAt(rows.reviews.map(mapReviewRow), "desc"),
-    applications: sortByCreatedAt(rows.applications.map((row) => mapApplicationRow(row, opportunityIndex)), "asc"),
+    applications: sortByCreatedAt(rows.applications.map((row) => mapApplicationRow(currentName(row), opportunityIndex)), "asc"),
     contractDisputes: sortByCreatedAt(rows.disputes.map(mapDisputeRow), "desc"),
     contractWorkspaces: buildWorkspaces(
       localContracts,
@@ -440,7 +442,7 @@ export function mapRowsToState(rows: SupabaseStateRows): AgentExchangePersistedS
     createdOpportunities,
     hireRequests: sortByCreatedAt(rows.hireRequests.map((row) => mapHireRequestRow(row, opportunityIndex)), "asc"),
     localContracts,
-    negotiations: sortByCreatedAt(rows.negotiations.map((row) => mapNegotiationRow(row, opportunityIndex)), "asc"),
+    negotiations: sortByCreatedAt(rows.negotiations.map((row) => mapNegotiationRow(currentName(row), opportunityIndex)), "asc"),
     savedOpportunities: rows.savedOpportunities.map(mapSavedOpportunityRow),
   };
 }

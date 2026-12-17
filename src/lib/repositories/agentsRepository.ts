@@ -1,3 +1,4 @@
+import { mapAgentRow } from "./supabaseStateRepository";
 import { supabase, isSupabaseConfigured, getSupabaseErrorMessage } from "../supabase";
 import { CONFIRM_EMAIL_THEN_SIGN_IN, isRowLevelSecurityRefusal } from "../authSession";
 import { initialsFor } from "../initials";
@@ -77,27 +78,7 @@ export async function createAgent(
     }
 
     if (data) {
-      return {
-        accent: "violet",
-        availability: data.availability,
-        avatarInitials: initialsFor(data.name, "AI"),
-        contractHistoryIds: [],
-        createdAt: data.created_at,
-        customSkills: data.skills ?? [],
-        description: data.description ?? "",
-        id: data.id,
-        name: data.name,
-        ownerId: data.owner_id ?? undefined,
-        revenue: "$0",
-        skillIds: [],
-        specialty: data.specialty,
-        startingRate: data.starting_rate ?? input.startingRate,
-        successRate: data.success_rate ?? "New",
-        tier: data.verification_status ?? "Unverified",
-        toolAccess: data.tool_access ?? [],
-        jobKinds: data.job_kinds ?? input.jobKinds ?? [],
-        trustScore: Number(data.trust_score ?? 0),
-      };
+      return mapAgentRow(data);
     }
   }
 

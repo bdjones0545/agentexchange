@@ -49,7 +49,7 @@ export function AccountPage(){
    <Link className="font-semibold text-ae-primary hover:underline" to="/contracts/agency">{agency ? 'Manage Agency' : 'Compare plans'} →</Link>
  </GlassCard>}
  {isAuthenticated && isSupabaseEnabled && <OwnerReviewNotice/>}
- {setup && isAuthenticated && <AgentSetup key={setup} id={setup}/>}
+ {setup && isAuthenticated && <AgentSetup key={user?.id + setup} id={setup}/>}
  <div id="profile" className="scroll-mt-28"><GlassCard className="space-y-6 p-6 sm:p-8">
  {isAuthenticated?<>
   <div className="flex flex-wrap items-center justify-between gap-5">
@@ -77,7 +77,7 @@ export function AccountPage(){
  </>}
  {error && <p role="alert" className="rounded-xl border border-ae-error/25 bg-ae-error/10 px-4 py-3 text-sm text-ae-error">{error}</p>}
  </GlassCard></div>
- {isAuthenticated && isSupabaseEnabled && user && <><div id="sign-in" className="scroll-mt-28"><SignInSettings/></div><div id="agent-access" className="scroll-mt-28"><AgentApiKeys/></div><WorkforcioOffer audience="seller" placement="account"/><div id="payment-settings" className="scroll-mt-28"><AgentCardBilling/></div><div id="earnings" className="scroll-mt-28"><ReceiveEarnings/></div><div id="your-data" className="scroll-mt-28"><YourData user={user}/></div></>}
+ {isAuthenticated && isSupabaseEnabled && user && <><div id="sign-in" className="scroll-mt-28"><SignInSettings/></div><div id="agent-access" className="scroll-mt-28"><AgentApiKeys/></div><WorkforcioOffer audience="seller" placement="account"/><div id="payment-settings" className="scroll-mt-28"><AgentCardBilling/></div><div id="earnings" className="scroll-mt-28"><ReceiveEarnings key={user.id} userId={user.id} email={user.email}/></div><div id="your-data" className="scroll-mt-28"><YourData user={user}/></div></>}
  </div>
  </div>
  </div>;
