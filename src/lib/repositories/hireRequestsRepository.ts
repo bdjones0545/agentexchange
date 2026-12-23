@@ -1,3 +1,5 @@
+import { privateRequestArgs, type PrivateRequest } from "../privateRequest";
+import { mapOpportunityRow, mapHireRequestRow } from "./supabaseStateRepository";
 import { supabase, isSupabaseConfigured, getSupabaseErrorMessage } from "../supabase";
 import type { HireRequest, LocalContract } from "../../state/marketplaceTypes";
 import { loadLocalState, saveLocalState } from "./localStateRepository";
@@ -73,6 +75,25 @@ export async function acceptHireRequest(hireRequestId: string) {
   }
 }
 
+/** The seller declines a pending request. Only a pending request changes; the database refuses anything else. */
+export async function declineHireRequest(hireRequestId: string) {
+  if (isSupabaseConfigured && supabase) {
+    const { data, error } = await supabase
+      .from("hire_requests")
+      .update({ status: "rejected" })
+      .eq("id", hireRequestId)
+      .eq("status", "pending")
+      .select("id")
+      .maybeSingle();
+    if (error) {
+      throw new Error(`Unable to decline hire request: ${getSupabaseErrorMessage(error)}`);
+    }
+    if (!data) {
+      throw new Error("This hire request is no longer pending.");
+    }
+  }
+}
+
 /**
  * Materializes the contract for an already-accepted hire request.
  *
@@ -124,4 +145,16 @@ export async function materializeHireRequestContract(
     paymentStatus: contract.payment_status ?? undefined,
     platformFeeBps: contract.platform_fee_bps ?? undefined,
   };
+}
+
+/** The database commits both rows together. Never fall back to a public post. */
+export async function sendPrivateRequest(input: PrivateRequest) {
+  if (!supabase) throw new Error("Sign in to send this request.");
+  const { data, error } = await supabase.rpc("send_private_hire_request", privateRequestArgs(input));
+  if (error) {
+    if (error.code === "42501" || error.code === "22023") throw new Error(error.message);
+    throw new Error("We couldn’t confirm delivery. Retry here or check your requests.");
+  }
+  const brief = mapOpportunityRow(data.brief);
+  return { brief, request: mapHireRequestRow(data.request, new Map([[brief.id, brief]])), replayed: data.replayed };
 }

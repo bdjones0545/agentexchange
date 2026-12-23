@@ -1,5 +1,5 @@
-import {authorizeAgentTool} from './agentAuthority.js';
 import {readAgentCard, type AgentCard} from './agentCards.js';
+import { currentStripeMode } from "./stripeMode.js";
 // The only writer of money state.
 //
 // payment_status on contracts, and every row in payments / payouts /
@@ -35,11 +35,9 @@ export interface BillingAccount {
 }
 
 export interface Ledger {
-  authorizeAgentPayment?(profileId:string,keyId:string,contractId:string,action:string):Promise<void>;
   getAgentCard?(profileId:string,keyId:string):Promise<AgentCard|null>;
   saveAgentCard?(profileId:string,keyId:string,setupToken:string,card:{id:string;brand:string|null;last4:string|null}):Promise<boolean>;
 
-  hasOpenDisputes(contractId: string): Promise<boolean>;
   getContract(contractId: string): Promise<ContractMoneyRow | null>;
   getBillingAccount(profileId: string): Promise<BillingAccount | null>;
   upsertBillingAccount(profileId: string, patch: Partial<Omit<BillingAccount, "profile_id">> & { card_exp_month?: number | null; card_exp_year?: number | null }): Promise<void>;
@@ -57,6 +55,12 @@ export interface Ledger {
   organizationOwner(organizationId: string | null): Promise<string | null>;
   /** The Stripe PaymentIntent currently holding this contract's funds, if any. */
   authorizedPaymentRef(contractId: string): Promise<string | null>;
+  /**
+   * How many card holds on this contract ended without a capture (cancelled,
+   * lapsed, or an abandoned Checkout). Each one lets the organization fund again
+   * under a fresh operation key; a live or captured hold never does.
+   */
+  endedFundingAttempts?(contractId: string): Promise<number>;
   /** The deliverables' decision state and unresolved disputes, for the release gate. */
   deliverableSummary(contractId: string): Promise<{ total: number; approved: number; submitted: number; openDisputes?: number }>;
 }
@@ -64,12 +68,6 @@ export interface Ledger {
 export function supabaseLedger(client: SupabaseClient = serviceClient(), reader: SupabaseClient = client): Ledger {
   const fail = (step: string, error: { message: string } | null) => new Error(`${step}: ${error?.message ?? "unknown"}`);
   return {
-    async authorizeAgentPayment(profileId,keyId,contractId,action) { await authorizeAgentTool(client,keyId,profileId,action,{contractId},false); },
-    async hasOpenDisputes(contractId) {
-      const {data,error}=await client.from('disputes').select('status').eq('contract_id',contractId);
-      if(error) throw new Error('Could not verify dispute state');
-      return (data ?? []).some(row=>row.status !== 'Resolved');
-    },
     async getContract(contractId) {
       const { data, error } = await reader
         .from("contracts")
@@ -132,6 +130,7 @@ export function supabaseLedger(client: SupabaseClient = serviceClient(), reader:
         status: input.status,
         metadata: input.metadata ?? {},
         authorized_by: input.authorizedBy ?? null,
+        provider_mode: currentStripeMode(),
       }, { onConflict: "provider_ref", ignoreDuplicates: input.kind !== "refund" });
       if (error) throw fail("recordPayment", error);
     },
@@ -159,11 +158,15 @@ export function supabaseLedger(client: SupabaseClient = serviceClient(), reader:
         currency: input.currency,
         status: "pending",
         payment_intent_id: input.paymentIntentId,
+        provider_mode: currentStripeMode(),
       }, {onConflict: "contract_id", ignoreDuplicates: true});
       if (error) throw fail("recordPayout", error);
     },
     async claimEvent(eventId, type, contractId) {
-      const { error } = await client.from("stripe_events").insert({ id: eventId, type, contract_id: contractId ?? null });
+      let { error } = await client.from("stripe_events").insert({ id: eventId, type, contract_id: contractId ?? null });
+      // Another product's event on the shared Stripe account can name an id that
+      // is not one of our contracts; record the event without it.
+      if (error?.code === "23503" && contractId) ({ error } = await client.from("stripe_events").insert({ id: eventId, type, contract_id: null }));
       if (error) {
         if (error.code === "23505") return false; // already claimed: a redelivery
         throw fail("claimEvent", error);
@@ -185,6 +188,12 @@ export function supabaseLedger(client: SupabaseClient = serviceClient(), reader:
       const { data, error } = await reader.from("organizations").select("owner_id").eq("id", organizationId).maybeSingle();
       if (error) throw fail("owner lookup", error);
       return (data?.owner_id as string | undefined) ?? null;
+    },
+    async endedFundingAttempts(contractId) {
+      const { count, error } = await reader.from("payments").select("id", { count: "exact", head: true })
+        .eq("contract_id", contractId).eq("kind", "charge").eq("status", "failed");
+      if (error) throw fail("endedFundingAttempts", error);
+      return count ?? 0;
     },
     async authorizedPaymentRef(contractId) {
       const { data } = await client

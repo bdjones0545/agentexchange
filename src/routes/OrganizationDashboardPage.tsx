@@ -60,7 +60,7 @@ export function OrganizationDashboardPage() {
   // signed-in user posted decide which organizations it can open.
   // The owner sees all of their own briefs here, including [test] ones the public lists hide.
   const ownOpportunities = isSharedMode
-    ? createdOpportunities.filter((opportunity) => ownsOpportunity(opportunity.id))
+    ? createdOpportunities.filter((opportunity) => !opportunity.privateAgentId && ownsOpportunity(opportunity.id))
     : opportunities;
   const allContracts = localContracts.map((contract) => {
     const workspace = contractWorkspaces.find(

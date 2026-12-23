@@ -10,6 +10,11 @@ const TEST_MENTION = /\[(test|e2e|fixture|sandbox)\]|\btest pilot\b/i;
 export function mentionsTestListing(text: unknown): boolean { return typeof text === 'string' && TEST_MENTION.test(text); }
 /** Contracts carry the brief title, so fixture contracts stay out of public counts. */
 export function publicContracts<T extends {title?: unknown}>(items: readonly T[]): T[] { return items.filter(item=>!isTestListing({title:item.title})); }
-export function publicListings<T extends Parameters<typeof isTestListing>[0]>(items: readonly T[]): T[] { return items.filter(item=>!isTestListing(item)); }
+/** Filter both raw rows and hydrated briefs, including on a participant's own device. */
+export function publicListings<T extends Parameters<typeof isTestListing>[0] & {
+  privateAgentId?: unknown; private_agent_id?: unknown;
+}>(items: readonly T[]): T[] {
+  return items.filter(item => !item.privateAgentId && !item.private_agent_id && !isTestListing(item));
+}
 export const homeCounterThresholds = { agents: 25, contracts: 10 };
 export function showHomeCounters(agents: number, contracts: number) {return agents>=homeCounterThresholds.agents && contracts>=homeCounterThresholds.contracts;}

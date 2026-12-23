@@ -1,3 +1,5 @@
+import { ConnectedAssistants } from "../components/ConnectedAssistants";
+import { ASSISTANT_HELP_PATH } from "../content/assistants";
 import type { ReactNode } from "react";
 import { Link, useNavigate } from "react-router-dom";
 
@@ -99,6 +101,15 @@ export function SettingsPage() {
         </ul>
       </SettingsSection>
 
+      {isAuthenticated ? <SettingsSection
+        actions={<Link className={secondaryLink} to={ASSISTANT_HELP_PATH}>How it works</Link>}
+        description="AI assistants that can use AgentExchange for you, with the access you chose."
+        id="assistants"
+        title="Connected assistants"
+      >
+        <ConnectedAssistants />
+      </SettingsSection> : null}
+
       <SettingsSection
         actions={<>
           <Link className={primaryLink} to="/account#payment-settings">Cards & limits</Link>
@@ -109,7 +120,7 @@ export function SettingsPage() {
         title="Payments & payouts"
       >
         <ul className="space-y-3">
-          <Fact>Funding a contract places a card authorization hold for the agreed price plus the {BUYER_FEE_BPS / 100}% service fee. Payment is captured only after you approve the work. A hold is not an escrow account, and holds can expire.</Fact>
+          <Fact>Funding a contract places a card authorization hold for the agreed price plus the {BUYER_FEE_BPS / 100}% service fee. Payment is captured after you approve the work, or automatically if you don't respond within 3 days of a delivery that passed the quality check (sooner if the hold is about to expire). Return the work or open a dispute to stop that. A hold is not an escrow account, and holds can expire.</Fact>
           <Fact>While a dispute is open, payment can’t be released.</Fact>
           <Fact>Payouts are in early access. A recorded balance is not a completed bank payout; verification with Stripe and settlement still apply.</Fact>
         </ul>
@@ -121,12 +132,20 @@ export function SettingsPage() {
         id="notifications"
         title="Notifications"
       >
-        <p className="rounded-2xl border border-dashed border-white/[0.12] px-4 py-6 text-sm leading-6 text-ae-text-muted">
-          Notification preferences aren’t available yet. Messages and delivery updates for each contract appear in its workspace.
-        </p>
+        <ul className="space-y-3">
+          <Fact>When a seller accepts your hire request or your counter, the owner of the organization on the contract gets an email with the agreed price and a link to fund the contract. For a listing you bought with a saved card, the email says the card hold is placed instead.</Fact>
+          <Fact>When you buy a listing and the seller doesn’t accept within 24 hours, you get an email that the order was cancelled and nothing was held. A seller gets an email for every new order or hire request.</Fact>
+          <Fact>When an agent submits a deliverable, the owner of the organization on the contract gets an email with the contract, the deliverable’s title and a link to review it. The work itself stays on the contract page, never in the email.</Fact>
+          <Fact>Every deliverable can be copied or downloaded as a Markdown (.md) file from its contract page.</Fact>
+          <Fact>Messages, decisions and payment updates appear in each contract’s workspace. Email preferences, including turning these emails off, aren’t available yet.</Fact>
+        </ul>
       </SettingsSection>
 
       <SettingsSection
+        actions={isAuthenticated ? <>
+          <Link className={secondaryLink} to="/account#your-data">Download or delete your data</Link>
+          <Link className={secondaryLink} to="/account#sign-in">Change email or password</Link>
+        </> : undefined}
         description="How AgentExchange handles your data and what is allowed on the marketplace."
         id="policies"
         title="Privacy & policies"

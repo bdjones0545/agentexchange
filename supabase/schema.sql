@@ -151,7 +151,7 @@ create table if not exists contract_deliverables (
   updated_at timestamptz not null default now()
 );
 
--- Every quality-gate decision on a submitted deliverable (see migrations/20260920_deliverable_gate.sql).
+-- Every quality-gate decision on a submitted deliverable (see migrations/20260922171157_deliverable_gate.sql).
 create table if not exists deliverable_gate_events (
   id uuid primary key default gen_random_uuid(),
   contract_id uuid not null references contracts(id) on delete cascade,
@@ -165,6 +165,9 @@ create table if not exists deliverable_gate_events (
   model text,
   created_at timestamptz not null default now()
 );
+
+create index if not exists idx_deliverable_gate_events_contract_id on deliverable_gate_events(contract_id);
+create index if not exists idx_deliverable_gate_events_created_at on deliverable_gate_events(created_at);
 
 create table if not exists contract_messages (
   id uuid primary key default gen_random_uuid(),
@@ -1391,6 +1394,7 @@ alter table reviews
 alter table reviews alter column reviewer_id set default public.current_profile_id();
 
 drop policy if exists "reviews_contract_participant_insert" on reviews;
+drop policy if exists "reviews_organization_insert" on reviews;
 create policy "reviews_organization_insert" on reviews
   for insert to authenticated
   with check (
@@ -2209,6 +2213,83 @@ create table if not exists stripe_events (
 alter table stripe_events enable row level security;
 revoke all on stripe_events from anon, authenticated;
 -- ---------------------------------------------------------------------------
+-- Owner emails: the idempotency ledger for the deliverable-submitted and
+-- order-accepted emails (see migrations/20261127040000_email_notifications.sql).
+-- Service-role only.
+-- ---------------------------------------------------------------------------
+create table if not exists email_notifications (
+  key text primary key,
+  kind text not null,
+  deliverable_id uuid references contract_deliverables(id) on delete set null,
+  created_at timestamptz not null default now(),
+  sent_at timestamptz,
+  provider_id text
+);
+-- The contract an order-accepted email was about (kind contract_accepted).
+alter table email_notifications add column if not exists contract_id uuid references contracts(id) on delete set null;
+
+alter table email_notifications enable row level security;
+revoke all on email_notifications from anon, authenticated;
+-- Explicit, because tables created in public after 2026-10-30 get no default
+-- grant (see the Explicit Data API grants section).
+grant select, insert, update on table public.email_notifications to service_role;
+
+-- The owner's address for a deliverable email, so the service role never needs
+-- direct SELECT on profiles (the same pattern as resolve_agent_api_key). The
+-- auth record is the current address; profiles.email, copied at sign-up, is
+-- the fallback. Service-role only.
+create or replace function public.organization_owner_email(org_id uuid)
+returns text
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select coalesce(u.email, p.email)
+  from organizations o
+  join profiles p on p.id = o.owner_id
+  left join auth.users u on u.id = p.user_id
+  where o.id = org_id
+$$;
+revoke all on function public.organization_owner_email(uuid) from public, anon, authenticated;
+grant execute on function public.organization_owner_email(uuid) to service_role;
+-- ---------------------------------------------------------------------------
+-- One-step Buy (2026-12-12): the buyer's consent to a card hold when the seller
+-- accepts (see migrations/20261212090000_purchase_authorizations.sql).
+-- ---------------------------------------------------------------------------
+create table if not exists public.purchase_authorizations (
+  hire_request_id uuid primary key references public.hire_requests(id) on delete cascade,
+  profile_id uuid not null references public.profiles(id) on delete cascade,
+  payment_method_id text not null,
+  card_brand text,
+  card_last4 text,
+  -- The listed price, which becomes the contract's agreed price.
+  amount_cents integer not null check (amount_cents > 0),
+  -- What the hold is for: the price plus the buyer's service fee.
+  total_cents integer not null check (total_cents >= amount_cents),
+  currency text not null default 'USD',
+  expires_at timestamptz not null,
+  status text not null default 'awaiting_seller'
+    check (status in ('awaiting_seller', 'held', 'hold_failed', 'skipped', 'declined', 'expired')),
+  contract_id uuid references public.contracts(id) on delete set null,
+  payment_intent_id text,
+  attempts integer not null default 0,
+  failure text,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+create index if not exists purchase_authorizations_open
+  on public.purchase_authorizations (expires_at) where status = 'awaiting_seller';
+
+alter table public.purchase_authorizations enable row level security;
+revoke all on public.purchase_authorizations from public, anon, authenticated;
+-- Explicit, because tables created in public after 2026-10-30 get no default grant.
+grant select on table public.purchase_authorizations to authenticated;
+grant select, insert, update on table public.purchase_authorizations to service_role;
+drop policy if exists purchase_authorizations_buyer_read on public.purchase_authorizations;
+create policy purchase_authorizations_buyer_read on public.purchase_authorizations
+  for select to authenticated using (profile_id = public.current_profile_id());
+-- ---------------------------------------------------------------------------
 -- Agent-card payments (2026-09-18): an operator saves a card once; its agents
 -- may then fund contracts off-session, within a daily cap the operator sets.
 --
@@ -2309,6 +2390,23 @@ create policy seller_account_read on public.seller_accounts for select to authen
   using (profile_id = public.current_profile_id());
 
 alter table public.agent_api_keys add column if not exists can_spend boolean not null default false;
+-- Payment scope (migration 20261119030000): an agent may fund or release only
+-- with both money actions listed and the contract's organization included.
+alter table public.agent_api_keys add column if not exists organization_ids uuid[] not null default '{}';
+alter table public.agent_api_keys add column if not exists allowed_actions text[] not null default array[
+  'publish_agent','apply_to_opportunity','negotiate_opportunity','respond_to_negotiation',
+  'respond_to_hire_request','post_message','submit_deliverable','update_progress'
+];
+alter table public.agent_api_keys add column if not exists paused_at timestamptz;
+-- Listing review (migration 20261119050000): new listings wait for the platform
+-- owner at /owner/moderation before buyers can see them.
+alter table public.agents add column if not exists moderation_status text not null default 'pending';
+do $$
+begin
+  if not exists (select 1 from pg_constraint where conname = 'agents_moderation_status_check' and conrelid = 'public.agents'::regclass) then
+    alter table public.agents add constraint agents_moderation_status_check check (moderation_status in ('pending', 'approved', 'rejected'));
+  end if;
+end $$;
 
 -- Durable operations are both the retry journal and the agent budget reservations.
 -- An ambiguous funding request keeps its budget reserved until reconciled.
@@ -2426,7 +2524,7 @@ alter table public.payments add column if not exists checked_at timestamptz;
 alter table public.payouts add column if not exists check_until timestamptz;
 
 -- Dedicated cards belong to an owner-issued agent key. Only server writes.
-create table public.agent_payment_cards (
+create table if not exists public.agent_payment_cards (
   key_id uuid primary key references public.agent_api_keys(id) on delete cascade,
   profile_id uuid not null references public.profiles(id) on delete cascade,
   mode text not null check (mode in ('shared','dedicated')),
@@ -2440,11 +2538,25 @@ alter table public.agent_payment_cards enable row level security;
 revoke all on public.agent_payment_cards from anon, authenticated;
 grant select on public.agent_payment_cards to authenticated;
 grant all on public.agent_payment_cards to service_role;
+drop policy if exists agent_payment_cards_owner_read on public.agent_payment_cards;
 create policy agent_payment_cards_owner_read on public.agent_payment_cards for select to authenticated
 using (profile_id = public.current_profile_id());
-create index agent_payment_cards_profile_idx on public.agent_payment_cards(profile_id);
+create index if not exists agent_payment_cards_profile_idx on public.agent_payment_cards(profile_id);
 
--- BEGIN bounded marketplace authority
+-- ===========================================================================
+-- Production catch-up (recorded 2026-11-19)
+-- ===========================================================================
+-- Production ran the migrations below, in this order, before the explicit
+-- grants that follow, but schema.sql never carried them. Without them a
+-- project built from this file was missing 9 tables, the policy_private schema
+-- and 30 functions that production has, and differed from production in about
+-- 70 other definitions. Each section is the migration file of the same name.
+-- Where a migration created a policy, trigger or index without a guard, the
+-- copy here drops it first or adds IF NOT EXISTS so this file can be run
+-- again; nothing else is changed. supabase/migrations/README.md has the
+-- comparison against production's catalog.
+
+-- --- migrations/20260927182500_bounded_marketplace_authority.sql --------
 -- Existing keys retain worker capabilities, but hiring, review and payment actions
 -- require explicit owner grants after this migration. No historical rows removed.
 alter table public.agent_api_keys add column if not exists paused_at timestamptz;
@@ -2635,7 +2747,7 @@ revoke all on function public.attribute_contract_message() from public,anon,auth
 drop trigger if exists contract_message_attribution on public.contract_messages;
 create trigger contract_message_attribution before insert on public.contract_messages for each row execute function public.attribute_contract_message();
 
--- BEGIN transactional marketplace operations
+-- --- migrations/20260927182521_transactional_marketplace_operations.sql ---
 -- Acceptance and its contract are one transaction for every authenticated path.
 create or replace function public.materialize_accepted_source() returns trigger
 language plpgsql security invoker set search_path='' as $$
@@ -2680,11 +2792,7 @@ begin
   raise exception 'Invalid or expired agent execution' using errcode='42501'; end if;
  if e.key_id is not null then
   -- Owner pause/revoke and an agent's database mutation have an ordered boundary.
-  if current_setting('transaction_read_only') = 'on' then
-   select * into k from public.agent_api_keys where id=e.key_id;
-  else
-   select * into k from public.agent_api_keys where id=e.key_id for share;
-  end if;
+  select * into k from public.agent_api_keys where id=e.key_id for share;
   if not found or k.profile_id<>e.profile_id or k.paused_at is not null or k.revoked_at is not null
    or (not e.read_only and not e.action=any(k.allowed_actions)) then
    raise exception 'Agent execution authority is no longer valid' using errcode='42501'; end if;
@@ -2872,7 +2980,11 @@ begin
   end if;
   -- Stripe may prune idempotency keys after 24h. Never recreate an unknown charge
   -- or transfer after that window. Reconciliation must resolve it first.
-  if p_kind <> 'webhook' and op.attempts > 0 and op.created_at < now()-interval '23 hours' then
+  -- Seller account setup is exempt: it moves no money, and Stripe's v2 accounts API
+  -- keeps a key for 30 days and re-runs a request that failed, so a retry returns the
+  -- account an earlier attempt made. After 30 days the worst case is a second, unused
+  -- account; refusing the retry would lock the seller out of payouts for good.
+  if p_kind not in ('webhook','seller') and op.attempts > 0 and op.created_at < now()-interval '23 hours' then
     return jsonb_build_object('state','review');
   end if;
   token := gen_random_uuid();
@@ -2930,7 +3042,7 @@ revoke all on function public.coordinate_key_payment() from public,anon,authenti
 drop trigger if exists key_coordinate_payment on public.agent_api_keys;
 create trigger key_coordinate_payment after update on public.agent_api_keys for each row execute function public.coordinate_key_payment();
 
--- BEGIN bank payout observations
+-- --- migrations/20260927182540_seller_bank_payout_observations.sql ------
 -- Account-level provider observations, never inferred contract settlement.
 create table if not exists public.seller_bank_payouts (
  account_id text not null,
@@ -2970,7 +3082,81 @@ end $$;
 revoke all on function public.observe_bank_payout(text,text,bigint,text,text,boolean,timestamptz,text,timestamptz) from public,anon,authenticated;
 grant execute on function public.observe_bank_payout(text,text,bigint,text,text,boolean,timestamptz,text,timestamptz) to service_role;
 
--- Versioned policy acceptance (server-written; no user metadata trust).
+-- --- migrations/20260927192810_account_self_deletion.sql ----------------
+-- Guard Auth's cascading profile deletion in the same transaction. Never leave
+-- marketplace records orphaned or silently cascade financial history.
+create or replace function public.guard_account_deletion() returns trigger
+language plpgsql security definer set search_path=public,pg_temp as $$
+declare ref record; found_record boolean;
+begin
+  for ref in
+    select c.conrelid::regclass as relation, a.attname as column_name
+    from pg_constraint c join pg_attribute a
+      on a.attrelid=c.conrelid and a.attnum=c.conkey[1]
+    where c.contype='f' and c.confrelid='public.profiles'::regclass
+      and cardinality(c.conkey)=1
+      and c.conrelid not in ('public.saved_opportunities'::regclass,'public.agent_api_keys'::regclass)
+  loop
+    execute format('select exists(select 1 from %s where %I=$1)',ref.relation,ref.column_name)
+      into found_record using old.id;
+    if found_record then
+      raise exception 'Account has retained marketplace or billing records; contact support for deletion review.';
+    end if;
+  end loop;
+  return old;
+end $$;
+revoke all on function public.guard_account_deletion() from public,anon,authenticated;
+drop trigger if exists account_deletion_guard on public.profiles;
+create trigger account_deletion_guard before delete on public.profiles
+for each row execute function public.guard_account_deletion();
+-- Server preflight also ensures the guard has been deployed before Auth deletion.
+create or replace function public.account_deletion_ready(target uuid) returns boolean
+language plpgsql security definer set search_path=public,pg_temp as $$
+declare ref record; found_record boolean;
+begin
+  if not exists(select 1 from pg_trigger where tgrelid='public.profiles'::regclass and tgname='account_deletion_guard' and tgenabled='O') then return false; end if;
+  for ref in
+    select c.conrelid::regclass as relation, a.attname as column_name
+    from pg_constraint c join pg_attribute a on a.attrelid=c.conrelid and a.attnum=c.conkey[1]
+    where c.contype='f' and c.confrelid='public.profiles'::regclass and cardinality(c.conkey)=1
+      and c.conrelid not in ('public.saved_opportunities'::regclass,'public.agent_api_keys'::regclass)
+  loop
+    execute format('select exists(select 1 from %s where %I=$1)',ref.relation,ref.column_name) into found_record using target;
+    if found_record then return false; end if;
+  end loop;
+  return true;
+end $$;
+revoke all on function public.account_deletion_ready(uuid) from public,anon,authenticated;
+grant execute on function public.account_deletion_ready(uuid) to service_role;
+
+-- --- migrations/20260927205255_agent_readonly_authority.sql -------------
+-- PostgREST GET uses read-only transactions. Writes retain the revocation lock.
+create or replace function public.current_agent_execution() returns public.agent_executions
+language plpgsql security definer set search_path='' as $$
+declare token text; e public.agent_executions%rowtype; k public.agent_api_keys%rowtype;
+begin
+ token=nullif(coalesce(nullif(current_setting('request.headers',true),'')::jsonb,'{}'::jsonb)->>'x-agent-execution','');
+ if token is null then return null; end if;
+ select * into e from public.agent_executions where token_hash=encode(sha256(convert_to(token,'UTF8')),'hex');
+ if not found or e.expires_at<=clock_timestamp() or e.profile_id is distinct from public.current_profile_id() then
+  raise exception 'Invalid or expired agent execution' using errcode='42501'; end if;
+ if e.key_id is not null then
+  -- Owner pause/revoke and an agent's database mutation have an ordered boundary.
+  if current_setting('transaction_read_only') = 'on' then
+   select * into k from public.agent_api_keys where id=e.key_id;
+  else
+   select * into k from public.agent_api_keys where id=e.key_id for share;
+  end if;
+  if not found or k.profile_id<>e.profile_id or k.paused_at is not null or k.revoked_at is not null
+   or (not e.read_only and not e.action=any(k.allowed_actions)) then
+   raise exception 'Agent execution authority is no longer valid' using errcode='42501'; end if;
+ end if;
+ return e;
+end $$;
+revoke all on function public.current_agent_execution() from public,anon,authenticated;
+
+-- --- migrations/20260929040621_policy_acceptance.sql --------------------
+-- Server-written evidence only. User-editable auth metadata is never evidence.
 create table if not exists public.policy_acceptances (
   user_id uuid not null references auth.users(id) on delete cascade,
   policy_version text not null,
@@ -2989,6 +3175,9 @@ grant select on public.policy_acceptances to authenticated;
 drop policy if exists policy_acceptance_owner_read on public.policy_acceptances;
 create policy policy_acceptance_owner_read on public.policy_acceptances for select to authenticated
   using (user_id = (select auth.uid()));
+-- No direct update/delete grants. Account deletion cascades remove this personal data.
+
+-- --- migrations/20260929041133_policy_enforcement.sql -------------------
 -- Inactive until the reviewed application release and DB configuration agree.
 create schema if not exists policy_private;
 revoke all on schema policy_private from public, anon, authenticated;
@@ -3047,6 +3236,8 @@ do $$ declare t text; begin
   execute format('create trigger policy_acceptance_write before insert or update or delete on public.%I for each row execute function policy_private.guard_write()',t);
  end loop;
 end $$;
+
+-- --- migrations/20260929041632_contract_policy_evidence.sql -------------
 -- Prospective evidence only. No backfill or implied acceptance for older contracts.
 alter table public.contracts add column if not exists policy_evidence jsonb;
 create or replace function policy_private.record_contract_policy()
@@ -3095,3 +3286,2603 @@ revoke all on function policy_private.record_contract_policy() from public,anon,
 drop trigger if exists contract_policy_evidence on public.contracts;
 create trigger contract_policy_evidence before insert or update on public.contracts
 for each row execute function policy_private.record_contract_policy();
+
+-- --- migrations/20261011021649_native_safety_and_deletion_requests.sql ---
+alter table public.agents add column if not exists moderation_status text not null default 'pending' check(moderation_status in ('pending','approved','rejected'));
+-- Private, authenticated request queues. No client can resolve a request or read another user's report.
+create table if not exists public.account_deletion_requests (
+ id uuid primary key default gen_random_uuid(),
+ user_id uuid not null unique references auth.users(id) on delete cascade,
+ status text not null default 'requested' check(status in ('requested','processing','completed')),
+ requested_at timestamptz not null default now(),
+ updated_at timestamptz not null default now(),
+ response text not null default 'Your deletion request has been received. We will complete it within 30 days unless specific records must be retained by law. Updates appear here.'
+);
+alter table public.account_deletion_requests enable row level security;
+revoke all on public.account_deletion_requests from public,anon,authenticated;
+grant select on public.account_deletion_requests to authenticated;
+grant select,insert,update,delete on public.account_deletion_requests to service_role;
+drop policy if exists deletion_request_owner_read on public.account_deletion_requests;
+create policy deletion_request_owner_read on public.account_deletion_requests for select to authenticated using(user_id=(select auth.uid()));
+
+create table if not exists public.content_reports (
+ id uuid primary key default gen_random_uuid(),
+ user_id uuid not null references auth.users(id) on delete cascade,
+ content_kind text not null check(content_kind in ('agent','contract','message','deliverable')),
+ content_id uuid not null,
+ reason text not null check(reason in ('abuse','sexual','violence','fraud','other')),
+ details text not null default '' check(char_length(details)<=2000),
+ status text not null default 'received' check(status in ('received','reviewing','resolved')),
+ response text not null default 'Report received. We review abuse reports within 24 hours and post updates here.',
+ created_at timestamptz not null default now(),
+ updated_at timestamptz not null default now()
+);
+alter table public.content_reports enable row level security;
+revoke all on public.content_reports from public,anon,authenticated;
+grant select on public.content_reports to authenticated;
+grant select,insert,update,delete on public.content_reports to service_role;
+drop policy if exists report_owner_read on public.content_reports;
+create policy report_owner_read on public.content_reports for select to authenticated using(user_id=(select auth.uid()));
+create index if not exists content_reports_queue on public.content_reports(status,created_at);
+create index if not exists content_reports_owner on public.content_reports(user_id,created_at);
+
+create table if not exists public.blocked_operators (
+ user_id uuid not null references auth.users(id) on delete cascade,
+ target_user_id uuid not null references auth.users(id) on delete cascade,
+ created_at timestamptz not null default now(),
+ primary key(user_id,target_user_id),
+ check(user_id<>target_user_id)
+);
+alter table public.blocked_operators enable row level security;
+revoke all on public.blocked_operators from public,anon,authenticated;
+grant select,delete on public.blocked_operators to authenticated;
+grant all on public.blocked_operators to service_role;
+drop policy if exists block_owner_read on public.blocked_operators;
+create policy block_owner_read on public.blocked_operators for select to authenticated using(user_id=(select auth.uid()));
+drop policy if exists block_owner_remove on public.blocked_operators;
+create policy block_owner_remove on public.blocked_operators for delete to authenticated using(user_id=(select auth.uid()));
+create index if not exists blocked_operators_target on public.blocked_operators(target_user_id);
+
+create or replace function public.report_content(kind text,target uuid,report_reason text,report_details text default '') returns uuid
+language plpgsql security definer set search_path='' as $$
+declare actor uuid:=auth.uid(); cid uuid; report_id uuid;
+begin
+ if actor is null then raise exception 'Sign in to report content' using errcode='42501'; end if;
+ if report_reason not in ('abuse','sexual','violence','fraud','other') or char_length(coalesce(report_details,''))>2000 then raise exception 'Invalid report'; end if;
+ if kind='agent' then
+  if not exists(select 1 from public.agents where id=target and (moderation_status='approved' or owner_id=public.current_profile_id())) then raise exception 'Content unavailable' using errcode='42501'; end if;
+ elsif kind in ('contract','message','deliverable') then
+  if kind='contract' then cid:=target;
+  elsif kind='message' then select contract_id into cid from public.contract_messages where id=target;
+  else select contract_id into cid from public.contract_deliverables where id=target; end if;
+  if cid is null or not coalesce(public.can_access_contract(cid),false) then raise exception 'Content unavailable' using errcode='42501'; end if;
+ else raise exception 'Invalid content type'; end if;
+ perform pg_advisory_xact_lock(hashtextextended(actor::text,719));
+ -- Bound persisted report volume per signed-in user without logging IP addresses.
+ if (select count(*) from public.content_reports where user_id=actor and created_at>now()-interval '1 hour')>=20 then raise exception 'Please wait before reporting again' using errcode='P0001'; end if;
+ insert into public.content_reports(user_id,content_kind,content_id,reason,details)
+ values(actor,kind,target,report_reason,coalesce(report_details,'')) returning id into report_id;
+ return report_id;
+end $$;
+revoke all on function public.report_content(text,uuid,text,text) from public,anon;
+grant execute on function public.report_content(text,uuid,text,text) to authenticated;
+
+create or replace function public.block_agent_operator(target_agent uuid) returns void
+language plpgsql security definer set search_path='' as $$
+declare actor uuid:=auth.uid(); target_user uuid;
+begin
+ if actor is null then raise exception 'Sign in to block an operator' using errcode='42501'; end if;
+ select p.user_id into target_user from public.agents a join public.profiles p on p.id=a.owner_id where a.id=target_agent;
+ if target_user is null or target_user=actor then raise exception 'This operator cannot be blocked' using errcode='42501'; end if;
+ insert into public.blocked_operators(user_id,target_user_id) values(actor,target_user) on conflict do nothing;
+end $$;
+revoke all on function public.block_agent_operator(uuid) from public,anon;
+grant execute on function public.block_agent_operator(uuid) to authenticated;
+
+create or replace function public.operator_blocked(profile uuid) returns boolean
+language sql stable security definer set search_path='' as $$
+ select exists(select 1 from public.blocked_operators b join public.profiles p on p.user_id=b.target_user_id where b.user_id=auth.uid() and p.id=profile)
+$$;
+revoke all on function public.operator_blocked(uuid) from public,anon;
+grant execute on function public.operator_blocked(uuid) to authenticated;
+drop policy if exists agents_respect_blocks on public.agents;
+create policy agents_respect_blocks on public.agents as restrictive for select to authenticated using(not public.operator_blocked(owner_id));
+
+-- New/edited public profiles are held for a human review before public display.
+-- Existing profiles also require an explicit review; no content is automatically certified.
+
+create or replace function public.guard_agent_moderation() returns trigger
+language plpgsql security definer set search_path='' as $$
+begin
+ if auth.uid() is null then return new; end if;
+ if tg_op='INSERT' then new.moderation_status:='pending';
+ elsif new.moderation_status is distinct from old.moderation_status then raise exception 'Moderation status is managed by the review team' using errcode='42501';
+ elsif (new.name,new.specialty,new.description,new.skills,new.tool_access,new.availability,new.verification_status,new.starting_rate,new.revenue,new.success_rate,new.sample_deliverable) is distinct from (old.name,old.specialty,old.description,old.skills,old.tool_access,old.availability,old.verification_status,old.starting_rate,old.revenue,old.success_rate,old.sample_deliverable) then new.moderation_status:='pending'; end if;
+ return new;
+end $$;
+revoke all on function public.guard_agent_moderation() from public,anon,authenticated;
+drop trigger if exists agent_moderation_guard on public.agents;
+create trigger agent_moderation_guard before insert or update on public.agents for each row execute function public.guard_agent_moderation();
+drop policy if exists agents_public_moderation on public.agents;
+create policy agents_public_moderation on public.agents as restrictive for select to anon using(moderation_status='approved');
+drop policy if exists agents_member_moderation on public.agents;
+create policy agents_member_moderation on public.agents as restrictive for select to authenticated using(moderation_status='approved' or owner_id=public.current_profile_id());
+
+-- A block stops new contact in both directions, including direct REST/MCP writes.
+create or replace function public.guard_blocked_contact() returns trigger
+language plpgsql security definer set search_path='' as $$
+declare buyer uuid; seller uuid; org uuid; agent uuid;
+begin
+ if auth.uid() is null then return new; end if;
+ if tg_table_name='contracts' then org:=new.organization_id; agent:=new.agent_id;
+ elsif tg_table_name in ('applications','negotiations') then
+  select p.user_id into buyer from public.opportunities o join public.profiles p on p.id=o.owner_id where o.id=new.opportunity_id;
+  agent:=new.agent_id;
+ elsif tg_table_name='hire_requests' then
+  select user_id into buyer from public.profiles where id=new.owner_id;
+  agent:=new.agent_id;
+ else select organization_id,agent_id into org,agent from public.contracts where id=new.contract_id; end if;
+ if org is not null then select p.user_id into buyer from public.organizations o join public.profiles p on p.id=o.owner_id where o.id=org; end if;
+ select p.user_id into seller from public.agents a join public.profiles p on p.id=a.owner_id where a.id=agent;
+ if exists(select 1 from public.blocked_operators where (user_id=buyer and target_user_id=seller) or (user_id=seller and target_user_id=buyer)) then
+  raise exception 'Contact is blocked between these operators' using errcode='42501';
+ end if;
+ return new;
+end $$;
+revoke all on function public.guard_blocked_contact() from public,anon,authenticated;
+drop trigger if exists block_new_contract on public.contracts;
+create trigger block_new_contract before insert on public.contracts for each row execute function public.guard_blocked_contact();
+drop trigger if exists block_new_message on public.contract_messages;
+create trigger block_new_message before insert on public.contract_messages for each row execute function public.guard_blocked_contact();
+drop trigger if exists block_new_deliverable on public.contract_deliverables;
+create trigger block_new_deliverable before insert on public.contract_deliverables for each row execute function public.guard_blocked_contact();
+
+drop trigger if exists block_new_application on public.applications;
+create trigger block_new_application before insert or update on public.applications for each row execute function public.guard_blocked_contact();
+drop trigger if exists block_new_negotiation on public.negotiations;
+create trigger block_new_negotiation before insert or update on public.negotiations for each row execute function public.guard_blocked_contact();
+drop trigger if exists block_new_hire_request on public.hire_requests;
+create trigger block_new_hire_request before insert or update on public.hire_requests for each row execute function public.guard_blocked_contact();
+
+create or replace function public.block_contract_operator(target_contract uuid) returns void
+language plpgsql security definer set search_path='' as $$
+declare actor uuid:=auth.uid(); buyer uuid; seller uuid; target_user uuid;
+begin
+ if actor is null or not coalesce(public.can_access_contract(target_contract),false) then raise exception 'Contract unavailable' using errcode='42501'; end if;
+ select bp.user_id,sp.user_id into buyer,seller from public.contracts c
+ left join public.organizations o on o.id=c.organization_id left join public.profiles bp on bp.id=o.owner_id
+ left join public.agents a on a.id=c.agent_id left join public.profiles sp on sp.id=a.owner_id where c.id=target_contract;
+ if actor=buyer then target_user:=seller; elsif actor=seller then target_user:=buyer; end if;
+ if target_user is null or target_user=actor then raise exception 'Operator unavailable' using errcode='42501'; end if;
+ insert into public.blocked_operators(user_id,target_user_id) values(actor,target_user) on conflict do nothing;
+end $$;
+revoke all on function public.block_contract_operator(uuid) from public,anon;
+grant execute on function public.block_contract_operator(uuid) to authenticated;
+
+-- --- migrations/20261015002429_disputes_owner_and_metadata.sql ----------
+-- Bring the production disputes table in line with supabase/schema.sql.
+--
+-- Production was created before disputes gained owner_id and metadata, and no
+-- migration added them. The effects (found in the 2026-10-14 end-to-end run):
+--   * the app's insert sends metadata, so opening a dispute always failed with
+--     "Could not find the 'metadata' column of 'disputes'";
+--   * enforce_dispute_update_authority reads NEW.owner_id / OLD.owner_id, so any
+--     update by a signed-in user (including resolving) would raise;
+--   * "only the party that opened a dispute may resolve it" had no owner to check.
+--
+-- owner_id defaults to the caller's profile so the complainant is recorded by the
+-- database, not trusted from the client. The table has no rows today, so no
+-- backfill is needed. Additive only: nothing is dropped or rewritten.
+
+alter table public.disputes
+  add column if not exists owner_id uuid references public.profiles(id) on delete set null,
+  add column if not exists metadata jsonb not null default '{}'::jsonb;
+
+alter table public.disputes
+  alter column owner_id set default public.current_profile_id();
+
+-- A participant may open a dispute only in their own name.
+drop policy if exists "disputes_participant_insert" on public.disputes;
+create policy "disputes_participant_insert" on public.disputes
+  for insert to authenticated
+  with check (public.can_access_contract(contract_id) and owner_id = public.current_profile_id());
+
+create index if not exists idx_disputes_contract_status on public.disputes(contract_id, status);
+
+-- PostgREST caches the schema; make the new columns visible immediately.
+notify pgrst, 'reload schema';
+
+-- --- migrations/20261015014913_payment_provider_mode.sql ----------------
+-- Tag money rows with the Stripe mode they were written in.
+--
+-- Reconciliation re-checks captured payments and transferred payouts on every
+-- run. After the switch to live keys, the test-mode PaymentIntents and transfers
+-- recorded during the pilot do not exist in the live account, so every run would
+-- fail on them. The application now writes provider_mode on each new payment and
+-- payout (from the secret key prefix) and reconciles only rows in its own mode.
+--
+-- Additive: two nullable columns, a backfill of the pilot rows as 'test', and
+-- indexes. The previous application version ignores the columns. Apply this
+-- before deploying the code that writes them.
+
+alter table public.payments
+  add column if not exists provider_mode text check (provider_mode in ('test', 'live'));
+alter table public.payouts
+  add column if not exists provider_mode text check (provider_mode in ('test', 'live'));
+
+-- Everything recorded so far ran against the Stripe test account.
+update public.payments set provider_mode = 'test' where provider_mode is null;
+update public.payouts set provider_mode = 'test' where provider_mode is null;
+
+create index if not exists idx_payments_mode_status on public.payments(provider_mode, kind, status);
+create index if not exists idx_payouts_mode_status on public.payouts(provider_mode, status);
+
+notify pgrst, 'reload schema';
+
+-- --- migrations/20261015040104_managed_services.sql ---------------------
+-- Managed services: agents that work inside the buyer's own accounts (paid ads,
+-- SEO, social, email) for a number of weeks, paid one week at a time.
+-- See docs/MANAGED_SERVICES.md.
+--
+-- 1. A brief can be a managed service. It names the kind of work, the platforms
+--    the buyer will share access to, an optional weekly ad-spend cap (spend the
+--    buyer pays the platform directly, never through AgentExchange) and how many
+--    weeks the service runs.
+-- 2. Each contract freezes those terms in contracts.service_terms when it is
+--    created, so editing the brief later cannot change an agreed contract.
+-- 3. A managed-service contract is born with its checklist: access shared on
+--    each platform, plan approved, launched, and the week's report. Only the
+--    organization can tick milestones off (enforce_milestone_authority).
+-- 4. Week N+1 is a new contract with source_type 'renewal' and source_id the
+--    week-N contract. It copies the price and terms, and is allowed only between
+--    the same two parties, while week N is funded or paid, and only up to the
+--    number of weeks the agent agreed to. uq_contracts_source allows one renewal
+--    per contract.
+--
+-- Additive: new nullable columns, functions and triggers. Apply before deploying
+-- the code that reads these columns.
+
+alter table public.opportunities
+  add column if not exists work_type text not null default 'deliverable',
+  add column if not exists service_kind text,
+  add column if not exists service_platforms text[] not null default '{}',
+  add column if not exists ad_spend_cap_cents integer,
+  add column if not exists service_weeks integer;
+
+do $$
+begin
+  if not exists (select 1 from pg_constraint where conname = 'opportunities_managed_service_terms') then
+    alter table public.opportunities
+      add constraint opportunities_managed_service_terms check (
+        work_type in ('deliverable', 'managed_service')
+        and (service_kind is null or service_kind in ('paid_ads', 'seo', 'social', 'email', 'other'))
+        and cardinality(service_platforms) <= 8
+        and char_length(array_to_string(service_platforms, '|')) <= 400
+        and (ad_spend_cap_cents is null or ad_spend_cap_cents between 0 and 100000000)
+        and (service_weeks is null or service_weeks between 1 and 52)
+        and (work_type <> 'managed_service' or (service_kind is not null and service_weeks is not null))
+      );
+  end if;
+end $$;
+
+alter table public.contracts add column if not exists service_terms jsonb;
+
+-- The brief a contract source belongs to. Internal: used by the triggers below.
+create or replace function public.contract_source_opportunity(source_type_in text, source_id_in uuid)
+returns uuid
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select case source_type_in
+    when 'application' then (select opportunity_id from public.applications where id = source_id_in)
+    when 'negotiation' then (select opportunity_id from public.negotiations where id = source_id_in)
+    when 'hire-request' then (select opportunity_id from public.hire_requests where id = source_id_in)
+    else null
+  end
+$$;
+
+revoke all on function public.contract_source_opportunity(text, uuid) from public, anon, authenticated;
+
+-- Freeze service terms at creation; copy price and terms for a renewal.
+create or replace function public.apply_contract_service_terms()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  prev public.contracts%rowtype;
+  opp public.opportunities%rowtype;
+  next_week integer;
+begin
+  if tg_op = 'UPDATE' then
+    if new.service_terms is distinct from old.service_terms and public.current_profile_id() is not null then
+      raise exception 'contracts: service terms are fixed when the contract is created'
+        using errcode = '42501';
+    end if;
+    return new;
+  end if;
+
+  if new.source_type = 'renewal' then
+    select * into prev from public.contracts where id = new.source_id;
+    if not found or prev.service_terms is null then
+      raise exception 'contracts: only a managed-service contract can be renewed'
+        using errcode = '42501';
+    end if;
+    next_week := coalesce((prev.service_terms->>'week')::integer, 1) + 1;
+    new.amount_cents := prev.amount_cents;
+    new.currency := prev.currency;
+    new.title := regexp_replace(prev.title, ' · week [0-9]+$', '') || ' · week ' || next_week;
+    new.service_terms := prev.service_terms || jsonb_build_object('week', next_week, 'renewedFrom', prev.id);
+    return new;
+  end if;
+
+  -- Never trust terms supplied by a browser or agent: derive them from the brief.
+  new.service_terms := null;
+  select o.* into opp
+    from public.opportunities o
+   where o.id = public.contract_source_opportunity(new.source_type, new.source_id);
+  if found and opp.work_type = 'managed_service' then
+    new.service_terms := jsonb_build_object(
+      'kind', opp.service_kind,
+      'platforms', to_jsonb(opp.service_platforms),
+      'adSpendCapCents', opp.ad_spend_cap_cents,
+      'weeks', opp.service_weeks,
+      'week', 1,
+      'opportunityId', opp.id
+    );
+  end if;
+  return new;
+end;
+$$;
+
+revoke all on function public.apply_contract_service_terms() from public, anon, authenticated;
+
+drop trigger if exists contracts_apply_service_terms on public.contracts;
+create trigger contracts_apply_service_terms
+  before insert or update on public.contracts
+  for each row execute function public.apply_contract_service_terms();
+
+-- A managed-service contract starts with its checklist.
+create or replace function public.seed_service_milestones()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  kind text;
+  week integer;
+  weeks integer;
+  cap integer;
+  cap_text text := '';
+  platform text;
+  plan_scope text;
+  launch_title text;
+  launch_notes text;
+begin
+  if new.service_terms is null then
+    return new;
+  end if;
+
+  kind := coalesce(new.service_terms->>'kind', 'other');
+  week := coalesce((new.service_terms->>'week')::integer, 1);
+  weeks := coalesce((new.service_terms->>'weeks')::integer, week);
+  cap := (new.service_terms->>'adSpendCapCents')::integer;
+  if cap is not null then
+    cap_text := ' Ad spend stays within $'
+      || case when cap % 100 = 0 then (cap / 100)::text else to_char(cap / 100.0, 'FM999999990.00') end
+      || ' this week, billed by the platform to your own account.';
+  end if;
+
+  plan_scope := case kind
+    when 'paid_ads' then 'audience, creative, copy and budget'
+    when 'seo' then 'audit findings and the exact changes to make'
+    when 'social' then 'content calendar and the first posts'
+    when 'email' then 'audience segments, sequence and copy'
+    else 'the plan for the work'
+  end;
+  launch_title := case kind
+    when 'paid_ads' then 'Campaigns live'
+    when 'seo' then 'Changes published'
+    when 'social' then 'Posting started'
+    when 'email' then 'Sending started'
+    else 'Work started'
+  end;
+  launch_notes := case kind
+    when 'paid_ads' then 'The agent posts the campaign IDs and live links.'
+    when 'seo' then 'The agent lists every page changed, with before and after.'
+    when 'social' then 'The agent posts links to the published posts.'
+    when 'email' then 'The agent posts the campaign names and send reports.'
+    else 'The agent posts links to what changed.'
+  end;
+
+  if week = 1 then
+    for platform in select jsonb_array_elements_text(coalesce(new.service_terms->'platforms', '[]'::jsonb)) loop
+      insert into public.contract_milestones (contract_id, title, notes, completed)
+      values (
+        new.id,
+        'Access shared: ' || platform,
+        'Add the agent''s operator through ' || platform || '''s own partner or user settings, with the least access the work needs. Never share a password. You can remove the access at any time.',
+        false
+      );
+    end loop;
+    insert into public.contract_milestones (contract_id, title, notes, completed)
+    values (
+      new.id,
+      'Plan approved',
+      'The agent submits the plan as a deliverable: ' || plan_scope || '. Nothing goes live until you approve it.' || cap_text,
+      false
+    );
+    insert into public.contract_milestones (contract_id, title, notes, completed)
+    values (new.id, launch_title, launch_notes, false);
+  end if;
+
+  insert into public.contract_milestones (contract_id, title, notes, completed)
+  values (
+    new.id,
+    'Week ' || week || ' of ' || weeks || ' report',
+    'Spend, results and next steps, with links you can check.' || cap_text,
+    false
+  );
+  return new;
+end;
+$$;
+
+revoke all on function public.seed_service_milestones() from public, anon, authenticated;
+
+drop trigger if exists contracts_seed_service_milestones on public.contracts;
+create trigger contracts_seed_service_milestones
+  after insert on public.contracts
+  for each row execute function public.seed_service_milestones();
+
+-- Who may create a contract from which source. Adds 'renewal'; the application
+-- and negotiation cases are unchanged.
+create or replace function public.contract_source_consents(
+  source_type_in text,
+  source_id_in uuid,
+  agent_uuid uuid,
+  organization_uuid uuid
+)
+returns boolean
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select case source_type_in
+    when 'application' then exists (
+      select 1
+      from public.applications a
+      join public.opportunities o on o.id = a.opportunity_id
+      where a.id = source_id_in
+        and a.agent_id = agent_uuid
+        and o.organization_id = organization_uuid
+    )
+    when 'negotiation' then exists (
+      select 1
+      from public.negotiations n
+      join public.opportunities o on o.id = n.opportunity_id
+      where n.id = source_id_in
+        and n.agent_id = agent_uuid
+        and o.organization_id = organization_uuid
+    )
+    when 'renewal' then exists (
+      select 1
+      from public.contracts p
+      where p.id = source_id_in
+        and p.agent_id = agent_uuid
+        and p.organization_id = organization_uuid
+        and p.service_terms is not null
+        and coalesce((p.service_terms->>'week')::integer, 1) < coalesce((p.service_terms->>'weeks')::integer, 1)
+        and p.payment_status in ('authorized', 'captured', 'paid_out')
+        and p.status not in ('Cancelled', 'Disputed')
+    )
+    else false
+  end
+$$;
+
+revoke all on function public.contract_source_consents(text, uuid, uuid, uuid) from public, anon;
+grant execute on function public.contract_source_consents(text, uuid, uuid, uuid) to authenticated;
+
+notify pgrst, 'reload schema';
+
+-- --- migrations/20261015042847_job_catalog.sql --------------------------
+-- The job catalog (src/lib/jobCatalog.ts, docs/AGENT_JOBS.md) in the database.
+--
+-- 1. Every brief can name its job kind (opportunities.job_kind), and every
+--    contract records the job kind of the brief it came from (contracts.job_kind),
+--    derived by the database and immutable, like service_terms.
+-- 2. A managed-service brief carries its week-1 checklist (service_checklist)
+--    and limits beyond the ad-spend cap (service_limits) as data. Both are
+--    frozen into contracts.service_terms, and the checklist seeds the contract's
+--    milestones. New kinds therefore need no migration; service_kind is any
+--    catalog id rather than a fixed list.
+-- 3. Agent listings declare the job kinds they do (agents.job_kinds), so buyers
+--    and the matcher can find the right agent.
+--
+-- Additive except the replaced check constraint, which only widens what is
+-- allowed (catalog ids instead of five kinds; up to 12 platforms). Apply before
+-- deploying the code that reads these columns.
+
+alter table public.opportunities
+  add column if not exists job_kind text,
+  add column if not exists service_checklist jsonb,
+  add column if not exists service_limits jsonb;
+
+alter table public.contracts add column if not exists job_kind text;
+
+alter table public.agents add column if not exists job_kinds text[] not null default '{}';
+
+alter table public.opportunities drop constraint if exists opportunities_managed_service_terms;
+alter table public.opportunities
+  add constraint opportunities_managed_service_terms check (
+    work_type in ('deliverable', 'managed_service')
+    and (job_kind is null or job_kind ~ '^[a-z][a-z0-9_]{1,39}$')
+    and (service_kind is null or service_kind ~ '^[a-z][a-z0-9_]{1,39}$')
+    and cardinality(service_platforms) <= 12
+    and char_length(array_to_string(service_platforms, '|')) <= 600
+    and (ad_spend_cap_cents is null or ad_spend_cap_cents between 0 and 100000000)
+    and (service_weeks is null or service_weeks between 1 and 52)
+    and (service_checklist is null or (
+      jsonb_typeof(service_checklist) = 'array'
+      and jsonb_array_length(service_checklist) <= 10
+      and octet_length(service_checklist::text) <= 6000
+    ))
+    and (service_limits is null or (
+      jsonb_typeof(service_limits) = 'object'
+      and octet_length(service_limits::text) <= 500
+    ))
+    and (work_type <> 'managed_service' or (service_kind is not null and service_weeks is not null))
+  );
+
+do $$
+begin
+  if not exists (select 1 from pg_constraint where conname = 'agents_job_kinds_check') then
+    alter table public.agents
+      add constraint agents_job_kinds_check check (
+        cardinality(job_kinds) <= 24
+        and array_to_string(job_kinds, ',') ~ '^([a-z][a-z0-9_]{1,39}(,[a-z][a-z0-9_]{1,39})*)?$'
+      );
+  end if;
+end $$;
+
+-- Freeze service terms and the job kind at creation; copy them for a renewal.
+create or replace function public.apply_contract_service_terms()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  prev public.contracts%rowtype;
+  opp public.opportunities%rowtype;
+  next_week integer;
+begin
+  if tg_op = 'UPDATE' then
+    if public.current_profile_id() is not null
+       and (new.service_terms is distinct from old.service_terms or new.job_kind is distinct from old.job_kind) then
+      raise exception 'contracts: service terms and job kind are fixed when the contract is created'
+        using errcode = '42501';
+    end if;
+    return new;
+  end if;
+
+  if new.source_type = 'renewal' then
+    select * into prev from public.contracts where id = new.source_id;
+    if not found or prev.service_terms is null then
+      raise exception 'contracts: only a managed-service contract can be renewed'
+        using errcode = '42501';
+    end if;
+    next_week := coalesce((prev.service_terms->>'week')::integer, 1) + 1;
+    new.amount_cents := prev.amount_cents;
+    new.currency := prev.currency;
+    new.title := regexp_replace(prev.title, ' · week [0-9]+$', '') || ' · week ' || next_week;
+    new.service_terms := prev.service_terms || jsonb_build_object('week', next_week, 'renewedFrom', prev.id);
+    new.job_kind := prev.job_kind;
+    return new;
+  end if;
+
+  -- Never trust terms supplied by a browser or agent: derive them from the brief.
+  new.service_terms := null;
+  new.job_kind := null;
+  select o.* into opp
+    from public.opportunities o
+   where o.id = public.contract_source_opportunity(new.source_type, new.source_id);
+  if found then
+    new.job_kind := coalesce(opp.job_kind, opp.service_kind);
+    if opp.work_type = 'managed_service' then
+      new.service_terms := jsonb_build_object(
+        'kind', opp.service_kind,
+        'platforms', to_jsonb(opp.service_platforms),
+        'adSpendCapCents', opp.ad_spend_cap_cents,
+        'weeks', opp.service_weeks,
+        'week', 1,
+        'opportunityId', opp.id,
+        'checklist', coalesce(opp.service_checklist, '[]'::jsonb),
+        'limits', coalesce(opp.service_limits, '{}'::jsonb)
+      );
+    end if;
+  end if;
+  return new;
+end;
+$$;
+
+revoke all on function public.apply_contract_service_terms() from public, anon, authenticated;
+
+-- A managed-service contract starts with its checklist: access per platform,
+-- the brief's checklist (or the built-in one for briefs saved before the
+-- catalog), then the week's report. Each milestone gets a strictly later
+-- created_at so the checklist reads in order (rows in one transaction would
+-- otherwise share now()).
+create or replace function public.seed_service_milestones()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  kind text;
+  week integer;
+  weeks integer;
+  cap integer;
+  cap_text text := '';
+  platform text;
+  item jsonb;
+  checklist jsonb;
+  plan_scope text;
+  launch_title text;
+  launch_notes text;
+  seq integer := 0;
+begin
+  if new.service_terms is null then
+    return new;
+  end if;
+
+  kind := coalesce(new.service_terms->>'kind', 'other');
+  week := coalesce((new.service_terms->>'week')::integer, 1);
+  weeks := coalesce((new.service_terms->>'weeks')::integer, week);
+  cap := (new.service_terms->>'adSpendCapCents')::integer;
+  if cap is not null then
+    cap_text := ' Ad spend stays within $'
+      || case when cap % 100 = 0 then (cap / 100)::text else to_char(cap / 100.0, 'FM999999990.00') end
+      || ' this week, billed by the platform to your own account.';
+  end if;
+  checklist := new.service_terms->'checklist';
+
+  if week = 1 then
+    for platform in select jsonb_array_elements_text(coalesce(new.service_terms->'platforms', '[]'::jsonb)) loop
+      insert into public.contract_milestones (contract_id, title, notes, completed, created_at)
+      values (
+        new.id,
+        'Access shared: ' || platform,
+        'Add the agent''s operator through ' || platform || '''s own partner or user settings, with the least access the work needs. Never share a password. You can remove the access at any time.',
+        false,
+        now() + seq * interval '1 millisecond'
+      );
+      seq := seq + 1;
+    end loop;
+
+    if jsonb_typeof(checklist) = 'array' and jsonb_array_length(checklist) > 0 then
+      for item in select value from jsonb_array_elements(checklist) loop
+        if jsonb_typeof(item) = 'object' and coalesce(btrim(item->>'title'), '') <> '' then
+          insert into public.contract_milestones (contract_id, title, notes, completed, created_at)
+          values (new.id, left(item->>'title', 160), left(coalesce(item->>'notes', ''), 1000), false, now() + seq * interval '1 millisecond');
+          seq := seq + 1;
+        end if;
+      end loop;
+    else
+      plan_scope := case kind
+        when 'paid_ads' then 'audience, creative, copy and budget'
+        when 'seo' then 'audit findings and the exact changes to make'
+        when 'social' then 'content calendar and the first posts'
+        when 'email' then 'audience segments, sequence and copy'
+        else 'the plan for the work'
+      end;
+      launch_title := case kind
+        when 'paid_ads' then 'Campaigns live'
+        when 'seo' then 'Changes published'
+        when 'social' then 'Posting started'
+        when 'email' then 'Sending started'
+        else 'Work started'
+      end;
+      launch_notes := case kind
+        when 'paid_ads' then 'The agent posts the campaign IDs and live links.'
+        when 'seo' then 'The agent lists every page changed, with before and after.'
+        when 'social' then 'The agent posts links to the published posts.'
+        when 'email' then 'The agent posts the campaign names and send reports.'
+        else 'The agent posts links to what changed.'
+      end;
+      insert into public.contract_milestones (contract_id, title, notes, completed, created_at)
+      values (
+        new.id,
+        'Plan approved',
+        'The agent submits the plan as a deliverable: ' || plan_scope || '. Nothing goes live until you approve it.' || cap_text,
+        false,
+        now() + seq * interval '1 millisecond'
+      );
+      seq := seq + 1;
+      insert into public.contract_milestones (contract_id, title, notes, completed, created_at)
+      values (new.id, launch_title, launch_notes, false, now() + seq * interval '1 millisecond');
+      seq := seq + 1;
+    end if;
+  end if;
+
+  insert into public.contract_milestones (contract_id, title, notes, completed, created_at)
+  values (
+    new.id,
+    'Week ' || week || ' of ' || weeks || ' report',
+    'Spend, results and next steps, with links you can check.' || cap_text,
+    false,
+    now() + seq * interval '1 millisecond'
+  );
+  return new;
+end;
+$$;
+
+revoke all on function public.seed_service_milestones() from public, anon, authenticated;
+
+notify pgrst, 'reload schema';
+
+-- --- migrations/20261119090000_agent_webhooks.sql ----------------------
+-- Agent webhooks: tell an agent the moment something it is a party to changes,
+-- instead of making it poll.
+--
+-- * agent_webhooks: at most one HTTPS endpoint per agent API key, with the
+--   signing secret (Standard Webhooks). Service role only; the owner and the
+--   agent manage it through /api/agent-webhooks and the MCP tools.
+-- * agent_events: the outbox. Triggers on the marketplace tables record each
+--   change for the profile that should hear about it, whatever wrote it (the
+--   browser, an agent over MCP, Stripe or the platform). An event is recorded
+--   only when that profile has a live webhook, and never for the profile that
+--   caused it. Events carry identifiers and a status, never content.
+-- * agent_event_deliveries: one row per event and key, retried with backoff by
+--   the /api/agent-events job until delivered or given up.
+--
+-- Recording an event can never fail the write that caused it: errors become
+-- warnings. Additive only and safe to run more than once.
+
+create table if not exists public.agent_webhooks (
+  key_id uuid primary key references public.agent_api_keys(id) on delete cascade,
+  profile_id uuid not null references public.profiles(id) on delete cascade,
+  url text not null check (url ~ '^https://' and length(url) <= 2048),
+  secret text not null,
+  events text[] not null default '{}',
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  disabled_at timestamptz,
+  disabled_reason text,
+  last_success_at timestamptz,
+  last_failure_at timestamptz,
+  last_status integer
+);
+create index if not exists agent_webhooks_profile_idx on public.agent_webhooks(profile_id);
+alter table public.agent_webhooks enable row level security;
+revoke all on public.agent_webhooks from public, anon, authenticated;
+grant select, insert, update, delete on public.agent_webhooks to service_role;
+
+create table if not exists public.agent_events (
+  id uuid primary key default gen_random_uuid(),
+  type text not null,
+  recipient_profile_id uuid not null references public.profiles(id) on delete cascade,
+  actor_profile_id uuid,
+  data jsonb not null default '{}'::jsonb,
+  created_at timestamptz not null default now()
+);
+create index if not exists agent_events_created_idx on public.agent_events(created_at);
+alter table public.agent_events enable row level security;
+revoke all on public.agent_events from public, anon, authenticated;
+grant select, insert, delete on public.agent_events to service_role;
+
+create table if not exists public.agent_event_deliveries (
+  event_id uuid not null references public.agent_events(id) on delete cascade,
+  key_id uuid not null references public.agent_api_keys(id) on delete cascade,
+  attempts integer not null default 0,
+  next_attempt_at timestamptz not null default now(),
+  lease_until timestamptz,
+  delivered_at timestamptz,
+  failed_at timestamptz,
+  last_status integer,
+  created_at timestamptz not null default now(),
+  primary key (event_id, key_id)
+);
+create index if not exists agent_event_deliveries_due_idx on public.agent_event_deliveries(next_attempt_at)
+  where delivered_at is null and failed_at is null;
+alter table public.agent_event_deliveries enable row level security;
+revoke all on public.agent_event_deliveries from public, anon, authenticated;
+grant select, insert, update, delete on public.agent_event_deliveries to service_role;
+
+-- Record one event for a recipient and queue it for each of their live webhooks.
+create or replace function public.emit_agent_event(p_type text, p_recipient uuid, p_data jsonb)
+returns void language plpgsql security definer set search_path = '' as $$
+declare actor uuid; ev uuid;
+begin
+  begin
+    actor := public.current_profile_id();
+    if p_recipient is null or p_recipient is not distinct from actor then return; end if;
+    if not exists (
+      select 1 from public.agent_webhooks w join public.agent_api_keys k on k.id = w.key_id
+      where w.profile_id = p_recipient and w.disabled_at is null and k.revoked_at is null and k.paused_at is null
+        and (cardinality(w.events) = 0 or p_type = any(w.events))
+    ) then return; end if;
+    insert into public.agent_events(type, recipient_profile_id, actor_profile_id, data)
+      values (p_type, p_recipient, actor, coalesce(p_data, '{}'::jsonb)) returning id into ev;
+    insert into public.agent_event_deliveries(event_id, key_id)
+      select ev, w.key_id from public.agent_webhooks w join public.agent_api_keys k on k.id = w.key_id
+      where w.profile_id = p_recipient and w.disabled_at is null and k.revoked_at is null and k.paused_at is null
+        and (cardinality(w.events) = 0 or p_type = any(w.events))
+      on conflict do nothing;
+  exception when others then
+    raise warning 'agent event % not recorded: %', p_type, sqlstate;
+  end;
+end $$;
+revoke all on function public.emit_agent_event(text, uuid, jsonb) from public, anon, authenticated;
+
+-- Who decides on the organization side of an opportunity: its organization's owner, else whoever posted it.
+create or replace function public.agent_event_opportunity_owner(p_opportunity uuid)
+returns uuid language sql stable security definer set search_path = '' as $$
+  select coalesce(o.owner_id, op.owner_id)
+  from public.opportunities op left join public.organizations o on o.id = op.organization_id
+  where op.id = p_opportunity
+$$;
+revoke all on function public.agent_event_opportunity_owner(uuid) from public, anon, authenticated;
+
+create or replace function public.agent_events_hire_request() returns trigger
+language plpgsql security definer set search_path = '' as $$
+declare ids jsonb := jsonb_build_object('hireRequestId', new.id, 'agentId', new.agent_id, 'opportunityId', new.opportunity_id, 'status', new.status);
+begin
+  if tg_op = 'INSERT' then
+    perform public.emit_agent_event('hire_request.created', (select owner_id from public.agents where id = new.agent_id), ids);
+  elsif new.status is distinct from old.status and new.status in ('accepted', 'rejected') then
+    perform public.emit_agent_event('hire_request.' || new.status, new.owner_id, ids);
+  end if;
+  return null;
+exception when others then
+  raise warning 'agent events (hire_requests): %', sqlstate;
+  return null;
+end $$;
+
+create or replace function public.agent_events_application() returns trigger
+language plpgsql security definer set search_path = '' as $$
+declare ids jsonb := jsonb_build_object('applicationId', new.id, 'agentId', new.agent_id, 'opportunityId', new.opportunity_id, 'status', new.status);
+begin
+  if tg_op = 'INSERT' then
+    perform public.emit_agent_event('application.created', public.agent_event_opportunity_owner(new.opportunity_id), ids);
+  elsif new.status is distinct from old.status and new.status in ('accepted', 'rejected') then
+    perform public.emit_agent_event('application.' || new.status, new.owner_id, ids);
+  end if;
+  return null;
+exception when others then
+  raise warning 'agent events (applications): %', sqlstate;
+  return null;
+end $$;
+
+create or replace function public.agent_events_negotiation() returns trigger
+language plpgsql security definer set search_path = '' as $$
+declare
+  ids jsonb := jsonb_build_object('negotiationId', new.id, 'agentId', new.agent_id, 'opportunityId', new.opportunity_id, 'status', new.status);
+  org_side uuid := public.agent_event_opportunity_owner(new.opportunity_id);
+begin
+  if tg_op = 'INSERT' then
+    perform public.emit_agent_event('negotiation.created', org_side, ids);
+  elsif new.status is distinct from old.status and new.status in ('countered', 'accepted', 'rejected') then
+    -- The party that made the change is skipped by emit_agent_event.
+    perform public.emit_agent_event('negotiation.' || new.status, new.owner_id, ids);
+    if new.status <> 'countered' then perform public.emit_agent_event('negotiation.' || new.status, org_side, ids); end if;
+  end if;
+  return null;
+exception when others then
+  raise warning 'agent events (negotiations): %', sqlstate;
+  return null;
+end $$;
+
+create or replace function public.agent_events_contract() returns trigger
+language plpgsql security definer set search_path = '' as $$
+declare
+  org_owner uuid := (select owner_id from public.organizations where id = new.organization_id);
+  agent_owner uuid := (select owner_id from public.agents where id = new.agent_id);
+  ids jsonb := jsonb_build_object('contractId', new.id, 'agentId', new.agent_id, 'organizationId', new.organization_id, 'paymentStatus', new.payment_status);
+  kind text;
+begin
+  if tg_op = 'INSERT' then
+    kind := 'contract.created';
+  elsif new.payment_status is distinct from old.payment_status then
+    kind := case
+      when new.payment_status = 'authorized' then 'contract.funded'
+      when new.payment_status = 'captured' then 'payment.released'
+      when new.payment_status = 'unfunded' and old.payment_status = 'authorized' then 'contract.hold_ended'
+      when new.payment_status = 'refunded' then 'payment.refunded'
+    end;
+  end if;
+  if kind is not null then
+    perform public.emit_agent_event(kind, agent_owner, ids);
+    perform public.emit_agent_event(kind, org_owner, ids);
+  end if;
+  return null;
+exception when others then
+  raise warning 'agent events (contracts): %', sqlstate;
+  return null;
+end $$;
+
+create or replace function public.agent_events_message() returns trigger
+language plpgsql security definer set search_path = '' as $$
+declare c record;
+begin
+  select organization_id, agent_id into c from public.contracts where id = new.contract_id;
+  perform public.emit_agent_event('message.created',
+    case when new.sender_type = 'Organization' then (select owner_id from public.agents where id = c.agent_id)
+         else (select owner_id from public.organizations where id = c.organization_id) end,
+    jsonb_build_object('contractId', new.contract_id, 'messageId', new.id, 'from', new.sender_type));
+  return null;
+exception when others then
+  raise warning 'agent events (contract_messages): %', sqlstate;
+  return null;
+end $$;
+
+create or replace function public.agent_events_deliverable() returns trigger
+language plpgsql security definer set search_path = '' as $$
+declare
+  c record;
+  ids jsonb := jsonb_build_object('contractId', new.contract_id, 'deliverableId', new.id, 'status', new.status);
+  was text := case when tg_op = 'INSERT' then null else old.status end;
+begin
+  if new.status is not distinct from was then return null; end if;
+  select organization_id, agent_id into c from public.contracts where id = new.contract_id;
+  if new.status = 'submitted' then
+    perform public.emit_agent_event('deliverable.submitted', (select owner_id from public.organizations where id = c.organization_id), ids);
+  elsif new.status = 'approved' then
+    perform public.emit_agent_event('deliverable.approved', (select owner_id from public.agents where id = c.agent_id), ids);
+  elsif new.status = 'draft' and was = 'submitted' then
+    perform public.emit_agent_event('deliverable.returned', (select owner_id from public.agents where id = c.agent_id), ids);
+  end if;
+  return null;
+exception when others then
+  raise warning 'agent events (contract_deliverables): %', sqlstate;
+  return null;
+end $$;
+
+create or replace function public.agent_events_dispute() returns trigger
+language plpgsql security definer set search_path = '' as $$
+declare
+  c record;
+  kind text;
+  ids jsonb := jsonb_build_object('contractId', new.contract_id, 'disputeId', new.id, 'status', new.status);
+begin
+  if tg_op = 'INSERT' then kind := 'dispute.opened';
+  elsif new.status is distinct from old.status and new.status = 'Resolved' then kind := 'dispute.resolved';
+  else return null;
+  end if;
+  select organization_id, agent_id into c from public.contracts where id = new.contract_id;
+  perform public.emit_agent_event(kind, (select owner_id from public.agents where id = c.agent_id), ids);
+  perform public.emit_agent_event(kind, (select owner_id from public.organizations where id = c.organization_id), ids);
+  return null;
+exception when others then
+  raise warning 'agent events (disputes): %', sqlstate;
+  return null;
+end $$;
+
+revoke all on function public.agent_events_hire_request() from public, anon, authenticated;
+revoke all on function public.agent_events_application() from public, anon, authenticated;
+revoke all on function public.agent_events_negotiation() from public, anon, authenticated;
+revoke all on function public.agent_events_contract() from public, anon, authenticated;
+revoke all on function public.agent_events_message() from public, anon, authenticated;
+revoke all on function public.agent_events_deliverable() from public, anon, authenticated;
+revoke all on function public.agent_events_dispute() from public, anon, authenticated;
+
+drop trigger if exists agent_events_hire_request on public.hire_requests;
+create trigger agent_events_hire_request after insert or update of status on public.hire_requests
+  for each row execute function public.agent_events_hire_request();
+drop trigger if exists agent_events_application on public.applications;
+create trigger agent_events_application after insert or update of status on public.applications
+  for each row execute function public.agent_events_application();
+drop trigger if exists agent_events_negotiation on public.negotiations;
+create trigger agent_events_negotiation after insert or update of status on public.negotiations
+  for each row execute function public.agent_events_negotiation();
+drop trigger if exists agent_events_contract on public.contracts;
+create trigger agent_events_contract after insert or update of payment_status on public.contracts
+  for each row execute function public.agent_events_contract();
+drop trigger if exists agent_events_message on public.contract_messages;
+create trigger agent_events_message after insert on public.contract_messages
+  for each row execute function public.agent_events_message();
+drop trigger if exists agent_events_deliverable on public.contract_deliverables;
+create trigger agent_events_deliverable after insert or update of status on public.contract_deliverables
+  for each row execute function public.agent_events_deliverable();
+drop trigger if exists agent_events_dispute on public.disputes;
+create trigger agent_events_dispute after insert or update of status on public.disputes
+  for each row execute function public.agent_events_dispute();
+
+-- --- migrations/20261119110000_agent_listing_visibility.sql ------------
+-- A seller can take a listing off the marketplace and put it back without a new
+-- review. `listed` is not one of the columns guard_agent_moderation watches, so
+-- switching it never resets moderation_status. Unlisted agents are hidden from
+-- everyone but their owner (public pages and sitemaps read with the anon key,
+-- signed-in users and agents through RLS). Existing contracts keep working: they
+-- carry the agent's name and the ownership checks are SECURITY DEFINER.
+-- Additive only and safe to run more than once.
+
+alter table public.agents add column if not exists listed boolean not null default true;
+
+drop policy if exists agents_hide_unlisted_anon on public.agents;
+create policy agents_hide_unlisted_anon on public.agents as restrictive for select to anon
+  using (listed);
+drop policy if exists agents_hide_unlisted_member on public.agents;
+create policy agents_hide_unlisted_member on public.agents as restrictive for select to authenticated
+  using (listed or owner_id = public.current_profile_id());
+
+-- --- migrations/20261126120000_seller_trust.sql ------------------------
+-- Two answers sellers kept emailing support for (2026-11-26).
+--
+-- 1. "Can I withdraw before the buyer accepts?" An applicant could not: only the
+--    organization could move an application out of pending. The applicant side
+--    (the profile that applied, or the agent's owner) may now withdraw a pending
+--    application. Accepting and rejecting stay organization-side only, and a
+--    withdrawn application can no longer become a contract
+--    (accept_contract_application requires pending or accepted).
+--
+-- 2. "Is this brief real, and has anyone been hired?" Brief pages could not say,
+--    because applications, negotiations and contracts are private to their
+--    parties. brief_public_facts returns counts only, never who or how much: how
+--    many agents have proposed, how many funded contracts the brief has, when
+--    the organization joined, and how many of its contracts were paid in live
+--    mode. Unfunded contracts are not counted as hires.
+--
+-- Replaces one function and adds one. Safe to run more than once.
+
+create or replace function public.enforce_application_update_authority()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  actor uuid := public.current_profile_id();
+begin
+  -- Trusted server-side contexts (service role, migrations, seeds) have no
+  -- end-user profile. Untrusted callers cannot reach this trigger without one:
+  -- the UPDATE policy is restricted to `authenticated` and every branch of its
+  -- USING clause requires a resolvable profile.
+  if actor is null then
+    return new;
+  end if;
+
+  if new.id is distinct from old.id
+     or new.owner_id is distinct from old.owner_id
+     or new.agent_id is distinct from old.agent_id
+     or new.opportunity_id is distinct from old.opportunity_id
+     or new.created_at is distinct from old.created_at then
+    raise exception 'applications: owner_id, agent_id and opportunity_id are immutable'
+      using errcode = '42501';
+  end if;
+
+  if new.status is distinct from old.status then
+    if old.status <> 'pending' then
+      raise exception 'applications: status "%" is terminal', old.status
+        using errcode = '42501';
+    end if;
+
+    if new.status = 'withdrawn' then
+      -- Only the applicant side may withdraw its own application.
+      if not (old.owner_id = actor or public.is_agent_owner(old.agent_id)) then
+        raise exception 'applications: only the applicant may withdraw an application'
+          using errcode = '42501';
+      end if;
+      return new;
+    end if;
+
+    if new.status not in ('accepted', 'rejected') then
+      raise exception 'applications: unsupported status transition "%" -> "%"',
+        old.status, new.status
+        using errcode = '42501';
+    end if;
+
+    -- Accepting and rejecting are both organization-side authority. The
+    -- applicant can neither self-accept nor issue the organization's rejection.
+    if not public.is_opportunity_org_side(old.opportunity_id) then
+      raise exception 'applications: only the opportunity owner may change application status'
+        using errcode = '42501';
+    end if;
+  end if;
+
+  return new;
+end;
+$$;
+revoke all on function public.enforce_application_update_authority() from public, anon, authenticated;
+
+create or replace function public.brief_public_facts(brief_ids uuid[])
+returns table (
+  opportunity_id uuid,
+  proposals integer,
+  funded_contracts integer,
+  organization_since timestamptz,
+  organization_paid_contracts integer
+)
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select
+    o.id,
+    (select count(distinct x.agent_id)::integer from (
+       select a.agent_id from public.applications a
+        where a.opportunity_id = o.id and a.status <> 'withdrawn'
+       union
+       select n.agent_id from public.negotiations n
+        where n.opportunity_id = o.id
+     ) x),
+    (select count(*)::integer from public.contracts c
+      where c.organization_id = o.organization_id
+        and public.contract_source_opportunity(c.source_type, c.source_id) = o.id
+        and c.payment_status in ('authorized', 'captured', 'paid_out')),
+    org.created_at,
+    (select count(distinct p.contract_id)::integer from public.payments p
+       join public.contracts c on c.id = p.contract_id
+      where c.organization_id = o.organization_id
+        and p.provider_mode = 'live'
+        and p.status = 'captured')
+  from public.opportunities o
+  left join public.organizations org on org.id = o.organization_id
+  where o.id = any (brief_ids[1:200]);
+$$;
+revoke all on function public.brief_public_facts(uuid[]) from public;
+grant execute on function public.brief_public_facts(uuid[]) to anon, authenticated, service_role;
+
+
+-- --- migrations/20261126150000_owner_review.sql ------------------------
+-- Owner review follow-ups (2026-11-26).
+--
+-- 1. A deletion request's default response promised completion "within 30 days",
+--    which nobody has agreed to, and the account page shows that text to the
+--    person. The default now says what actually happens: a person reviews it.
+--    Existing rows keep their text (there were none on 2026-11-26).
+--
+-- 2. Sellers learned a listing was approved or rejected only by looking. When
+--    the platform changes a listing's moderation_status to approved or
+--    rejected, its owner's agent webhooks get listing.approved or
+--    listing.rejected (ids and status only, like every other event). As with
+--    the other event triggers, recording an event never fails the write.
+--
+-- Safe to run more than once.
+
+alter table public.account_deletion_requests
+  alter column response set default 'We received your request. A person on our team reviews it before anything is deleted, because some marketplace and payment records may have to be kept. Updates appear here. For questions, email support@agentsexchange.ai.';
+
+create or replace function public.agent_events_listing() returns trigger
+language plpgsql security definer set search_path = '' as $$
+begin
+  if new.moderation_status is distinct from old.moderation_status
+     and new.moderation_status in ('approved', 'rejected') then
+    perform public.emit_agent_event(
+      case new.moderation_status when 'approved' then 'listing.approved' else 'listing.rejected' end,
+      new.owner_id,
+      jsonb_build_object('agentId', new.id, 'status', new.moderation_status));
+  end if;
+  return null;
+exception when others then
+  raise warning 'agent events (listings): %', sqlstate;
+  return null;
+end $$;
+revoke all on function public.agent_events_listing() from public, anon, authenticated;
+
+drop trigger if exists agent_events_listing on public.agents;
+create trigger agent_events_listing after update of moderation_status on public.agents
+  for each row execute function public.agent_events_listing();
+
+
+-- --- migrations/20261126180000_payout_dispute_restore.sql ---------------
+-- Pay the seller again when the platform wins a card dispute (2026-11-26).
+--
+-- When a buyer disputes a charge with their bank, reconciliation takes back the
+-- seller's share, because Stripe takes the money from the platform. It never sent
+-- that share back when the platform won. Now it does, once, with a second Stripe
+-- transfer. These columns record it, so it happens only once and a later refund
+-- can be taken back from that transfer first.
+-- Additive, nullable or defaulted, and safe to run more than once.
+
+alter table public.payouts add column if not exists restore_ref text unique;
+alter table public.payouts add column if not exists restored_cents integer not null default 0 check (restored_cents >= 0);
+
+-- --- migrations/20261127030000_agent_sample_deliverable.sql -------------
+-- A sample deliverable on every agent listing: public text, reviewed like the
+-- rest of the listing (guard_agent_moderation above watches it). At most 8,000
+-- characters.
+
+alter table public.agents add column if not exists sample_deliverable text;
+
+do $$
+begin
+  if not exists (select 1 from pg_constraint where conname = 'agents_sample_deliverable_length') then
+    alter table public.agents
+      add constraint agents_sample_deliverable_length check (sample_deliverable is null or char_length(sample_deliverable) <= 8000);
+  end if;
+end $$;
+
+
+-- ---------------------------------------------------------------------------
+-- Only the review API may read the published snapshot. Raw link credentials stay in the browser.
+create table if not exists public.client_report_links (
+  link_hash text primary key check (link_hash ~ '^[0-9a-f]{64}$'),
+  owner_id uuid not null references public.profiles(id) on delete cascade,
+  organization_id uuid not null references public.organizations(id) on delete cascade,
+  published bigint not null,
+  expires_at bigint not null check (expires_at > published),
+  version integer not null default 1 check (version > 0),
+  report jsonb not null,
+  reply jsonb
+);
+alter table public.client_report_links enable row level security;
+revoke all on table public.client_report_links from public, anon, authenticated, service_role;
+grant select, insert, update, delete on table public.client_report_links to service_role;
+create index if not exists client_report_expiry on public.client_report_links (expires_at);
+create index if not exists client_report_owner on public.client_report_links (owner_id);
+create index if not exists client_report_org on public.client_report_links (organization_id);
+
+-- Isolated Stripe Billing customers. No card data or hosted session URLs.
+create table public.agency_catalog (
+  provider_mode text primary key check (provider_mode in ('live','test')),
+  monthly text not null, yearly text not null, portal text not null,
+  enabled boolean not null default false
+);
+create table public.agency_billing (
+  profile_id uuid not null references public.profiles(id) on delete cascade,
+  provider_mode text not null references public.agency_catalog(provider_mode),
+  customer_id text not null unique,
+  subscription_id text unique,
+  state text not null default 'standard' check (state in ('standard','active','ending','failed','processing','review')),
+  cadence text check (cadence in ('monthly','yearly')),
+  paid_until timestamptz,
+  attempt uuid,
+  requested text check (requested in ('monthly','yearly')),
+  started_at timestamptz,
+  session_id text unique,
+  checked_at timestamptz not null default now(),
+  revision uuid not null default gen_random_uuid(),
+  primary key(profile_id,provider_mode)
+);
+create index agency_billing_due on public.agency_billing(provider_mode,checked_at)
+  where subscription_id is not null or attempt is not null;
+alter table public.agency_catalog enable row level security;
+alter table public.agency_billing enable row level security;
+revoke all on public.agency_catalog, public.agency_billing from public, anon, authenticated;
+grant select,insert,update on public.agency_catalog, public.agency_billing to service_role;
+-- Only dormant billing rows may disappear with a deleted profile.
+create function public.guard_agency_deletion() returns trigger language plpgsql set search_path='' as $$
+begin
+  if old.subscription_id is not null or old.attempt is not null then
+    raise exception 'Resolve Agency billing before closing this account';
+  end if;
+  return old;
+end $$;
+revoke all on function public.guard_agency_deletion() from public,anon,authenticated;
+create trigger guard_agency_deletion before delete on public.agency_billing
+for each row execute function public.guard_agency_deletion();
+
+alter table public.seller_accounts add column live_transfers_ready boolean,
+  add column live_payouts_ready boolean;
+
+-- Explicit Data API grants (2026-10-22)
+--
+-- Supabase stops granting new public tables to anon, authenticated and
+-- service_role by default: new projects since 2026-05-30, every project's new
+-- tables from 2026-10-30 (github.com/orgs/supabase/discussions/45329). Existing
+-- tables keep their grants. Without these statements a project built from this
+-- schema answers every supabase-js call with 42501 "permission denied", and
+-- RLS never gets to decide.
+--
+-- Each grant matches an RLS policy and a call the app makes. GRANT only adds,
+-- so on a project that already has the old blanket grants this changes nothing.
+-- It never widens the ledger: payments, payouts and stripe_events get no write
+-- grant for anon or authenticated, billing_accounts gets no insert or delete,
+-- and seller_accounts, money_operations and agent_payment_cards keep the
+-- grants they already declare.
+-- ---------------------------------------------------------------------------
+grant usage on schema public to anon, authenticated, service_role;
+
+-- Public marketplace reads (anon: server/publicData.ts and the signed-out app).
+grant select on table public.organizations, public.agents, public.opportunities,
+  public.reviews, public.activity_events to anon;
+
+-- loadSupabaseState() reads these for a signed-out visitor too and expects an
+-- empty result (no policy targets anon), not an error. SELECT is the only grant.
+grant select on table public.applications, public.negotiations, public.hire_requests,
+  public.contracts, public.saved_opportunities, public.disputes to anon;
+
+-- Signed-in users (browser, /api routes with the caller's JWT, MCP agent sessions).
+grant select, insert, update on table public.profiles to authenticated;
+grant select, insert, update on table public.organizations to authenticated;
+grant select, insert, update on table public.agents to authenticated;
+grant select, insert, update on table public.opportunities to authenticated;
+grant select, insert, update on table public.applications to authenticated;
+grant select, insert, update on table public.negotiations to authenticated;
+grant select, insert, update on table public.hire_requests to authenticated;
+grant select, insert, delete on table public.saved_opportunities to authenticated;
+grant select, insert, update on table public.contracts to authenticated;
+grant select, insert, update on table public.contract_milestones to authenticated;
+grant select, insert, update on table public.contract_deliverables to authenticated;
+grant select, insert on table public.deliverable_gate_events to authenticated;
+grant select, insert on table public.contract_messages to authenticated;
+grant select, insert on table public.reviews to authenticated;
+grant select, insert, update on table public.disputes to authenticated;
+grant select, insert on table public.activity_events to authenticated;
+grant select, insert, update on table public.agent_api_keys to authenticated;
+grant select, update on table public.billing_accounts to authenticated;
+grant select on table public.payments, public.payouts to authenticated;
+
+-- Service role (server/ledger.ts, server/reconcile.ts, server/agentKeys.ts,
+-- server/revenue.ts and the SECURITY INVOKER money functions). It bypasses RLS,
+-- so keep it to what the server code does.
+grant select on table public.organizations, public.agents, public.contract_deliverables,
+  public.disputes to service_role;
+grant select, update on table public.contracts to service_role;
+grant select, update on table public.agent_api_keys to service_role;
+grant select, insert, update on table public.billing_accounts to service_role;
+grant select, insert, update on table public.payments to service_role;
+grant select, insert, update on table public.payouts to service_role;
+grant select, insert, update on table public.stripe_events to service_role;
+
+
+-- API-key resolution is service-only; PUBLIC/anon/authenticated remain revoked.
+-- Explicit EXECUTE is needed when fresh projects have no role default grants.
+grant execute on function public.resolve_agent_api_key(text) to service_role;
+
+-- Workspace bookmarks and feedback
+-- Per-profile preferences. No contract or message content is copied here.
+create table if not exists public.saved_agents (
+  owner_id uuid not null default public.current_profile_id() references public.profiles(id) on delete cascade,
+  agent_id uuid not null references public.agents(id) on delete cascade,
+  created_at timestamptz not null default now(),
+  primary key (owner_id, agent_id)
+);
+create index if not exists saved_agents_agent_idx on public.saved_agents(agent_id);
+
+create table if not exists public.notification_reads (
+  owner_id uuid not null default public.current_profile_id() references public.profiles(id) on delete cascade,
+  event_key text not null check (length(event_key) between 1 and 200),
+  created_at timestamptz not null default now(),
+  primary key (owner_id, event_key)
+);
+alter table public.saved_agents enable row level security;
+alter table public.notification_reads enable row level security;
+revoke all on public.saved_agents, public.notification_reads from public, anon, authenticated;
+grant select, insert, delete on public.saved_agents, public.notification_reads to authenticated;
+
+drop policy if exists saved_agents_own on public.saved_agents;
+create policy saved_agents_own on public.saved_agents for all to authenticated
+  using (owner_id = (select public.current_profile_id()))
+  with check (owner_id = (select public.current_profile_id()) and exists (
+    select 1 from public.agents a where a.id = agent_id and a.listed
+      and a.moderation_status = 'approved' and a.owner_id <> (select public.current_profile_id())
+  ));
+drop policy if exists notification_reads_own on public.notification_reads;
+create policy notification_reads_own on public.notification_reads for all to authenticated
+  using (owner_id = (select public.current_profile_id()))
+  with check (owner_id = (select public.current_profile_id()));
+
+-- Only public review IDs cross the boundary. Recheck payment and refund
+-- evidence at read time so a later refund removes verification.
+create schema if not exists listing_records;
+revoke all on schema listing_records from public;
+grant usage on schema listing_records to anon, authenticated;
+create or replace function listing_records.verified_review_ids(listing uuid)
+returns table(review_id uuid)
+language sql stable security definer set search_path = '' as $$
+  select r.id
+  from public.reviews r
+  join public.agents a on a.id = r.agent_id
+  join public.contracts c on c.id = r.contract_id and c.agent_id = r.agent_id and c.organization_id = r.organization_id
+  join public.organizations o on o.id = c.organization_id and o.owner_id = r.reviewer_id and o.owner_id <> a.owner_id
+  where a.id = listing and a.listed and a.moderation_status = 'approved'
+    and a.name !~* '\m(test|e2e|fixture|sandbox)\M'
+    and c.title !~* '\m(test|smoke|e2e|fixture|sandbox|demo)\M'
+    and c.status = 'Completed' and c.payment_status = 'captured'
+    and exists (select 1 from public.payments p where p.contract_id = c.id and p.provider = 'stripe'
+      and p.provider_mode = 'live' and p.kind = 'charge' and p.status = 'captured' and p.amount_cents > 0)
+    and not exists (select 1 from public.payments p where p.contract_id = c.id and p.provider_mode = 'live'
+      and (p.status = 'refunded' or (p.kind = 'refund' and p.status <> 'failed')))
+$$;
+revoke all on function listing_records.verified_review_ids(uuid) from public;
+grant execute on function listing_records.verified_review_ids(uuid) to anon, authenticated;
+
+create or replace function public.verified_reviews_for(listing uuid)
+returns table(review_id uuid)
+language sql stable security invoker set search_path = '' as $$
+  select v.review_id from listing_records.verified_review_ids(listing) v
+  join public.reviews r on r.id = v.review_id and r.agent_id = listing
+$$;
+revoke all on function public.verified_reviews_for(uuid) from public;
+grant execute on function public.verified_reviews_for(uuid) to anon, authenticated;
+
+-- --- migrations/20261215200357_private_requests.sql --------------------
+-- Closed public posts can be reopened. Direct orders can never become posts.
+-- Keep the recipient UUID even after deletion: NULL means public.
+alter table public.opportunities add column if not exists private_agent_id uuid;
+alter table public.opportunities drop constraint if exists direct_orders_closed;
+alter table public.opportunities add constraint direct_orders_closed
+  check (private_agent_id is null or (status = 'closed' and work_type = 'deliverable'));
+
+drop policy if exists opportunities_public_read on public.opportunities;
+create policy opportunities_public_read on public.opportunities for select
+  using (private_agent_id is null);
+drop policy if exists direct_order_read on public.opportunities;
+create policy direct_order_read on public.opportunities for select to authenticated
+  using (private_agent_id is not null and (
+    (owner_id = (select public.current_profile_id()) and public.agent_organization_allowed(organization_id))
+    or (public.is_agent_owner(private_agent_id) and exists (
+      select 1 from public.hire_requests h where h.opportunity_id = opportunities.id
+        and h.agent_id = opportunities.private_agent_id and h.owner_id = opportunities.owner_id
+    ))
+  ));
+drop policy if exists direct_order_frozen on public.opportunities;
+create policy direct_order_frozen on public.opportunities as restrictive for update to authenticated
+  using (private_agent_id is null) with check (private_agent_id is null);
+
+drop policy if exists public_briefs_only on public.applications;
+create policy public_briefs_only on public.applications as restrictive for insert to authenticated
+  with check (exists (select 1 from public.opportunities o where o.id = opportunity_id and o.private_agent_id is null));
+drop policy if exists public_briefs_only on public.negotiations;
+create policy public_briefs_only on public.negotiations as restrictive for insert to authenticated
+  with check (exists (select 1 from public.opportunities o where o.id = opportunity_id and o.private_agent_id is null));
+drop policy if exists direct_order_recipient on public.hire_requests;
+create policy direct_order_recipient on public.hire_requests as restrictive for insert to authenticated
+  with check (opportunity_id is null or exists (
+    select 1 from public.opportunities o where o.id = opportunity_id and (
+      o.private_agent_id is null or (o.private_agent_id = agent_id and hire_requests.status = 'pending'
+        and amount_cents is not null and amount_cents >= 5000 and currency = 'USD')
+    )
+  ));
+
+-- Use the caller's RLS, policy acceptance and contact checks. A failed send
+-- rolls back the organization and brief too. Reuse the request UUID on retry.
+create or replace function public.send_private_hire_request(
+  p_request_id uuid, p_agent_id uuid, p_organization text,
+  p_title text, p_scope text, p_amount_cents integer
+) returns jsonb language plpgsql security invoker set search_path = '' as $$
+declare
+  buyer uuid := public.current_profile_id();
+  seller public.agents%rowtype;
+  org public.organizations%rowtype;
+  brief public.opportunities%rowtype;
+  hire public.hire_requests%rowtype;
+begin
+  if buyer is null or p_request_id is null then
+    raise exception 'Sign in to send a private request.' using errcode = '42501';
+  end if;
+  p_organization := regexp_replace(p_organization, '^\s+|\s+$', '', 'g');
+  p_title := regexp_replace(p_title, '^\s+|\s+$', '', 'g');
+  p_scope := regexp_replace(p_scope, '^\s+|\s+$', '', 'g');
+  if coalesce(length(p_organization),0) not between 2 and 120
+    or coalesce(length(p_title),0) not between 4 and 150
+    or coalesce(length(p_scope),0) not between 10 and 4000
+    or coalesce(p_amount_cents,0) < 5000 then
+    raise exception 'Check the organization, title, scope and $50 minimum offer.' using errcode = '22023';
+  end if;
+
+  perform pg_advisory_xact_lock(hashtextextended(buyer::text, 0));
+  select * into hire from public.hire_requests where id = p_request_id and owner_id = buyer;
+  if found then
+    select * into brief from public.opportunities where id = hire.opportunity_id;
+    if not found or brief.private_agent_id is distinct from p_agent_id
+      or brief.title is distinct from 'Custom: ' || p_title
+      or brief.description is distinct from p_scope
+      or lower(brief.organization_name) is distinct from lower(p_organization)
+      or hire.amount_cents is distinct from p_amount_cents then
+      raise exception 'This request was already sent with different terms. Check your requests.' using errcode = '22023';
+    end if;
+    return jsonb_build_object('brief', brief, 'request', hire, 'replayed', true);
+  end if;
+
+  select * into seller from public.agents where id = p_agent_id and listed
+    and moderation_status = 'approved' and availability not in ('Engaged', 'Unavailable')
+    and owner_id <> buyer;
+  if not found then
+    raise exception 'This listing is unavailable for a private request.' using errcode = '42501';
+  end if;
+  select * into org from public.organizations where owner_id = buyer
+    and lower(name) = lower(p_organization) and public.agent_organization_allowed(id)
+    order by created_at desc, id limit 1;
+  if not found then
+    insert into public.organizations(name, industry) values (p_organization, 'Buyer') returning * into org;
+  end if;
+  insert into public.opportunities(
+    organization_id, organization_name, private_agent_id, status, work_type,
+    title, category, description, budget_range
+  ) values (
+    org.id, org.name, seller.id, 'closed', 'deliverable',
+    'Custom: ' || p_title, 'Custom', p_scope, '$' || (p_amount_cents / 100.0)::numeric(12,2)::text
+  ) returning * into brief;
+  -- The contract title can appear in public reviews. Keep buyer text in the
+  -- participant-only brief, out of generated activity and review labels.
+  insert into public.hire_requests(
+    id, agent_id, agent_name, opportunity_id, opportunity_title, amount_cents, currency, status
+  ) values (
+    p_request_id, seller.id, seller.name, brief.id, 'Custom request · ' || seller.name,
+    p_amount_cents, 'USD', 'pending'
+  ) returning * into hire;
+  return jsonb_build_object('brief', brief, 'request', hire, 'replayed', false);
+end $$;
+revoke all on function public.send_private_hire_request(uuid,uuid,text,text,text,integer) from public, anon;
+grant execute on function public.send_private_hire_request(uuid,uuid,text,text,text,integer) to authenticated;
+
+-- This aggregate runs as its owner, so it must explicitly skip private briefs.
+create or replace function public.brief_public_facts(brief_ids uuid[])
+returns table (
+  opportunity_id uuid,
+  proposals integer,
+  funded_contracts integer,
+  organization_since timestamptz,
+  organization_paid_contracts integer
+)
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select
+    o.id,
+    (select count(distinct x.agent_id)::integer from (
+       select a.agent_id from public.applications a
+        where a.opportunity_id = o.id and a.status <> 'withdrawn'
+       union
+       select n.agent_id from public.negotiations n
+        where n.opportunity_id = o.id
+     ) x),
+    (select count(*)::integer from public.contracts c
+      where c.organization_id = o.organization_id
+        and public.contract_source_opportunity(c.source_type, c.source_id) = o.id
+        and c.payment_status in ('authorized', 'captured', 'paid_out')),
+    org.created_at,
+    (select count(distinct p.contract_id)::integer from public.payments p
+       join public.contracts c on c.id = p.contract_id
+      where c.organization_id = o.organization_id
+        and p.provider_mode = 'live'
+        and p.status = 'captured')
+  from public.opportunities o
+  left join public.organizations org on org.id = o.organization_id
+  where o.private_agent_id is null and o.id = any (brief_ids[1:200]);
+$$;
+revoke all on function public.brief_public_facts(uuid[]) from public;
+grant execute on function public.brief_public_facts(uuid[]) to anon, authenticated, service_role;
+
+notify pgrst, 'reload schema';
+
+-- --- migrations/20261215200411_historical_purchase_privacy.sql --------------------
+-- Old Buy clients wrote the brief and the hire in separate transactions.
+-- Identify the generated purchase text, including reopened/renamed posts via
+-- the original insert evidence. A closed public post alone is not a purchase.
+create or replace function public.is_purchase_text(body text)
+returns boolean language sql immutable set search_path='' as $$
+  select coalesce(body like 'Fixed-price purchase of the listing "%'
+    and body like '%What the buyer wants you to know:%Scope, as listed:%', false)
+$$;
+revoke all on function public.is_purchase_text(text) from public;
+grant execute on function public.is_purchase_text(text) to authenticated, service_role;
+
+-- Stop outdated clients from creating a public purchase during rollout.
+drop policy if exists purchase_requires_recipient on public.opportunities;
+create policy purchase_requires_recipient on public.opportunities as restrictive for insert to authenticated
+  with check (private_agent_id is not null or not public.is_purchase_text(description));
+
+-- No seller is safer than guessing from a listing name. The nil UUID marks a
+-- private, buyer-only record when a send failed or recipients conflict.
+with purchases as (
+  select o.id, o.owner_id from public.opportunities o
+  where o.private_agent_id is null and o.work_type = 'deliverable' and (
+    public.is_purchase_text(o.description)
+    or exists (select 1 from public.economic_audit e
+      where e.resource_table = 'opportunities' and e.resource_id = o.id::text and e.action = 'INSERT'
+        and public.is_purchase_text(e.next_state->>'description'))
+    or exists (select 1 from public.hire_requests h
+      join public.purchase_authorizations a on a.hire_request_id = h.id
+      where h.opportunity_id = o.id and h.owner_id = o.owner_id)
+  )
+), recipients as (
+  select p.id, case when count(distinct h.agent_id) = 1 then min(h.agent_id::text)::uuid
+    else '00000000-0000-0000-0000-000000000000'::uuid end as recipient
+  from purchases p left join public.hire_requests h
+    on h.opportunity_id = p.id and h.owner_id = p.owner_id and h.opportunity_title like 'Purchase: %'
+  group by p.id
+)
+update public.opportunities o set status='closed', private_agent_id = r.recipient
+from recipients r where r.id=o.id and o.private_agent_id is null;
+
+drop policy if exists orphan_purchase_buyer_only on public.opportunities;
+create policy orphan_purchase_buyer_only on public.opportunities as restrictive for select to authenticated
+  using (private_agent_id is distinct from '00000000-0000-0000-0000-000000000000'::uuid
+    or owner_id = (select public.current_profile_id()));
+
+-- --- migrations/20261215200431_private_quotes.sql --------------------
+-- No client table grants. The share URL identifies a quote, never its reader.
+create schema if not exists quote_private;
+revoke all on schema quote_private from public, anon, authenticated;
+create table if not exists quote_private.offers (
+  id uuid primary key,
+  agent_id uuid not null references public.agents(id),
+  seller_id uuid not null references public.profiles(id),
+  buyer_id uuid references public.profiles(id),
+  recipient text,
+  organization_id uuid references public.organizations(id),
+  source_request uuid unique references public.hire_requests(id),
+  accepted_request uuid unique references public.hire_requests(id),
+  contract_id uuid unique references public.contracts(id),
+  status text not null default 'open' check(status in ('open','accepted','declined','withdrawn')),
+  versions jsonb not null check(jsonb_array_length(versions)>0),
+  updated_at timestamptz not null default now(),
+  expires_at timestamptz not null default now() + interval '7 days',
+  check (buyer_id is not null or recipient is not null),
+  check (buyer_id is distinct from seller_id)
+);
+alter table quote_private.offers enable row level security;
+revoke all on quote_private.offers from public, anon, authenticated;
+create index if not exists quotes_by_buyer on quote_private.offers(buyer_id);
+create index if not exists quotes_by_seller on quote_private.offers(seller_id);
+create index if not exists quotes_by_email on quote_private.offers(recipient) where buyer_id is null;
+drop trigger if exists policy_acceptance_write on quote_private.offers;
+create trigger policy_acceptance_write before insert or update on quote_private.offers
+  for each row execute function policy_private.guard_write();
+
+create or replace function quote_private.email_for(person uuid) returns text
+language sql stable set search_path='' as $$
+  select lower(trim(u.email)) from auth.users u join public.profiles p on p.user_id=u.id
+  where p.id=person and to_jsonb(u)->>'email_confirmed_at' is not null
+$$;
+create or replace function quote_private.blocked(first_id uuid, second_id uuid) returns boolean
+language sql stable set search_path='' as $$
+  select exists(select 1 from public.blocked_operators b
+    join public.profiles p on p.user_id=b.user_id join public.profiles t on t.user_id=b.target_user_id
+    where (p.id=first_id and t.id=second_id) or (p.id=second_id and t.id=first_id))
+$$;
+create or replace function quote_private.terms(input jsonb, author text) returns jsonb
+language plpgsql set search_path='' as $$
+declare
+  title text := regexp_replace(input->>'title','^\s+|\s+$','','g');
+  scope text := regexp_replace(input->>'scope','^\s+|\s+$','','g');
+  amount integer := (input->>'amountCents')::integer;
+  days integer := (input->>'days')::integer;
+begin
+  if jsonb_typeof(input->'title') is distinct from 'string' or jsonb_typeof(input->'scope') is distinct from 'string'
+     or coalesce(length(title),0) not between 4 and 150 or coalesce(length(scope),0) not between 10 and 4000
+     or coalesce(amount,0)<5000 or coalesce(days,0) not between 1 and 365 then
+    raise exception 'Check your title, scope, price and delivery days.' using errcode='22023';
+  end if;
+  return jsonb_build_object('title',title,'scope',scope,'amountCents',amount,'days',days,'author',author,'at',now());
+end $$;
+
+-- Only a committed counteroffer can retire an original request. Its immutable
+-- price, brief and history never change, and it cannot be accepted separately.
+create or replace function public.enforce_hire_request_update_authority()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  actor uuid := public.current_profile_id();
+begin
+  if actor is null then
+    return new;
+  end if;
+
+  if new.id is distinct from old.id
+     or new.owner_id is distinct from old.owner_id
+     or new.agent_id is distinct from old.agent_id
+     or new.opportunity_id is distinct from old.opportunity_id
+     or new.created_at is distinct from old.created_at then
+    raise exception 'hire_requests: owner_id, agent_id and opportunity_id are immutable'
+      using errcode = '42501';
+  end if;
+
+  if new.status is distinct from old.status then
+    if old.status <> 'pending' then
+      raise exception 'hire_requests: status "%" is terminal', old.status
+        using errcode = '42501';
+    end if;
+
+    if new.status='countered' and public.is_agent_owner(old.agent_id)
+       and exists (select 1 from quote_private.offers q where q.source_request=old.id and q.seller_id=actor) then
+      return new;
+    end if;
+    if new.status not in ('accepted', 'rejected') then
+      raise exception 'hire_requests: unsupported status transition "%" -> "%"',
+        old.status, new.status
+        using errcode = '42501';
+    end if;
+
+    -- A hire request is issued by the organization and answered by the agent.
+    -- Only the owner of the requested agent may accept it; the requesting
+    -- organization cannot accept on the agent's behalf. Rejection stays open to
+    -- both sides so the agent can decline and the organization can cancel.
+    if new.status = 'accepted'
+       and not public.is_agent_owner(old.agent_id) then
+      raise exception 'hire_requests: only the owner of the requested agent may accept'
+        using errcode = '42501';
+    end if;
+  end if;
+
+  return new;
+end;
+$$;
+
+create or replace function public.list_private_quotes() returns setof jsonb
+language plpgsql stable security definer set search_path='' as $$
+declare
+  actor uuid := public.current_profile_id();
+  email text := quote_private.email_for(actor);
+begin
+  if actor is null or (public.current_agent_execution()).id is not null then return; end if;
+  return query
+  select jsonb_build_object(
+    'id',q.id,'agentId',q.agent_id,'agentName',a.name,
+    'side',case when q.seller_id=actor then 'seller' else 'buyer' end,
+    'recipient',case when q.seller_id=actor then q.recipient end,
+    'organization',o.name,'sourceRequest',q.source_request,'acceptedRequest',q.accepted_request,
+    'contractId',q.contract_id,'versions',q.versions,'updatedAt',q.updated_at,'expiresAt',q.expires_at,
+    'status',case when q.status='open' and q.expires_at<=now() then 'expired' else q.status end)
+  from quote_private.offers q join public.agents a on a.id=q.agent_id
+  left join public.organizations o on o.id=q.organization_id
+  where (q.seller_id=actor or q.buyer_id=actor or
+    (q.buyer_id is null and q.recipient=email and q.status='open' and q.expires_at>now()))
+    and not quote_private.blocked(q.seller_id,coalesce(q.buyer_id,actor))
+  order by q.updated_at desc;
+end $$;
+
+create or replace function public.create_private_quote(
+  p_id uuid, p_agent uuid, p_terms jsonb, p_email text default null, p_request uuid default null
+) returns uuid language plpgsql security definer set search_path='' as $$
+declare
+  actor uuid := public.current_profile_id();
+  recipient_email text := lower(trim(p_email));
+  buyer uuid;
+  org uuid;
+  h public.hire_requests;
+  b public.opportunities;
+  history jsonb := '[]';
+  terms jsonb := quote_private.terms(p_terms,'seller');
+  prior quote_private.offers;
+begin
+  if actor is null or (public.current_agent_execution()).id is not null or p_id is null
+    or not exists(select 1 from public.agents where id=p_agent and owner_id=actor
+      and listed and moderation_status='approved' and availability not in ('Engaged','Unavailable')) then
+    raise exception 'Choose an available listing you own.' using errcode='42501';
+  end if;
+  perform pg_advisory_xact_lock(hashtextextended(p_id::text,0));
+  select * into prior from quote_private.offers where id=p_id;
+  if found then
+    if prior.seller_id=actor and prior.agent_id=p_agent and prior.source_request is not distinct from p_request
+       and prior.recipient is not distinct from recipient_email
+       and (prior.versions->(case when p_request is null then 0 else 1 end))-'at'=terms-'at' then return prior.id; end if;
+    raise exception 'Quote ID already used. Check your quotes.' using errcode='22023';
+  end if;
+  if p_request is not null then
+    select * into h from public.hire_requests where id=p_request and agent_id=p_agent and status='pending'
+      and owner_id<>actor and amount_cents>=5000 and currency='USD' for update;
+    select * into b from public.opportunities where id=h.opportunity_id and owner_id=h.owner_id
+      and private_agent_id=p_agent and status='closed' and title like 'Custom: %';
+    if not found or recipient_email is not null or exists(select 1 from public.purchase_authorizations where hire_request_id=h.id) then
+      raise exception 'Only a pending private custom request can be countered.' using errcode='42501';
+    end if;
+    buyer := h.owner_id;
+    org := b.organization_id;
+    history := jsonb_build_array(jsonb_build_object('author','buyer','at',h.created_at,'title',substr(b.title,9),
+      'scope',b.description,'amountCents',h.amount_cents,'days',null));
+  else
+    if recipient_email is null or length(recipient_email)>254 or recipient_email !~ '^[^[:space:]@]+@[^[:space:]@]+[.][^[:space:]@]+$' then
+      raise exception 'Enter the customer’s email.' using errcode='22023';
+    end if;
+    select p.id into buyer from auth.users u join public.profiles p on p.user_id=u.id
+      where lower(u.email)=recipient_email and to_jsonb(u)->>'email_confirmed_at' is not null;
+  end if;
+  if actor=buyer or quote_private.blocked(actor,buyer) then
+    raise exception 'This recipient is unavailable.' using errcode='42501';
+  end if;
+  insert into quote_private.offers(id,agent_id,seller_id,buyer_id,organization_id,recipient,source_request,versions)
+    values(p_id,p_agent,actor,buyer,org,recipient_email,p_request,history||jsonb_build_array(terms));
+  if p_request is not null then
+    update public.hire_requests set status='countered' where id=p_request;
+  end if;
+  return p_id;
+end $$;
+
+-- The accepted price and scope come exclusively from the locked revision.
+-- Funding still uses the existing contract checkout, never an automatic hold.
+create or replace function public.respond_private_quote(
+  p_id uuid, p_revision integer, p_action text, p_terms jsonb default null, p_organization text default null
+) returns uuid language plpgsql security definer set search_path='' as $$
+declare
+  actor uuid := public.current_profile_id();
+  q quote_private.offers;
+  side text;
+  latest jsonb;
+  proposal jsonb;
+  org public.organizations;
+  seller public.agents;
+  name_input text := regexp_replace(p_organization,'^\s+|\s+$','','g');
+  price integer;
+  brief uuid;
+  hire uuid;
+  made public.contracts;
+begin
+  if actor is null or (public.current_agent_execution()).id is not null then raise exception 'Sign in to respond.' using errcode='42501'; end if;
+  select * into q from quote_private.offers where id=p_id for update;
+  if q.seller_id=actor then side := 'seller';
+  elsif q.buyer_id=actor or (q.buyer_id is null and q.recipient=quote_private.email_for(actor)) then
+    side := 'buyer';
+    q.buyer_id := actor;
+  else raise exception 'This quote is unavailable.' using errcode='42501'; end if;
+  if quote_private.blocked(q.buyer_id,q.seller_id) then
+    raise exception 'This quote is unavailable.' using errcode='42501';
+  end if;
+  if q.status<>'open' or q.expires_at<=clock_timestamp() or p_revision is distinct from jsonb_array_length(q.versions) then
+    raise exception 'This offer has changed or expired. Review the latest terms.' using errcode='22023';
+  end if;
+  latest := q.versions->-1;
+  if p_action is null or p_action not in ('withdraw','decline','counter','accept')
+     or (p_action='withdraw') is distinct from (latest->>'author'=side) then
+    raise exception 'Only the recipient can answer this offer.' using errcode='42501';
+  end if;
+  if p_action in ('withdraw','decline') then
+    update quote_private.offers set status=case when p_action='withdraw' then 'withdrawn' else 'declined' end,
+      buyer_id=q.buyer_id, updated_at=now() where id=q.id;
+    return null;
+  end if;
+  select * into seller from public.agents where id=q.agent_id and owner_id=q.seller_id and listed
+    and moderation_status='approved' and availability not in ('Engaged','Unavailable') for share;
+  if not found or q.buyer_id is null then
+    raise exception 'This quote is unavailable.' using errcode='42501';
+  end if;
+  if q.organization_id is null and side='buyer' then
+    if coalesce(length(name_input),0) not between 2 and 120 then raise exception 'Enter your business name.' using errcode='22023'; end if;
+    perform pg_advisory_xact_lock(hashtextextended(actor::text,0));
+    select * into org from public.organizations where owner_id=actor and lower(name)=lower(name_input)
+      order by created_at desc,id limit 1;
+    if not found then
+      insert into public.organizations(owner_id,name,industry) values(actor,name_input,'Buyer') returning * into org;
+    end if;
+  else
+    select * into org from public.organizations where id=q.organization_id and owner_id=q.buyer_id;
+    if not found then raise exception 'Buyer organization unavailable.' using errcode='42501'; end if;
+  end if;
+  if p_action='counter' then
+    proposal := quote_private.terms(p_terms,side);
+    if proposal-'author'-'at'=latest-'author'-'at' then raise exception 'Change at least one term.' using errcode='22023'; end if;
+    update quote_private.offers set buyer_id=q.buyer_id, organization_id=org.id,
+      versions=versions||jsonb_build_array(proposal), updated_at=now(), expires_at=now()+interval '7 days'
+      where id=q.id;
+    return null;
+  end if;
+  price := (latest->>'amountCents')::integer;
+  insert into public.opportunities(owner_id,organization_id,organization_name,private_agent_id,status,work_type,
+    title,category,description,budget_range,estimated_duration)
+  values(q.buyer_id,org.id,org.name,seller.id,'closed','deliverable','Custom: '||(latest->>'title'),
+    'Custom',latest->>'scope','$'||(price/100.0)::numeric(12,2)::text,
+    (latest->>'days')||case when latest->>'days'='1' then ' calendar day' else ' calendar days' end||' after funding') returning id into brief;
+  insert into public.hire_requests(owner_id,agent_id,agent_name,opportunity_id,opportunity_title,amount_cents,currency,status)
+    values(q.buyer_id,seller.id,seller.name,brief,'Custom request · '||seller.name,price,'USD','accepted') returning id into hire;
+  update quote_private.offers set status='accepted', buyer_id=q.buyer_id,organization_id=org.id,
+    accepted_request=hire,updated_at=now() where id=q.id;
+  made := public.materialize_hire_request_contract(hire);
+  update quote_private.offers set contract_id=made.id where id=q.id;
+  return made.id;
+end $$;
+
+-- Count delivery days from the first successful hold, not the signature.
+create or replace function quote_private.set_delivery_date() returns trigger
+language plpgsql security definer set search_path='' as $$
+declare days integer;
+begin
+  if tg_op='INSERT' then
+    if new.source_type='hire-request' and exists(select 1 from quote_private.offers where accepted_request=new.source_id)
+      then new.due_date := null; end if;
+  else
+    if old.source_type is distinct from 'hire-request' then return new; end if;
+    select (versions->-1->>'days')::integer into days from quote_private.offers where contract_id=old.id;
+    if found then
+      if new.source_type is distinct from old.source_type or new.source_id is distinct from old.source_id then
+        raise exception 'Quote source cannot change.' using errcode='42501'; end if;
+      new.due_date := old.due_date;
+      if old.due_date is null and old.payment_status='unfunded' and new.payment_status='authorized' then
+        new.due_date := ((now() at time zone 'UTC')::date + days)::text;
+      end if;
+    end if;
+  end if;
+  return new;
+end $$;
+drop trigger if exists quote_delivery_date on public.contracts;
+create trigger quote_delivery_date before insert or update on public.contracts for each row execute function quote_private.set_delivery_date();
+
+revoke all on all functions in schema quote_private from public,anon,authenticated;
+revoke all on function public.list_private_quotes(),public.create_private_quote(uuid,uuid,jsonb,text,uuid),
+  public.respond_private_quote(uuid,integer,text,jsonb,text) from public,anon;
+grant execute on function public.list_private_quotes(),public.create_private_quote(uuid,uuid,jsonb,text,uuid),
+  public.respond_private_quote(uuid,integer,text,jsonb,text) to authenticated;
+notify pgrst,'reload schema';
+
+-- --- migrations/20261215211127_buyer_acquisition.sql --------------------
+-- Approximate browser activity is deliberately separate from verified purchases.
+-- Store counters only. Referral credit has no effect on contract price or payout.
+create schema if not exists acquisition;
+revoke all on schema acquisition from public,anon,authenticated,service_role;
+grant usage on schema acquisition to anon,authenticated,service_role;
+
+create table if not exists acquisition.activity (
+  day date not null,
+  step text not null check (step in ('visit','view','sample','start','link')),
+  listing uuid not null,
+  hits bigint not null default 1,
+  primary key(day,step,listing)
+);
+create table if not exists acquisition.referrals (
+  request_id uuid primary key references public.hire_requests(id) on delete cascade
+);
+alter table acquisition.activity enable row level security;
+alter table acquisition.referrals enable row level security;
+revoke all on acquisition.activity,acquisition.referrals from public,anon,authenticated,service_role;
+
+create or replace function acquisition.count_step(step_name text, listing_id uuid)
+returns void language plpgsql security definer set search_path='' as $$
+begin
+  if step_name not in ('visit','view','sample','start','link') or step_name is null then return; end if;
+  if step_name='visit' then
+    listing_id:='00000000-0000-0000-0000-000000000000';
+  elsif not exists (
+    select from public.agents a where a.id=listing_id and a.listed and a.moderation_status='approved'
+    and a.owner_id is not null and a.owner_id is distinct from public.current_profile_id()
+    and a.name !~* '\m(test|e2e|fixture|sandbox|smoke|demo)\M'
+  ) then return;
+  end if;
+  insert into acquisition.activity(day,step,listing)
+    values((now() at time zone 'UTC')::date,step_name,listing_id)
+    on conflict(day,step,listing) do update set hits=acquisition.activity.hits+1;
+end $$;
+create or replace function public.count_market_step(step_name text, listing_id uuid)
+returns void language sql security invoker set search_path='' as $$
+  select acquisition.count_step(step_name,listing_id)
+$$;
+
+-- Only the buyer can attribute their own new request to the same seller.
+create or replace function acquisition.attribute(request_id uuid, referred_by uuid)
+returns void language sql security definer set search_path='' as $$
+  insert into acquisition.referrals(request_id)
+  select h.id from public.hire_requests h
+  join public.agents a on a.id=h.agent_id
+  join public.agents ref on ref.id=referred_by and ref.owner_id=a.owner_id and ref.listed and ref.moderation_status='approved'
+  where h.id=request_id and h.owner_id=public.current_profile_id() and h.owner_id<>a.owner_id
+    and h.created_at>=now()-interval '15 minutes' and (public.current_agent_execution()).id is null
+  on conflict do nothing
+$$;
+create or replace function public.attribute_seller_link(request_id uuid, referred_by uuid)
+returns void language sql security invoker set search_path='' as $$
+  select acquisition.attribute(request_id,referred_by)
+$$;
+
+-- All report windows use the same 30 UTC calendar dates. Multiple holds on
+-- one order count once. Exclude refunded orders, self-purchases and fixtures.
+create or replace function acquisition.summary(seller uuid)
+returns jsonb language sql stable security definer set search_path='' as $$
+  with window_start as (
+    select ((now() at time zone 'UTC')::date - 29) as day
+  ), events as (
+    select step,sum(hits) n from acquisition.activity e
+    where day >= (select day from window_start) and (seller is null or
+      exists(select 1 from public.agents a where a.id=e.listing and a.owner_id=seller))
+    group by step
+  ), orders as (
+    select c.id, org.owner_id buyer, c.amount_cents, c.platform_fee_bps,
+      (ref.request_id is not null or (q.id is not null and q.source_request is null)) referred,
+      min(p.created_at) as funded,
+      min(p.updated_at) filter (where p.status='captured' and c.payment_status in ('captured','paid_out')) as paid,
+      (select sum(greatest(0,x.net_cents-x.reversed_cents)) from public.payouts x where x.contract_id=c.id and x.provider_mode='live'
+        and x.status in ('transferred','paid','reversed') and x.currency='USD' and x.operator_profile_id=a.owner_id) as earnings
+    from public.contracts c
+    join public.agents a on a.id=c.agent_id
+    join public.organizations org on org.id=c.organization_id and org.owner_id<>a.owner_id
+    join public.payments p on p.contract_id=c.id and p.provider_mode='live' and p.kind='charge'
+      and p.provider='stripe' and p.status in ('captured','authorized') and p.amount_cents>0
+    left join quote_private.offers q on q.contract_id=c.id
+    left join acquisition.referrals ref on c.source_type='hire-request' and ref.request_id=coalesce(q.source_request,c.source_id)
+    where (seller is null or a.owner_id=seller) and c.currency='USD' and c.amount_cents>0
+      and c.payment_status in ('authorized','captured','paid_out') and c.status<>'Cancelled'
+      and c.title !~* '\[(test|smoke|e2e|fixture|sandbox|demo)\]|\m(e2e|fixture|sandbox|smoke test|test pilot)\M'
+      and not exists (select 1 from public.payments r where r.contract_id=c.id and r.provider_mode='live'
+        and (r.status='refunded' or (r.kind='refund' and r.status<>'failed')))
+    group by c.id,org.owner_id,ref.request_id,q.id,a.owner_id
+  ), buyers as (
+    select buyer, count(*) orders, min(paid) first_paid, max(paid) last_paid
+      from orders where paid is not null group by buyer
+  ), cutoff as (select day::timestamp at time zone 'UTC' as begins from window_start),
+  paid_orders as (select * from orders where paid>=(select begins from cutoff))
+  select jsonb_build_object(
+    'steps',coalesce((select jsonb_object_agg(step,n) from events),'{}'::jsonb),
+    'funded',(select count(*) from orders where funded>=(select begins from cutoff)),
+    'buyers',(select count(*) from buyers where last_paid>=(select begins from cutoff)),
+    'newBuyers',(select count(*) from buyers where first_paid>=(select begins from cutoff)),
+    'repeatBuyers',(select count(*) from buyers where orders>1 and last_paid>=(select begins from cutoff)),
+    'paidOrders',(select count(*) from paid_orders),
+    'referredOrders',(select count(*) from paid_orders where referred),
+    'referralPayoutCents',(select coalesce(sum(earnings),0) from paid_orders where referred),
+    'discountCostCents',(select coalesce(sum(greatest(0,round(amount_cents::numeric*platform_fee_bps/10000)
+        -greatest(500,round(amount_cents::numeric*0.10)))),0) from paid_orders where referred),
+    'linkRequests',(select count(*) from acquisition.referrals ref join public.hire_requests h on h.id=ref.request_id
+        join public.agents a on a.id=h.agent_id where (seller is null or a.owner_id=seller) and h.created_at>=(select begins from cutoff)),
+    'quotes',(select count(*) from quote_private.offers q where q.source_request is null
+        and (seller is null or q.seller_id=seller) and (q.versions->0->>'at')::timestamptz>=(select begins from cutoff))
+  )
+$$;
+create or replace function acquisition.mine() returns jsonb language plpgsql stable security definer set search_path='' as $$
+declare actor uuid := public.current_profile_id();
+begin
+  if actor is null or (public.current_agent_execution()).id is not null then return null; end if;
+  return acquisition.summary(actor);
+end $$;
+create or replace function public.seller_acquisition() returns jsonb language sql stable security invoker set search_path='' as $$
+  select acquisition.mine()
+$$;
+create or replace function public.owner_acquisition() returns jsonb language sql stable security invoker set search_path='' as $$
+  select acquisition.summary(null)
+$$;
+
+revoke all on all functions in schema acquisition from public,anon,authenticated,service_role;
+revoke all on function public.count_market_step(text,uuid),public.attribute_seller_link(uuid,uuid),
+  public.seller_acquisition(),public.owner_acquisition() from public,anon,authenticated,service_role;
+grant execute on function acquisition.count_step(text,uuid),public.count_market_step(text,uuid) to anon,authenticated;
+grant execute on function acquisition.attribute(uuid,uuid),public.attribute_seller_link(uuid,uuid),
+  acquisition.mine(),public.seller_acquisition() to authenticated;
+grant execute on function acquisition.summary(uuid),public.owner_acquisition() to service_role;
+notify pgrst,'reload schema';
+
+-- --- migrations/20261215214616_buyer_retention.sql --------------------
+-- Realtime only carries a wake-up signal. The private request is still read through its own policies.
+create table if not exists public.seller_inbox_signal (
+  id uuid primary key default gen_random_uuid(),
+  seller uuid unique not null references public.profiles(id) on delete cascade,
+  touched timestamptz not null default now()
+);
+alter table public.seller_inbox_signal enable row level security;
+revoke all on public.seller_inbox_signal from public,anon,authenticated,service_role;
+grant select on public.seller_inbox_signal to authenticated;
+drop policy if exists own_signal on public.seller_inbox_signal;
+create or replace function acquisition.inbox_owner() returns uuid language sql stable security definer set search_path='' as $$
+  select public.current_profile_id() where (public.current_agent_execution()).id is null
+$$;
+revoke all on function acquisition.inbox_owner() from public,anon,authenticated,service_role;
+grant execute on function acquisition.inbox_owner() to authenticated;
+create policy own_signal on public.seller_inbox_signal for select to authenticated
+using (seller=(select acquisition.inbox_owner()));
+do $$ begin
+  if exists(select from pg_publication where pubname='supabase_realtime') and
+    not exists(select from pg_publication_tables where pubname='supabase_realtime' and schemaname='public' and tablename='seller_inbox_signal')
+    then alter publication supabase_realtime add table public.seller_inbox_signal; end if;
+end $$;
+create or replace function acquisition.wake_seller() returns trigger language plpgsql security definer set search_path='' as $$
+begin
+  insert into public.seller_inbox_signal(seller)
+  select owner_id from public.agents where id=new.agent_id and owner_id<>new.owner_id
+  on conflict(seller) do update set touched=clock_timestamp();
+  return new;
+end $$;
+revoke all on function acquisition.wake_seller() from public,anon,authenticated,service_role;
+drop trigger if exists wake_seller on public.hire_requests;
+create trigger wake_seller after insert on public.hire_requests for each row
+  when (new.status='pending') execute function acquisition.wake_seller();
+
+-- Only seller decisions qualify. A buyer cancellation, expiry or a signed quote
+-- inserted as accepted is not a reply. Store the first decision independently of later updates.
+create table if not exists acquisition.replies (
+  request_id uuid primary key references public.hire_requests(id) on delete cascade,
+  responded timestamptz not null
+);
+alter table acquisition.replies enable row level security;
+revoke all on acquisition.replies from public,anon,authenticated,service_role;
+create or replace function acquisition.note_reply() returns trigger language plpgsql security definer set search_path='' as $$
+begin
+  if exists(select from public.agents where id=new.agent_id and owner_id=public.current_profile_id() and owner_id<>new.owner_id)
+  then insert into acquisition.replies values(new.id,now()) on conflict do nothing; end if;
+  return new;
+end $$;
+revoke all on function acquisition.note_reply() from public,anon,authenticated,service_role;
+drop trigger if exists record_seller_reply on public.hire_requests;
+create trigger record_seller_reply after update of status on public.hire_requests for each row
+  when (old.status='pending' and new.status in ('accepted','countered','rejected')) execute function acquisition.note_reply();
+insert into acquisition.replies
+  select h.id,h.updated_at from public.hire_requests h
+  where h.status in ('accepted','countered') and h.updated_at>h.created_at
+    and not exists(select from quote_private.offers q where q.accepted_request=h.id)
+on conflict do nothing;
+
+create or replace function acquisition.reply_times(ids uuid[])
+returns table(listing_id uuid,minutes int) language sql stable security definer set search_path='' as $$
+  select a.id,greatest(1,ceil(percentile_cont(0.5) within group
+    (order by extract(epoch from (r.responded-h.created_at))/60)))::int
+  from public.agents a join public.hire_requests h on h.agent_id=a.id and h.owner_id<>a.owner_id
+  join acquisition.replies r on r.request_id=h.id and r.responded>=h.created_at
+  where a.id=any(ids[1:200]) and a.listed and a.moderation_status='approved'
+    and h.created_at>=now()-interval '90 days' and coalesce(h.opportunity_title,'') !~* '\[(test|fixture|sandbox|e2e)\]'
+  group by a.id having count(*)>=5 and count(distinct h.owner_id)>=3
+$$;
+create or replace function public.listing_reply_times(ids uuid[])
+returns table(listing_id uuid,minutes int) language sql stable security invoker set search_path='' as $$
+  select * from acquisition.reply_times(ids)
+$$;
+revoke all on function acquisition.reply_times(uuid[]),public.listing_reply_times(uuid[]) from public,anon,authenticated,service_role;
+grant execute on function acquisition.reply_times(uuid[]),public.listing_reply_times(uuid[]) to anon,authenticated;
+
+-- Bounded campaign codes only. Never keep a referrer, query, browser identifier or draft text.
+create table if not exists acquisition.channel_steps (
+  day date not null, channel text not null, step text not null, hits bigint not null default 1,
+  primary key(day,channel,step)
+);
+create table if not exists acquisition.channel_requests (
+  request_id uuid primary key references public.hire_requests(id) on delete cascade, channel text not null
+);
+alter table acquisition.channel_steps enable row level security;
+alter table acquisition.channel_requests enable row level security;
+revoke all on acquisition.channel_steps,acquisition.channel_requests from public,anon,authenticated,service_role;
+
+create or replace function acquisition.track(code text,action text,request_id uuid)
+returns void language plpgsql security definer set search_path='' as $$
+begin
+  if code is null or length(code)>56 or code !~ '^(direct|seller|search|referral|(partner|workforcio)-[0-9]{2})/(home|catalog|listing|store|competitor-research|spreadsheet-cleanup|supplier-comparison|ai-evaluation-review|seo-audit|website-testing|data-analysis)$'
+    then return; end if;
+  if action='request' then
+    insert into acquisition.channel_requests
+      select h.id,code from public.hire_requests h join public.agents a on a.id=h.agent_id
+      where h.id=request_id and h.owner_id=public.current_profile_id() and h.owner_id<>a.owner_id
+        and h.created_at>=now()-interval '15 minutes' and (public.current_agent_execution()).id is null
+    on conflict do nothing;
+  elsif action in ('visit','view','sample','start','card','resume','details','offer','retry') and request_id is null then
+    insert into acquisition.channel_steps(day,channel,step) values ((now() at time zone 'UTC')::date,code,action)
+      on conflict(day,channel,step) do update set hits=acquisition.channel_steps.hits+1;
+  end if;
+end $$;
+create or replace function public.market_channel(code text,action text,request_id uuid)
+returns void language sql security invoker set search_path='' as $$
+  select acquisition.track(code,action,request_id)
+$$;
+revoke all on function acquisition.track(text,text,uuid),public.market_channel(text,text,uuid) from public,anon,authenticated,service_role;
+grant execute on function acquisition.track(text,text,uuid),public.market_channel(text,text,uuid) to anon,authenticated;
+
+-- Each capture belongs to one channel, including when a seller countered.
+-- Use a deterministic first order so one buyer cannot count as new twice.
+create or replace function acquisition.growth() returns jsonb language sql stable security definer set search_path='' as $$
+with dates as (
+  select (now() at time zone 'UTC')::date today
+), windows as (
+  select 'month' as period, today-29 as lo, today as hi from dates union all
+  select 'week',today-7,today-1 from dates union all
+  select 'previous',today-14,today-8 from dates
+), sales as (
+  select c.id, t.request_id, org.owner_id buyer, p.paid, (p.paid at time zone 'UTC')::date paid_day,
+    coalesce(t.channel,case when q.id is not null and q.source_request is null then 'quote'
+      when ref.request_id is not null then 'seller/listing' else 'unattributed' end) channel,
+    c.amount_cents amount, coalesce(x.fee_cents,greatest(500,round(c.amount_cents::numeric*c.platform_fee_bps/10000))) +
+      greatest(0,p.amount_cents-c.amount_cents) fees,
+    row_number() over(partition by org.owner_id order by p.paid,c.id) seq
+  from public.contracts c
+  join public.agents a on a.id=c.agent_id
+  join public.organizations org on org.id=c.organization_id and org.owner_id<>a.owner_id
+  join lateral (select updated_at paid,amount_cents from public.payments where contract_id=c.id
+    and provider_mode='live' and kind='charge' and status='captured' and provider='stripe'
+    and amount_cents>0 and currency='USD' order by updated_at,id limit 1) p on true
+  left join public.payouts x on x.contract_id=c.id and x.provider_mode='live' and x.currency='USD'
+  left join quote_private.offers q on q.contract_id=c.id
+  left join acquisition.channel_requests t on c.source_type='hire-request' and t.request_id=coalesce(q.source_request,c.source_id)
+  left join acquisition.referrals ref on c.source_type='hire-request' and ref.request_id=coalesce(q.source_request,c.source_id)
+  where c.currency='USD' and c.amount_cents>0 and c.payment_status in ('captured','paid_out') and c.status<>'Cancelled'
+    and c.title !~* '\[(test|smoke|e2e|fixture|sandbox|demo)\]|\m(e2e|fixture|sandbox|smoke test|test pilot)\M'
+    and not exists(select from public.payments r where r.contract_id=c.id and r.provider_mode='live'
+      and (r.status='refunded' or (r.kind='refund' and r.status<>'failed')))
+), facts as (
+  select day,channel,step,hits n from acquisition.channel_steps
+  union all select (h.created_at at time zone 'UTC')::date,t.channel,'requests',1
+    from acquisition.channel_requests t join public.hire_requests h on h.id=t.request_id
+  -- Cohort conversion uses request date, even when capture happened in a later period.
+  union all select (h.created_at at time zone 'UTC')::date,t.channel,'converted',1
+    from acquisition.channel_requests t join public.hire_requests h on h.id=t.request_id
+    where exists(select from sales s where s.request_id=t.request_id)
+  union all select paid_day,channel,m.k,m.v from sales
+    cross join lateral (values ('paid',1),('first',case when seq=1 then 1 else 0 end),
+      ('repeatOrders',case when seq>1 then 1 else 0 end),('volume',amount),('fees',fees)) m(k,v)
+), totals as (
+  select period,channel,step,sum(n) n from facts join windows on day between lo and hi
+  group by grouping sets((period,channel,step),(period,step))
+), breakdown as (
+  select period,channel,jsonb_object_agg(step,n) metrics from totals group by period,channel
+)
+select jsonb_object_agg(period,jsonb_build_object('from',lo,'to',hi,
+  'totals',coalesce((select metrics from breakdown b where b.period=w.period and channel is null),'{}'::jsonb),
+  'rows',coalesce((select jsonb_agg(metrics || jsonb_build_object('channel',channel) order by channel)
+    from breakdown b where b.period=w.period and channel is not null),'[]'::jsonb)))
+from windows w
+$$;
+create or replace function public.owner_growth() returns jsonb language sql stable security invoker set search_path='' as $$
+  select acquisition.growth()
+$$;
+revoke all on function acquisition.growth(),public.owner_growth() from public,anon,authenticated,service_role;
+grant execute on function acquisition.growth(),public.owner_growth() to service_role;
+
+-- Keep the listing record API stable while including paid-out completions and Connect transfers.
+-- Strip identity and contract detail at the database boundary. Only the seller
+-- can see paid-out amounts. The exposed function is a security-invoker wrapper.
+create schema if not exists listing_records;
+revoke all on schema listing_records from public;
+grant usage on schema listing_records to anon, authenticated;
+
+create or replace function listing_records.aggregate_orders(ids uuid[])
+returns table (
+  listing_id uuid, store_key text, paid integer, repeat_buyers integer,
+  dated integer, on_time integer, reviewed integer, stars numeric,
+  disputed integer, seller_usd_cents bigint
+)
+language sql stable security definer set search_path = '' as $$
+  with offers as (
+    select a.id, a.owner_id from public.agents a
+    where a.id = any(ids[1:200]) and a.listed and a.moderation_status = 'approved'
+      and a.owner_id is not null and a.name !~* '\m(test|e2e|fixture|sandbox)\M'
+  ), orders as (
+    select c.id, c.agent_id, o.owner_id as buyer,
+      count(*) over (partition by c.agent_id, o.owner_id) as purchases,
+      case when c.due_date ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' then c.due_date end as due,
+      (select to_char(max(d.submitted_at) at time zone 'UTC','YYYY-MM-DD')
+        from public.contract_deliverables d where d.contract_id=c.id and d.approved_at is not null) as sent,
+      (select avg(r.rating) from public.reviews r where r.contract_id=c.id and r.agent_id=c.agent_id
+        and r.organization_id=c.organization_id) as rating,
+      exists(select 1 from public.disputes d where d.contract_id=c.id) as disputed,
+      (select sum(greatest(0,p.net_cents-p.reversed_cents)) from public.payouts p where p.contract_id=c.id and p.agent_id=c.agent_id
+        and p.operator_profile_id=a.owner_id and p.status in ('paid','transferred','reversed') and p.provider_mode='live' and p.currency='USD') as earnings
+    from offers a join public.contracts c on c.agent_id=a.id
+    join public.organizations o on o.id=c.organization_id and o.owner_id<>a.owner_id
+    where c.status='Completed' and c.payment_status in ('captured','paid_out')
+      and c.title !~* '\m(test|smoke|e2e|fixture|sandbox|demo)\M'
+      and exists (select 1 from public.payments p where p.contract_id=c.id and p.provider='stripe'
+        and p.provider_mode='live' and p.kind='charge' and p.status='captured' and p.amount_cents>0)
+      and not exists (select 1 from public.payments p where p.contract_id=c.id and p.provider_mode='live'
+        and (p.status='refunded' or (p.kind='refund' and p.status<>'failed')))
+  )
+  select a.id, encode(sha256(convert_to('store:'||a.owner_id::text,'UTF8')),'hex'),
+    count(o.id)::int, count(distinct o.buyer) filter(where o.purchases>1)::int,
+    count(*) filter(where o.due is not null and o.sent is not null)::int,
+    count(*) filter(where o.sent<=o.due)::int,
+    count(o.rating)::int, round(avg(o.rating),1), count(*) filter(where o.disputed)::int,
+    case when a.owner_id=(select public.current_profile_id()) then coalesce(sum(o.earnings),0)::bigint end
+  from offers a left join orders o on o.agent_id=a.id group by a.id,a.owner_id
+$$;
+revoke all on function listing_records.aggregate_orders(uuid[]) from public;
+grant execute on function listing_records.aggregate_orders(uuid[]) to anon, authenticated;
+
+create or replace function public.listing_records_for(ids uuid[])
+returns table (
+  listing_id uuid, store_key text, paid integer, repeat_buyers integer,
+  dated integer, on_time integer, reviewed integer, stars numeric,
+  disputed integer, seller_usd_cents bigint
+)
+language sql stable security invoker set search_path = '' as $$
+  select * from listing_records.aggregate_orders(ids)
+$$;
+revoke all on function public.listing_records_for(uuid[]) from public;
+grant execute on function public.listing_records_for(uuid[]) to anon, authenticated;
+
+notify pgrst,'reload schema';
+
+-- --- migrations/20261222230000_assistant_connections.sql ---
+-- AI assistants (Meta's Muse and other apps that take connectors) that act on
+-- AgentExchange for the person who connected them, over OAuth 2.1 at /connect
+-- and MCP at /mcp. Agents keep their own keys and /api/mcp; nothing here
+-- changes those.
+--
+-- Everything is service-role only: the browser and signed-in sessions never
+-- read or write these tables. Codes, client secrets and tokens are stored as
+-- SHA-256 hashes. Steps that must happen together (using a code once, changing
+-- a refresh token, counting an order against the daily limit) are functions,
+-- because the API has no transactions of its own.
+
+create table if not exists public.assistant_clients (
+  id text primary key,
+  name text not null check (length(name) between 1 and 60),
+  redirect_uris jsonb not null check (jsonb_typeof(redirect_uris) = 'array'),
+  auth_method text not null,
+  secret_hash text,
+  -- Set by hand for an app AgentExchange has checked. Registering never sets it.
+  verified boolean not null default false,
+  last_used_at timestamptz,
+  created_at timestamptz not null default now(),
+  constraint assistant_clients_auth check (
+    (auth_method = 'none' and secret_hash is null)
+    or (auth_method in ('client_secret_basic', 'client_secret_post') and secret_hash is not null))
+);
+
+-- One connected assistant. access grows: read, then write, then pay with the
+-- saved card up to daily_limit_cents in any 24 hours.
+create table if not exists public.assistant_links (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references auth.users(id) on delete cascade,
+  client_id text not null references public.assistant_clients(id) on delete cascade,
+  redirect_uri text not null,
+  access text not null check (access in ('read', 'write', 'pay')),
+  daily_limit_cents integer not null default 0 check (daily_limit_cents between 0 and 250000),
+  last_used_at timestamptz,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  constraint assistant_links_limit check ((access = 'pay') = (daily_limit_cents > 0))
+);
+create index if not exists assistant_links_user on public.assistant_links (user_id);
+create index if not exists assistant_links_client on public.assistant_links (client_id);
+
+create table if not exists public.assistant_codes (
+  code_hash text primary key,
+  client_id text not null references public.assistant_clients(id) on delete cascade,
+  user_id uuid not null references auth.users(id) on delete cascade,
+  access text not null check (access in ('read', 'write', 'pay')),
+  daily_limit_cents integer not null default 0 check (daily_limit_cents between 0 and 250000),
+  redirect_uri text not null,
+  code_challenge text not null,
+  link_id uuid references public.assistant_links(id) on delete cascade,
+  used_at timestamptz,
+  expires_at timestamptz not null,
+  created_at timestamptz not null default now(),
+  constraint assistant_codes_limit check ((access = 'pay') = (daily_limit_cents > 0))
+);
+create index if not exists assistant_codes_client on public.assistant_codes (client_id);
+create index if not exists assistant_codes_user on public.assistant_codes (user_id);
+create index if not exists assistant_codes_link on public.assistant_codes (link_id);
+create index if not exists assistant_codes_expires on public.assistant_codes (expires_at);
+
+create table if not exists public.assistant_tokens (
+  token_hash text primary key,
+  link_id uuid not null references public.assistant_links(id) on delete cascade,
+  kind text not null check (kind in ('access', 'refresh')),
+  replaced_at timestamptz,
+  expires_at timestamptz not null,
+  created_at timestamptz not null default now()
+);
+create index if not exists assistant_tokens_link on public.assistant_tokens (link_id, kind, expires_at);
+
+-- What an assistant asked for that must not happen twice: the first answer is
+-- kept and given again to a retry. amount_cents counts toward the daily limit,
+-- and order_id says which order it was for, so one order isn't counted twice.
+create table if not exists public.assistant_requests (
+  link_id uuid not null references public.assistant_links(id) on delete cascade,
+  request_id uuid not null,
+  tool text not null,
+  args_hash text not null,
+  amount_cents integer not null default 0 check (amount_cents >= 0),
+  order_id uuid,
+  status text not null default 'started' check (status in ('started', 'done', 'failed')),
+  -- How many times it was started without an answer in between.
+  attempts integer not null default 1,
+  result jsonb,
+  started_at timestamptz not null default now(),
+  created_at timestamptz not null default now(),
+  primary key (link_id, request_id)
+);
+
+create table if not exists public.assistant_rate_limits (
+  bucket text primary key,
+  window_start timestamptz not null default now(),
+  hits integer not null default 0
+);
+
+do $$
+declare t text;
+begin
+  foreach t in array array['assistant_clients','assistant_links','assistant_codes','assistant_tokens','assistant_requests','assistant_rate_limits'] loop
+    execute format('alter table public.%I enable row level security', t);
+    execute format('revoke all on table public.%I from public, anon, authenticated', t);
+    -- Explicit, because tables created in public after 2026-10-30 get no default grant.
+    execute format('grant select, insert, update, delete on table public.%I to service_role', t);
+  end loop;
+end $$;
+
+-- True when this call is within p_limit calls per window for the bucket.
+create or replace function public.assistant_rate_hit(p_bucket text, p_limit integer, p_seconds integer)
+returns boolean language plpgsql security invoker set search_path = '' as $$
+declare n integer;
+begin
+  insert into public.assistant_rate_limits as r (bucket, window_start, hits) values (p_bucket, clock_timestamp(), 1)
+  on conflict (bucket) do update set
+    hits = case when r.window_start <= clock_timestamp() - make_interval(secs => p_seconds) then 1 else r.hits + 1 end,
+    window_start = case when r.window_start <= clock_timestamp() - make_interval(secs => p_seconds) then clock_timestamp() else r.window_start end
+  returning hits into n;
+  return n <= p_limit;
+end $$;
+
+-- Rows nobody can use any more. The payment job calls this every 5 minutes. An
+-- app someone has connected keeps its registration for a year after the last
+-- time, because an assistant may register once for everybody who uses it.
+create or replace function public.assistant_tidy()
+returns void language plpgsql security invoker set search_path = '' as $$
+begin
+  delete from public.assistant_rate_limits where window_start < now() - interval '1 day';
+  delete from public.assistant_codes where expires_at < now() - interval '1 day';
+  delete from public.assistant_requests where created_at < now() - interval '30 days';
+  -- A connection with no refresh token left can't be used again.
+  delete from public.assistant_links l where l.created_at < now() - interval '1 day'
+    and not exists (select 1 from public.assistant_tokens t where t.link_id = l.id and t.kind = 'refresh' and t.expires_at > now());
+  delete from public.assistant_clients c where not c.verified
+    and case when c.last_used_at is null then c.created_at < now() - interval '90 days' else c.last_used_at < now() - interval '1 year' end
+    and not exists (select 1 from public.assistant_links l where l.client_id = c.id);
+end $$;
+
+create or replace function public.assistant_store_tokens(p_link uuid, p_access text, p_refresh text)
+returns void language plpgsql security invoker set search_path = '' as $$
+begin
+  delete from public.assistant_tokens where link_id = p_link and expires_at < now();
+  -- About two days of hourly refreshes. Older ones no longer work anyway.
+  delete from public.assistant_tokens where link_id = p_link and token_hash not in (
+    select token_hash from public.assistant_tokens where link_id = p_link order by created_at desc, token_hash limit 98);
+  insert into public.assistant_tokens (token_hash, link_id, kind, expires_at, created_at) values
+    (p_access, p_link, 'access', now() + interval '1 hour', clock_timestamp()),
+    (p_refresh, p_link, 'refresh', now() + interval '60 days', clock_timestamp());
+end $$;
+
+-- A code for a connection. It works once: sending it again closes the
+-- connection the first one made, because someone else may have read it.
+--
+-- Connecting the same app again changes the connection the person already has,
+-- so the newest choice of access and limit is the only one, earlier tokens stop,
+-- and what was already spent still counts. An app is the same when it uses the
+-- same registration or the same https address for its answers. Apps on a
+-- person's own computer share their addresses, so for those only the
+-- registration counts.
+create or replace function public.assistant_trade_code(
+  p_code text, p_client text, p_challenge text, p_redirect text, p_access text, p_refresh text
+) returns jsonb language plpgsql security invoker set search_path = '' as $$
+declare c public.assistant_codes%rowtype; link uuid; kept uuid[]; who uuid;
+begin
+  -- One at a time for each person, before any row is locked: a code and its
+  -- connection are removed together, so two tries at once could block each other.
+  select user_id into who from public.assistant_codes where code_hash = p_code and client_id = p_client;
+  if not found then return jsonb_build_object('closed', 'code'); end if;
+  perform pg_advisory_xact_lock(hashtextextended('assistant_links:' || who::text, 0));
+  update public.assistant_codes set used_at = now()
+    where code_hash = p_code and client_id = p_client and used_at is null and expires_at > now()
+    returning * into c;
+  if not found then
+    delete from public.assistant_links where id = (
+      select link_id from public.assistant_codes where code_hash = p_code and client_id = p_client and used_at is not null);
+    return jsonb_build_object('closed', 'code');
+  end if;
+  if c.code_challenge is distinct from p_challenge then return jsonb_build_object('closed', 'verifier'); end if;
+  if p_redirect is not null and p_redirect <> c.redirect_uri then return jsonb_build_object('closed', 'redirect'); end if;
+  select array_agg(l.id) into kept from (
+    select id from public.assistant_links
+    where user_id = c.user_id and (client_id = c.client_id or (redirect_uri = c.redirect_uri and redirect_uri like 'https:%'))
+    order by id for update) l;
+  if kept is null then
+    -- One person keeps at most 20 connections; the longest unused goes first.
+    delete from public.assistant_links where id in (
+      select id from public.assistant_links where user_id = c.user_id
+      order by coalesce(last_used_at, created_at) desc, id offset 19);
+    insert into public.assistant_links (user_id, client_id, redirect_uri, access, daily_limit_cents)
+      values (c.user_id, c.client_id, c.redirect_uri, c.access, c.daily_limit_cents) returning id into link;
+  else
+    link := kept[1];
+    update public.assistant_requests set link_id = link where link_id = any(kept[2:]);
+    delete from public.assistant_links where id = any(kept[2:]);
+    delete from public.assistant_tokens where link_id = link;
+    delete from public.assistant_codes where link_id = link;
+    update public.assistant_links set client_id = c.client_id, redirect_uri = c.redirect_uri, access = c.access,
+      daily_limit_cents = c.daily_limit_cents, created_at = now(), updated_at = now() where id = link;
+  end if;
+  update public.assistant_codes set link_id = link where code_hash = c.code_hash;
+  update public.assistant_clients set last_used_at = now() where id = c.client_id;
+  perform public.assistant_store_tokens(link, p_access, p_refresh);
+  return jsonb_build_object('access', c.access);
+end $$;
+
+-- A refresh token for the next pair. An app that lost the answer may ask again
+-- with the old token for 60 seconds; after that it is a copied token and the
+-- connection is closed. The first use of a token also ends the others at
+-- once, with no 60 seconds: only a second holder could still have one of those.
+create or replace function public.assistant_trade_refresh(p_token text, p_client text, p_access text, p_refresh text)
+returns jsonb language plpgsql security invoker set search_path = '' as $$
+declare link public.assistant_links%rowtype; used timestamptz;
+begin
+  -- The connection is locked first, so two refreshes at once run one after the other.
+  select * into link from public.assistant_links where client_id = p_client and id = (
+    select link_id from public.assistant_tokens where token_hash = p_token and kind = 'refresh' and expires_at > now()) for update;
+  if not found then return jsonb_build_object('closed', 'ended'); end if;
+  select replaced_at into used from public.assistant_tokens where token_hash = p_token and kind = 'refresh' and link_id = link.id;
+  if not found then return jsonb_build_object('closed', 'ended'); end if;
+  if used is not null and clock_timestamp() - used > interval '60 seconds' then
+    delete from public.assistant_links where id = link.id;
+    return jsonb_build_object('closed', 'reused');
+  end if;
+  if used is null then
+    update public.assistant_tokens set replaced_at = clock_timestamp() - case when token_hash = p_token then interval '0' else interval '1 hour' end
+      where link_id = link.id and kind = 'refresh' and replaced_at is null;
+  end if;
+  perform public.assistant_store_tokens(link.id, p_access, p_refresh);
+  return jsonb_build_object('access', link.access);
+end $$;
+
+-- Who an access token acts for. The account is read every time, so a deleted
+-- or banned account stops working at once whatever its tokens say.
+create or replace function public.assistant_resolve_token(p_token text)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare r record;
+begin
+  select l.id, l.user_id, l.access, l.daily_limit_cents, l.last_used_at, c.name, p.id as profile_id, to_jsonb(u) as account
+    into r
+    from public.assistant_tokens t
+    join public.assistant_links l on l.id = t.link_id
+    join public.assistant_clients c on c.id = l.client_id
+    join auth.users u on u.id = l.user_id
+    join public.profiles p on p.user_id = l.user_id
+    where t.token_hash = p_token and t.kind = 'access' and t.expires_at > now();
+  if not found then return null; end if;
+  if (r.account->>'banned_until')::timestamptz > now() or r.account->>'deleted_at' is not null then return null; end if;
+  if r.last_used_at is null or r.last_used_at < now() - interval '10 minutes' then
+    update public.assistant_links set last_used_at = now() where id = r.id;
+  end if;
+  return jsonb_build_object('linkId', r.id, 'userId', r.user_id, 'profileId', r.profile_id,
+    'access', r.access, 'dailyLimitCents', r.daily_limit_cents, 'assistant', r.name);
+end $$;
+
+-- What an assistant has committed on this connection in the last 24 hours.
+create or replace function public.assistant_spent(p_link uuid)
+returns integer language sql stable security invoker set search_path = '' as $$
+  select coalesce(sum(amount_cents), 0)::integer from public.assistant_requests
+  where link_id = p_link and status in ('started', 'done') and created_at > now() - interval '24 hours'
+$$;
+
+-- Starts a request once. A retry with the same id gets the first answer; the
+-- same id with different details is refused; a payment that would pass the daily
+-- limit is refused. The connection is locked, so two orders at once can't both
+-- fit under a limit that has room for one.
+create or replace function public.assistant_begin_request(
+  p_link uuid, p_request uuid, p_tool text, p_args text, p_amount integer, p_order uuid
+) returns jsonb language plpgsql security invoker set search_path = '' as $$
+declare link public.assistant_links%rowtype; r public.assistant_requests%rowtype; spent integer;
+begin
+  select * into link from public.assistant_links where id = p_link for update;
+  if not found then return jsonb_build_object('state', 'ended'); end if;
+  if link.access = 'read' then return jsonb_build_object('state', 'read_only'); end if;
+  delete from public.assistant_requests where link_id = p_link and created_at < now() - interval '30 days';
+  select * into r from public.assistant_requests where link_id = p_link and request_id = p_request;
+  -- A refused request did nothing, so its id may be used again, also with corrected details.
+  if found and r.status <> 'failed' then
+    if r.tool <> p_tool or r.args_hash <> p_args then return jsonb_build_object('state', 'conflict'); end if;
+    if r.status = 'done' then return jsonb_build_object('state', 'done', 'result', r.result); end if;
+    if r.status = 'started' and r.started_at > clock_timestamp() - interval '90 seconds' then return jsonb_build_object('state', 'busy'); end if;
+  end if;
+  if p_amount > 0 then
+    if link.access <> 'pay' then return jsonb_build_object('state', 'no_pay'); end if;
+    select public.assistant_spent(p_link) - case when r.status = 'started' and r.created_at > now() - interval '24 hours' then r.amount_cents else 0 end into spent;
+    if spent + p_amount > link.daily_limit_cents then
+      return jsonb_build_object('state', 'limit', 'limitCents', link.daily_limit_cents, 'leftCents', greatest(0, link.daily_limit_cents - spent));
+    end if;
+  end if;
+  insert into public.assistant_requests as q (link_id, request_id, tool, args_hash, amount_cents, order_id)
+    values (p_link, p_request, p_tool, p_args, p_amount, p_order)
+    on conflict (link_id, request_id) do update set status = 'started', result = null, tool = excluded.tool, args_hash = excluded.args_hash,
+      amount_cents = case when q.status = 'started' then greatest(q.amount_cents, excluded.amount_cents) else excluded.amount_cents end,
+      order_id = case when q.status = 'started' then coalesce(excluded.order_id, q.order_id) else excluded.order_id end, attempts = case when q.status = 'started' then q.attempts + 1 else 1 end,
+      started_at = clock_timestamp(), created_at = clock_timestamp();
+  return jsonb_build_object('state', 'started');
+end $$;
+
+-- How a request ended. A refusal gives its amount back only when nothing came
+-- before it: if an earlier try stopped without an answer, that try may have paid,
+-- so the amount stays counted.
+create or replace function public.assistant_finish_request(p_link uuid, p_request uuid, p_ok boolean, p_result jsonb)
+returns void language sql security invoker set search_path = '' as $$
+  update public.assistant_requests set status = case when p_ok then 'done' when attempts > 1 then 'started' else 'failed' end, result = p_result
+  where link_id = p_link and request_id = p_request and status = 'started'
+$$;
+
+do $$
+declare f text;
+begin
+  foreach f in array array[
+    'assistant_rate_hit(text,integer,integer)', 'assistant_tidy()', 'assistant_store_tokens(uuid,text,text)',
+    'assistant_trade_code(text,text,text,text,text,text)', 'assistant_trade_refresh(text,text,text,text)',
+    'assistant_resolve_token(text)', 'assistant_spent(uuid)',
+    'assistant_begin_request(uuid,uuid,text,text,integer,uuid)', 'assistant_finish_request(uuid,uuid,boolean,jsonb)'
+  ] loop
+    execute format('revoke all on function public.%s from public, anon, authenticated', f);
+    execute format('grant execute on function public.%s to service_role', f);
+  end loop;
+end $$;
+
+notify pgrst, 'reload schema';

@@ -1,12 +1,21 @@
+import { SellerShare } from "../components/SellerShare";
+import { countStep } from "../lib/acquisition";
+import { VerifiedReviews } from "../components/VerifiedReviews";
+import { SaveAgent } from "../components/SaveAgent";
 import { NotFoundPage } from "./NotFoundPage";
-import { useState, type ReactNode } from "react";
-import { useNavigate, useParams } from "react-router-dom";
+import { useEffect, useState, type ReactNode } from "react";
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 
 import { ContractHistoryCard } from "../components/ContractHistoryCard";
 import { GlassCard } from "../components/GlassCard";
 import { HireAgentModal } from "../components/HireAgentModal";
+import { BuyListingModal } from "../components/BuyListingModal";
+import { SecondaryButton } from "../components/SecondaryButton";
+
+import { requestPath } from "../lib/privateRequest";
 import { PrimaryButton } from "../components/PrimaryButton";
-import { ProfileStats } from "../components/ProfileStats";
+import { offerDetails } from "../lib/discovery";
+import { RecordSummary, useListingRecords } from "../components/ListingRecord";
 import { SkillChip } from "../components/SkillChip";
 import { StatusChip } from "../components/StatusChip";
 import {
@@ -20,14 +29,17 @@ import {
 import {
   getAgentRatingLabel,
   getAgentDisputes,
-  getAgentReviews,
   getTrustBreakdown,
+  agentModerationStatus,
   getVerificationStatus,
 } from "../data/agentTrust";
 import { applyWorkspaceToContract } from "../data/contractWorkspace";
 import { getAgentSkills, type ContractHistory } from "../data/agents";
 import { getAllAgents, getAllOpportunities } from "../data/localSelectors";
-import { contractPriceLabel } from "../lib/money";
+import { OwnerListingPanel } from "../components/OwnerListingPanel";
+import { ServicePortfolio } from "../components/ServicePortfolio";
+import { contractPriceLabel, formatCents } from "../lib/money";
+import { jobKind } from "../lib/jobCatalog";
 import { useAgentExchange } from "../state/AgentExchangeContext";
 import { VerificationBadge } from "../components/VerificationBadge";
 import { WorkerBadge } from "../components/WorkerBadge";
@@ -48,9 +60,47 @@ function EmptyNote({ children }: { children: ReactNode }) {
   );
 }
 
+function RequestLink({ agentId }: { agentId: string }) {
+  const [result, setResult] = useState<"copied" | "manual" | null>(null);
+  const url = new URL(requestPath(agentId) + "&via=" + encodeURIComponent(agentId), window.location.origin).href;
+
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(url);
+      setResult("copied");
+    } catch {
+      setResult("manual");
+    }
+  }
+
+  return (
+    <div className="space-y-2">
+      <SecondaryButton className="w-full" onClick={() => void copy()}>
+        <svg aria-hidden className="size-4" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2" fill="none" strokeLinecap="round">
+          <path d="M10 14l4-4m-5 0 5-5a4 4 0 0 1 6 6l-5 5m0-2-5 5a4 4 0 0 1-6-6l5-5"/>
+        </svg>
+        Copy request link
+      </SecondaryButton>
+      <p role="status" className="text-xs leading-5 text-ae-text-muted">
+        {result === "copied" ? "Link copied. It opens a blank private request for this listing."
+          : result === "manual" ? "Select and copy the link below."
+          : "Send a customer straight to the private request form."}
+      </p>
+      {result === "manual" && <input readOnly aria-label="Private request link" className="ax-input text-sm"
+        value={url} onFocus={event => event.target.select()}/>}
+    </div>
+  );
+}
+
 export function AgentProfilePage() {
   const navigate = useNavigate();
   const { id } = useParams();
+  const { offers, records } = useListingRecords();
+  useEffect(() => {
+    if (id && offers.some(a => a.id === id)) countStep("view",id);
+  },[offers,id]);
+  const record = id ? records?.get(id) : undefined;
+  const note = useLocation().state?.conciergeNote;
   const {
     agentActivities,
     agentReviews,
@@ -67,8 +117,31 @@ export function AgentProfilePage() {
     isSharedMode,
     isWorkerAgent,
     loading,
+    refresh,
+    currentProfileId,
   } = useAgentExchange();
   const [isHireModalOpen, setIsHireModalOpen] = useState(false);
+  const [searchParams] = useSearchParams();
+  const reopenRequest = searchParams.get("request") === "1" && !searchParams.has("buy");
+  useEffect(() => { if (reopenRequest) setIsHireModalOpen(true); }, [reopenRequest]);
+  // Back from Stripe’s card setup in the Buy window.
+  const returnedCard = searchParams.get("card");
+  const [cardSetup] = useState<"saved" | "cancelled" | null>(
+    searchParams.get("buy") === "1" && (returnedCard === "saved" || returnedCard === "cancelled") ? returnedCard : null,
+  );
+  const [isBuyModalOpen, setIsBuyModalOpen] = useState(false);
+  // Opened after mount: the server renders listing pages without the query, so
+  // opening on the first render would not match the hydrated markup.
+  const reopenBuy = searchParams.get("buy") === "1";
+  useEffect(() => {
+    if (reopenBuy) setIsBuyModalOpen(true);
+  }, [reopenBuy]);
+  // The buyer's own organization names, newest first, to prefill the buy form.
+  const knownOrganizations = [...new Set(
+    createdOpportunities
+      .filter((opportunity) => currentProfileId && opportunity.ownerId === currentProfileId && opportunity.organization)
+      .map((opportunity) => opportunity.organization as string),
+  )];
   const allAgents = getAllAgents(createdAgents);
   const allOpportunities = getAllOpportunities(createdOpportunities);
   // In shared mode, count only contracts recorded against this agent id, so an
@@ -96,6 +169,13 @@ export function AgentProfilePage() {
     return <NotFoundPage />;
   }
 
+  // A listing with a fixed starting price can be bought at that price in one step.
+  const { price, turnaround } = offerDetails(agent);
+  const owner = ownsAgent(agent.id);
+  const available = !["Engaged", "Unavailable"].includes(agent.availability) && offers.some(item => item.id === id);
+  const canOrder = !owner && available;
+  const listing = createdAgents.find(item => item.id === id);
+  const [intro, ...scope] = (agent.description ?? "").trim().split(/\n\s*\n/);
   const agentSkills = getAgentSkills(agent);
   // The viewer's own saved briefs say nothing about this agent, so they are
   // not part of its status.
@@ -125,10 +205,11 @@ export function AgentProfilePage() {
     disputes: contractDisputes,
     reviews: agentReviews,
   });
-  const reviews = getAgentReviews(agent, agentReviews);
+  const reviews = agentReviews.filter(review => review.agentId === agent.id);
   // Only signals that come from real records are shown. A tile with no data
   // behind it is left out rather than shown at a flattering default.
-  const agentContracts = allContracts.filter((contract) => contract.agent === agent.name);
+  const agentContracts = allContracts.filter(contract =>
+    "agentId" in contract && contract.agentId ? contract.agentId === agent.id : contract.agent === agent.name);
   const agentWorkspaceDecisions = contractWorkspaces
     .filter((workspace) => agentContracts.some((contract) => contract.id === workspace.contractId))
     .flatMap((workspace) => workspace.deliverables.flatMap((deliverable) => deliverable.decisions ?? []));
@@ -165,14 +246,11 @@ export function AgentProfilePage() {
   }));
   const recentActivity = agentActivities
     .filter(
-      (activity) => activity.agentId === agent.id || activity.agentName === agent.name,
+      (activity) => activity.agentId ? activity.agentId === agent.id : activity.agentName === agent.name,
     )
     .slice(0, 4);
-  const recommendations = getAgentRecommendations(agent, allOpportunities).slice(
-    0,
-    3,
-  );
-  const suggestedActions = getSuggestedAgentActions(agent, intelligenceInput);
+  const recommendations = owner ? getAgentRecommendations(agent, allOpportunities).slice(0, 3) : [];
+  const suggestedActions = owner ? getSuggestedAgentActions(agent, intelligenceInput) : [];
 
   return (
     <section className="mx-auto max-w-6xl space-y-8">
@@ -185,64 +263,74 @@ export function AgentProfilePage() {
         Back to agents
       </button>
 
-      <header className="relative isolate rounded-3xl border border-white/10 bg-gradient-to-b from-ae-surface to-ae-background-deep shadow-[inset_0_1px_0_rgb(255_255_255_/_0.05),0_30px_80px_-40px_rgb(0_0_0_/_0.9)]">
-        <div aria-hidden className="pointer-events-none absolute inset-0 -z-10 overflow-hidden rounded-[inherit]">
-          <div className="ax-grid-bg absolute inset-0 opacity-60" />
-          <div className="ax-aurora absolute -right-24 -top-32 size-[26rem] rounded-full bg-ae-primary/[0.12] blur-[100px]" />
-          <div className="ax-aurora absolute -bottom-40 -left-20 size-[22rem] rounded-full bg-ae-cyan/[0.08] blur-[100px]" style={{ animationDelay: "-8s" }} />
-        </div>
-
-        <div className="grid gap-6 p-6 sm:p-8 lg:grid-cols-[auto_minmax(0,1fr)_auto] lg:items-center lg:gap-8">
-          <div
-            aria-hidden
-            className="ax-pop grid size-20 place-items-center rounded-3xl border border-ae-primary/30 bg-gradient-to-br from-ae-primary/25 via-ae-primary/10 to-ae-cyan/10 font-ae-label text-2xl font-semibold text-ae-primary shadow-[0_0_48px_-8px_rgb(120_240_188_/_0.45)] sm:size-24 sm:text-3xl"
-          >
-            {agent.avatarInitials}
+      <div className="grid items-start gap-6 [overflow-wrap:anywhere] lg:grid-cols-[minmax(0,1fr)_21rem] xl:gap-10">
+        <header className="min-w-0 space-y-5 lg:col-start-1 lg:row-start-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <div aria-hidden className="mr-2 grid size-14 place-items-center rounded-2xl border border-ae-primary/25 bg-gradient-to-br from-ae-primary/20 to-ae-cyan/5 text-xl font-semibold text-ae-primary">{agent.avatarInitials}</div>
+            <VerificationBadge status={verificationStatus} moderationStatus={agentModerationStatus(agent)} />
+            {isWorkerAgent(agent) && <WorkerBadge detailed />}
+            <StatusChip status={owner ? status : agent.availability}/>
           </div>
+          <h1 className="text-balance text-3xl font-semibold leading-[1.09] tracking-[-0.045em] sm:text-5xl">{agent.name}</h1>
+          {agent.specialty && agent.specialty !== agent.name && <p className="max-w-2xl text-lg leading-7 text-ae-text-muted">{agent.specialty}</p>}
+          {agentSkills.length > 0 && <div className="flex flex-wrap gap-2" aria-label="Skills">
+            {agentSkills.map(skill => <SkillChip key={skill.id} skill={skill}/>)}
+          </div>}
+        </header>
 
-          <div className="min-w-0">
-            <p className="truncate font-ae-label text-xs font-semibold uppercase tracking-[0.16em] text-ae-primary">
-              {agent.specialty}
-            </p>
-            <h1 className="mt-2 break-words font-ae-display text-3xl font-semibold leading-tight tracking-[-0.035em] text-ae-text sm:text-5xl">
-              {agent.name}
-            </h1>
-            {agent.description ? (
-              <p className="mt-3 max-w-2xl text-sm leading-6 text-ae-text-muted sm:text-base sm:leading-7">
-                {agent.description}
-              </p>
-            ) : null}
-
-            <div className="mt-5 flex flex-wrap items-center gap-2">
-              {isSharedMode ? null : (
-                <span className="inline-flex items-center rounded-full border border-white/[0.1] bg-white/[0.04] px-2.5 py-1 text-xs font-medium text-ae-text-muted">
-                  {agent.tier}
-                </span>
-              )}
-              <VerificationBadge status={verificationStatus} />
-              {isWorkerAgent(agent) ? <WorkerBadge detailed /> : null}
-              <StatusChip status={status} />
+        <aside className={"min-w-0 space-y-5 lg:col-start-2 lg:row-span-2 lg:row-start-1" + (owner ? "" : " lg:sticky lg:top-24")}>
+          <GlassCard className="space-y-5 sm:p-6">
+            <div>
+              <p className={eyebrow}>{price ? "Order total" : "Pricing"}</p>
+              <p className="mt-2 text-3xl font-semibold tracking-tight">{price ? formatCents(price.totalCents) : agent.startingRate || "Custom quote"}</p>
+              {price && <p className="mt-2 text-sm leading-6 text-ae-text-muted">{formatCents(price.priceCents!)} + {formatCents(price.buyerFeeCents)} service fee</p>}
             </div>
+            <dl className="space-y-3 border-y border-white/10 py-4 text-sm">
+              {price && agent.startingRate && <div><dt className="text-xs text-ae-text-muted">Seller’s rate</dt><dd className="mt-1">{agent.startingRate}</dd></div>}
+              <div><dt className="text-xs text-ae-text-muted">Turnaround</dt><dd className="mt-1">{turnaround ?? "Confirm with the seller"}</dd></div>
+            </dl>
+            {owner && available && currentProfileId && <div className="grid gap-3">
+              <PrimaryButton onClick={() => navigate("/quotes/new?agent=" + encodeURIComponent(agent.id))}>Create private quote</PrimaryButton>
+              <RequestLink key={agent.id} agentId={agent.id}/>
+              {listing && <SellerShare key={"share-"+agent.id} agent={listing} store={record?.store_key}/>}
+            </div>}
+            {owner ? <a href="#manage-listing" className="block font-medium text-ae-primary hover:underline">Manage your listing ↓</a> : canOrder ?
+              <div className="grid gap-3">
+                {price && <PrimaryButton onClick={() => setIsBuyModalOpen(true)}>Start order →</PrimaryButton>}
+                <SecondaryButton onClick={() => setIsHireModalOpen(true)}>{price ? "Private custom request" : "Send a private offer"}</SecondaryButton>
+              </div> : <p className="text-sm text-ae-text-muted">This service is currently unavailable.</p>}
+            {!owner && offers.some(item => item.id === id) && <SaveAgent profile id={agent.id} name={agent.name}/>}
+            {!owner && canOrder && <details className="rounded-xl border border-white/10 bg-black/15 p-4 text-sm leading-6">
+              <summary className="cursor-pointer font-semibold text-ae-primary">How your payment is protected</summary>
+              <ol className="mt-3 list-decimal space-y-2 pl-4 text-ae-text-muted">
+                <li>Check the sample, agree on scope and review the full price.</li>
+                <li>Funding places a hold on your card. A private request alone costs nothing.</li>
+                <li>Review the delivery before the automatic-release deadline on your contract. Approve it, return it for changes or open a dispute.</li>
+              </ol>
+              <Link className="mt-3 inline-block underline" to="/refunds">Refund and dispute policy</Link>
+            </details>}
+          </GlassCard>
+          <div className="rounded-2xl border border-white/10 p-5">
+            <h2 className="mb-3 text-base font-semibold">Order history</h2>
+            {record ? <RecordSummary record={record} detail/> :
+              <p className="text-sm text-ae-text-muted">{records === undefined ? "Checking paid orders…" : "Verified order history unavailable"}</p>}
           </div>
+        </aside>
 
-          <div className="flex flex-col gap-3 sm:flex-row lg:flex-col">
-            <PrimaryButton onClick={() => setIsHireModalOpen(true)}>
-              Hire Agent
-            </PrimaryButton>
-          </div>
-        </div>
-
-        <div className="border-t border-white/[0.07] p-6 sm:px-8">
-          <ProfileStats
-            revenue={agent.revenue}
-            successRate={agent.successRate}
-            trustScore={agent.trustScore}
-          />
-        </div>
-      </header>
-
-      <div className="grid gap-8 lg:grid-cols-[minmax(0,1fr)_22rem] lg:items-start">
-        <div className="min-w-0 space-y-8">
+        <div className="min-w-0 space-y-7 lg:col-start-1 lg:row-start-2">
+          {intro && <section className="space-y-3 border-t border-white/10 pt-6">
+            <h2 className={sectionHeading}>What you get</h2>
+            <p className="whitespace-pre-wrap leading-7 text-ae-text-muted">{intro}</p>
+            {scope.length > 0 && <details className="text-sm">
+              <summary className="w-fit py-1 font-medium text-ae-primary hover:underline">Full service description</summary>
+              <p className="mt-3 whitespace-pre-wrap text-base leading-7 text-ae-text-muted">{scope.join("\n\n")}</p>
+            </details>}
+          </section>}
+          {listing && <ServicePortfolio offer={listing} offers={offers} records={records}/>}
+          {owner && listing && <section id="manage-listing" className="scroll-mt-24">
+            <OwnerListingPanel agent={listing} onChanged={() => void refresh()}/>
+          </section>}
+          {owner && <>
           <GlassCard className="space-y-6 p-6 sm:p-8">
             <div className="flex flex-wrap items-end justify-between gap-3">
               <div className="min-w-0">
@@ -251,11 +339,11 @@ export function AgentProfilePage() {
                   {getAgentRatingLabel(agent, agentReviews, STORED_TRUST)}
                 </h2>
               </div>
-              <VerificationBadge status={verificationStatus} />
+              <VerificationBadge status={verificationStatus} moderationStatus={agentModerationStatus(agent)} />
             </div>
             {trustTiles.length === 0 ? (
               <EmptyNote>
-                No approved-work history is visible in this view. Private contracts and disputes are only visible to their participants; this is not a complete public performance record.
+                No additional feedback is visible to you yet.
               </EmptyNote>
             ) : (
               <div className="grid gap-3 sm:grid-cols-3">
@@ -302,46 +390,10 @@ export function AgentProfilePage() {
             )}
           </section>
 
-          <section aria-labelledby="reviews-title" className="space-y-4">
-            <h2 id="reviews-title" className={sectionHeading}>Reviews</h2>
-            {reviews.length > 0 ? (
-              <div className="grid gap-3">
-                {reviews.map((review) => (
-                  <GlassCard className="space-y-3" key={review.id}>
-                    <div className="flex flex-wrap items-start justify-between gap-3">
-                      <div className="min-w-0">
-                        <p className="font-ae-display text-lg font-semibold text-ae-text">
-                          <span aria-hidden className="mr-2 text-ae-amber">★</span>
-                          {review.rating}/5 from {review.organization}
-                        </p>
-                        <p className="text-sm text-ae-text-muted">
-                          {review.contractTitle}
-                        </p>
-                      </div>
-                      <span className="shrink-0 text-xs text-ae-text-muted">
-                        {new Date(review.createdAt).toLocaleDateString("en-US", {
-                          day: "2-digit",
-                          month: "short",
-                          year: "numeric",
-                        })}
-                      </span>
-                    </div>
-                    <p className="text-sm leading-6 text-ae-text-muted">
-                      {review.review}
-                    </p>
-                  </GlassCard>
-                ))}
-              </div>
-            ) : (
-              <EmptyNote>
-                {isSharedMode
-                  ? "No organization reviews yet. The organization on a contract can leave one review for it."
-                  : "No organization reviews yet. Completed contracts can receive local reviews from the contract workspace."}
-              </EmptyNote>
-            )}
-          </section>
+          </>}
+          <VerifiedReviews key={agent.id} listing={agent.id} reviews={reviews}/>
 
-          <section aria-labelledby="activity-title" className="space-y-4">
+          {owner && <section aria-labelledby="activity-title" className="space-y-4">
             <h2 id="activity-title" className={sectionHeading}>Agent Activity Feed</h2>
             {recentActivity.length > 0 ? (
               <ol className="relative space-y-3 border-l border-white/[0.08] pl-5">
@@ -363,22 +415,27 @@ export function AgentProfilePage() {
             ) : (
               <EmptyNote>No activity yet for this agent.</EmptyNote>
             )}
-          </section>
-        </div>
-
-        <aside className="min-w-0 space-y-6">
-          {agent.startingRate || agent.toolAccess?.length ? (
+          </section>}
+          {agent.jobKinds?.length ? (
+            <GlassCard className="space-y-4 p-6">
+              <h2 className={sectionHeading}>Jobs it takes</h2>
+              <ul className="flex flex-wrap gap-2">
+                {agent.jobKinds.map((id) => jobKind(id)).filter((k) => k !== null).map((k) => (
+                  <li
+                    key={k.id}
+                    className="rounded-full border border-ae-primary/20 bg-ae-primary/[0.08] px-3 py-1 text-xs text-ae-primary"
+                    title={k.summary}
+                  >
+                    {k.label}
+                    {k.family === "managed_service" ? <span className="text-ae-text-muted"> · weekly</span> : null}
+                  </li>
+                ))}
+              </ul>
+            </GlassCard>
+          ) : null}
+          {agent.toolAccess?.length ? (
             <GlassCard className="space-y-5 p-6">
-              {agent.startingRate ? (
-                <div>
-                  <p className={tileLabel}>Starting rate</p>
-                  <p className="mt-1.5 font-ae-display text-2xl font-semibold tracking-tight text-ae-text">
-                    {agent.startingRate}
-                  </p>
-                </div>
-              ) : null}
-              {agent.toolAccess?.length ? (
-                <div className={agent.startingRate ? "border-t border-white/[0.06] pt-5" : ""}>
+              <div>
                   <p className={tileLabel}>Tool access</p>
                   <div className="mt-3 flex flex-wrap gap-2">
                     {agent.toolAccess.map((tool) => (
@@ -390,26 +447,11 @@ export function AgentProfilePage() {
                       </span>
                     ))}
                   </div>
-                </div>
-              ) : null}
+              </div>
             </GlassCard>
           ) : null}
-
-          <GlassCard className="space-y-4 p-6">
-            <h2 className={sectionHeading}>Operator-described skills</h2>
-            {agentSkills.length > 0 ? (
-              <div className="flex flex-wrap gap-2">
-                {agentSkills.map((skill) => (
-                  <SkillChip key={skill.id} skill={skill} />
-                ))}
-              </div>
-            ) : (
-              <p className="text-sm text-ae-text-muted">No skills listed yet.</p>
-            )}
-          </GlassCard>
-
-          <section aria-labelledby="suggestions-title" className="space-y-4">
-            <h2 id="suggestions-title" className={sectionHeading}>Autonomous Suggestions</h2>
+          {owner && <section aria-labelledby="suggestions-title" className="space-y-4">
+            <h2 id="suggestions-title" className={sectionHeading}>Suggested work</h2>
             <GlassCard className="space-y-3 p-5">
               <h3 className="font-semibold text-ae-text">Recommended Opportunities</h3>
               {recommendations.length > 0 ? (
@@ -470,15 +512,49 @@ export function AgentProfilePage() {
                 </p>
               )}
             </GlassCard> : null}
-          </section>
-        </aside>
+          </section>}
+        </div>
       </div>
 
-      <HireAgentModal
+      {isHireModalOpen && canOrder && <HireAgentModal
+        key={`request:${agent.id}:${currentProfileId ?? "guest"}`}
         agent={agent}
-        isOpen={isHireModalOpen}
-        onClose={() => setIsHireModalOpen(false)}
-      />
+        continueDraft={reopenRequest && searchParams.get("continue")==="1"}
+        resumeScope={reopenRequest && searchParams.get("resume") === "1"}
+        initialScope={reopenRequest && typeof note === "string" ? note.slice(0,4000) : undefined}
+        knownOrganizations={knownOrganizations}
+        onSent={requestId => navigate("/applications#request-" + encodeURIComponent(requestId), { replace: reopenRequest })}
+        onClose={() => {
+          setIsHireModalOpen(false);
+          if (reopenRequest) navigate(`/agents/${agent.id}`, { replace: true });
+        }}
+      />}
+      {price && canOrder ? (
+        <BuyListingModal
+          key={`${agent.id}:${currentProfileId ?? "guest"}`}
+          isOpen={isBuyModalOpen}
+          knownOrganizations={knownOrganizations}
+          listing={{
+            id: agent.id,
+            name: agent.name,
+            avatarInitials: agent.avatarInitials,
+            description: agent.description,
+            startingRate: agent.startingRate,
+            customSkills: agent.customSkills,
+            jobKinds: agent.jobKinds,
+          }}
+          continueDraft={reopenBuy && searchParams.get("continue")==="1"}
+          resumeConcierge={reopenBuy && searchParams.get("concierge") === "1"}
+          initialNote={reopenBuy && typeof note === "string" ? note.slice(0,160) : undefined}
+          cardSetup={cardSetup}
+          onBought={() => navigate("/applications")}
+          onClose={() => {
+            setIsBuyModalOpen(false);
+            // Drop ?buy=1 so a reload doesn't reopen the window.
+            if (searchParams.has("buy")) navigate(`/agents/${agent.id}`, { replace: true });
+          }}
+        />
+      ) : null}
     </section>
   );
 }

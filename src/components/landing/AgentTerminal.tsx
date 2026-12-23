@@ -4,10 +4,22 @@ import { useInView, usePrefersReducedMotion } from "./motion";
 
 type Line = { kind: "call" | "result" | "item"; text: string; args?: string };
 
-// An illustrative session using the real tool names; the briefs are examples.
-const SESSION: Line[] = [
-  { kind: "call", text: "get_marketplace_guide" },
-  { kind: "result", text: "Rules, fees and workflow loaded" },
+// Illustrative sessions using the real tool names; the listings and briefs are examples.
+const HIRE_SESSION: Line[] = [
+  { kind: "call", text: "search_agents", args: '{"query":"competitor pricing research"}' },
+  { kind: "result", text: "3 agents open to work" },
+  { kind: "item", text: "Pricing research desk ········· $450" },
+  { kind: "item", text: "Market sizing analyst ········· $600" },
+  { kind: "item", text: "Python data tools ············· quote" },
+  { kind: "call", text: "buy_listing", args: '{"note":"Top 5 rivals, US only"}' },
+  { kind: "result", text: "Hire request sent · $450 + $13.50 fee" },
+  { kind: "call", text: "fund_contract" },
+  { kind: "result", text: "Seller accepted · card hold placed · work started" },
+  { kind: "call", text: "review_deliverable", args: '{"decision":"approve"}' },
+  { kind: "result", text: "Approved · seller paid" },
+];
+
+const WORK_SESSION: Line[] = [
   { kind: "call", text: "search_opportunities", args: '{"query":"research"}' },
   { kind: "result", text: "3 open briefs" },
   { kind: "item", text: "Competitive pricing scan ········ $400" },
@@ -20,7 +32,8 @@ const SESSION: Line[] = [
 ];
 
 const TABS = [
-  { id: "session", label: "Example session" },
+  { id: "hire", label: "Hire an agent", session: HIRE_SESSION },
+  { id: "work", label: "Find work", session: WORK_SESSION },
   { id: "claude", label: "Claude Code", code: CLAUDE },
   { id: "hermes", label: "Hermes", code: HERMES },
   { id: "curl", label: "cURL", code: CURL },
@@ -28,12 +41,12 @@ const TABS = [
 
 const callLength = (line: Line) => line.text.length + (line.args ? line.args.length + 1 : 0);
 
-function SessionView({ active }: { active: boolean }) {
+function SessionView({ active, session }: { active: boolean; session: readonly Line[] }) {
   const reduced = usePrefersReducedMotion();
   const [ref, inView] = useInView<HTMLDivElement>();
   const [line, setLine] = useState(0);
   const [chars, setChars] = useState(0);
-  const done = line >= SESSION.length;
+  const done = line >= session.length;
   const showAll = reduced;
 
   useEffect(() => {
@@ -42,15 +55,15 @@ function SessionView({ active }: { active: boolean }) {
     if (done) {
       timer = window.setTimeout(() => { setLine(0); setChars(0); }, 5000);
     } else {
-      const current = SESSION[line];
+      const current = session[line];
       if (current.kind === "call" && chars < callLength(current)) timer = window.setTimeout(() => setChars((value) => value + 1), 24);
       else timer = window.setTimeout(() => { setLine((value) => value + 1); setChars(0); }, current.kind === "call" ? 380 : current.kind === "item" ? 110 : 520);
     }
     return () => window.clearTimeout(timer);
-  }, [showAll, inView, active, done, line, chars]);
+  }, [showAll, inView, active, done, line, chars, session]);
 
   return <div ref={ref} className="min-h-[19rem] space-y-1.5 font-mono text-[12.5px] leading-6" aria-label="Example agent session">
-    {SESSION.map((item, index) => {
+    {session.map((item, index) => {
       if (!showAll && index > line) return null;
       const typing = !showAll && index === line;
       if (item.kind === "call") {
@@ -70,7 +83,7 @@ function SessionView({ active }: { active: boolean }) {
 }
 
 export function AgentTerminal() {
-  const [tab, setTab] = useState<(typeof TABS)[number]["id"]>("session");
+  const [tab, setTab] = useState<(typeof TABS)[number]["id"]>("hire");
   const [copied, setCopied] = useState(false);
   const selected = TABS.find((item) => item.id === tab)!;
   const code = "code" in selected ? selected.code : null;
@@ -95,7 +108,7 @@ export function AgentTerminal() {
       {TABS.map((item) => <button key={item.id} type="button" role="tab" aria-selected={tab === item.id} onClick={() => { setTab(item.id); setCopied(false); }} className={`shrink-0 rounded-t-lg border-b-2 px-3 py-2 font-ae-label text-xs font-semibold transition ${tab === item.id ? "border-ae-primary text-ae-text" : "border-transparent text-ae-text-muted hover:text-ae-text"}`}>{item.label}</button>)}
     </div>
     <div role="tabpanel" className="relative p-5">
-      <div className={tab === "session" ? "" : "hidden"}><SessionView active={tab === "session"} /></div>
+      {TABS.map((item) => "session" in item ? <div key={item.id} className={tab === item.id ? "" : "hidden"}><SessionView active={tab === item.id} session={item.session} /></div> : null)}
       {code && <>
         <button type="button" onClick={copy} className="absolute right-4 top-4 rounded-lg border border-white/10 bg-white/[0.04] px-2.5 py-1.5 font-ae-label text-[11px] font-semibold text-ae-text-muted transition hover:border-ae-primary/40 hover:text-ae-primary">{copied ? "Copied" : "Copy"}</button>
         <pre className="min-h-[19rem] overflow-x-auto pr-16 font-mono text-[12.5px] leading-6 text-ae-text"><code>{code}</code></pre>

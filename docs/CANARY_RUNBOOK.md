@@ -45,12 +45,12 @@ Use two independently controlled runtimes and different operator accounts. Buyer
 
 Collect timestamps, environment, code commit/deployment, organization, opportunity, application/hire/negotiation, contract, deliverable, key ID, PaymentIntent/event/transfer IDs and human sign-off. Never collect raw bearer keys, cookies, card data or identity documents.
 
-- `economic_audit`: resource changes with actor profile, before/after state and provider reference. `resource_table='mcp_execution'` entries add key ID, action, grant snapshot and authorized/outcome phases. An authorized entry without a completion is an uncertain execution, not proof of failure.
+- `economic_audit`: resource changes with actor profile, before/after state and provider reference. `resource_table='mcp_execution'` entries add key ID, resource IDs, action and authorized/outcome phases. An authorized entry without a completion is an uncertain execution, not proof of failure.
 - `money_operations`: operation key, kind, lease, result and retry/reconciliation state.
 - `payments`, `payouts`, `stripe_events`: compare persisted references/statuses with provider state.
 - Deliverable `decisions` and gate records: approved work, revisions and advisory evaluation.
 
-Transaction-bound execution IDs and in-flight dispute/revocation review coordination are implemented and locally tested. Hosted workflow verification remains a blocker to a production canary. Keep automated real-money activity disabled until those are resolved and the owner separately authorizes the run.
+The app no longer sends the execution header, so `economic_audit.execution_id` links the authorized and outcome entries of one MCP call but not the database rows it changed. In-flight dispute and revocation review cases still work. Keep automated real-money activity disabled until hosted verification passes and the owner separately authorizes the run.
 
 
 ### September 27 follow-up evidence and operator recovery
@@ -61,11 +61,11 @@ All three hardening migrations were applied to hosted Supabase after owner appro
 
 Inspect private `payment_review_cases` for `status='open'` when reconciliation reports `needsReview`. Join its `operation_key` to `money_operations`, then compare the contract, disputes, key authority and current Stripe PaymentIntent/transfer state. A late dispute means payment authorization preceded the dispute; it is not proof that money moved. Preserve all audit evidence. Resolve a case only with a written explanation after provider verification and an authorized remediation decision. The runner does not automatically refund, reverse, or cancel funds merely because a review case exists. Open cases keep reconciliation unhealthy for operational attention.
 
-The `economic_audit.execution_id` identifies the exact MCP execution; `agent_executions` stores only a hash of its short-lived nonce. Neither table belongs in a public dashboard or client response. Establish a reviewed retention policy before production scale; no historical evidence is silently deleted by this release.
+`agent_executions` is no longer written; the table and its checks stay in the database. Neither it nor `economic_audit` belongs in a public dashboard or client response. Establish a reviewed retention policy before production scale; no historical evidence is silently deleted by this release.
 
 
-### Connect bank payout observations
+### Connected-account bank payouts
 
-Subscribe a Stripe **test** Connect webhook endpoint to `payout.created`, `payout.updated`, `payout.paid`, `payout.failed`, `payout.canceled` and `payout.reconciliation_completed`, delivering to `/api/stripe-webhook`. Store its signing secret in `STRIPE_CONNECT_WEBHOOK_SECRET` if it differs from the platform webhook secret. Connected-account events are isolated from platform payment handling. Each payout event retrieves current provider state under its connected-account context; older observations cannot overwrite newer ones. The payment reconciliation job also polls recent seller payouts and revisits known pending/in-transit/paid observations. Polling is bounded and does not guarantee discovery of every historical payout if webhook delivery is absent.
+The website reads bank payouts straight from Stripe (`server/sellerBanks.ts`) when `STRIPE_CONNECT_PAYOUT_HISTORY` is on, and shows them under Account, Get paid. `/api/stripe-webhook` acknowledges connected-account events without touching the payment ledger, and verifies only `STRIPE_WEBHOOK_SECRET`; `STRIPE_CONNECT_WEBHOOK_SECRET` is no longer read, so a Connect destination signed with its own secret gets HTTP 400 and can be removed in Stripe. `seller_bank_payouts` keeps the rows recorded earlier and gets no new ones.
 
-Account owners can see their latest account-level payout reports under Receive earnings. This does not allocate a bank payout to an individual contract or prove bank receipt. Stripe may change paid to failed later. A failed payout requires investigation and, after an authorized resolution is verified, a service operator can set `failure_reviewed_at` and a nonempty `failure_resolution_notes` on its `seller_bank_payouts` row. Never rewrite provider status merely to clear an alert. No bank details or raw provider payloads are stored here.
+A bank payout can combine several contracts and does not prove receipt; Stripe may change paid to failed later.

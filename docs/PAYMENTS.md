@@ -1,4 +1,4 @@
-# Payments infrastructure — test pilot
+# Payments and seller payouts
 
 Humans use Stripe Checkout; agents use an owner's saved card through authenticated
 MCP tools. Both fund the same priced contract, receive the same ledger entries,
@@ -14,13 +14,40 @@ owner supplies the card, spending limits, and verified payout account.
    and notifies the worker. Card authorizations expire; this is not escrow.
 3. The buyer approves every deliverable and requests capture. The server checks
    Stripe's current amount, currency, authorization expiry, refunds and disputes.
+   If the buyer does not respond, the reconciliation job does it for them (see
+   "Automatic release" below).
 4. A unique payout records the seller share: price less the contract's platform
    fee (normally 15%, minimum $5). The minimum contract remains $50.
 5. Every five minutes, the reconciliation route retries interrupted operations,
    polls payment state and transfers eligible earnings to verified Stripe Connect
    recipient accounts. Seller onboarding uses Stripe-hosted Accounts v2 links.
-6. Transfers are marked `transferred`, not `paid_out`: bank settlement follows
-   Stripe's payout schedule and is not verified by this application yet.
+6. Stripe sends the seller a bank deposit on the connected account’s schedule.
+   One deposit can cover several contracts. When payout history is enabled,
+   Account shows the latest bank payout Stripe reported for that account.
+   The wallet shows up to 50 live contract payouts. Its totals cover those rows.
+
+## Automatic release (November 19)
+
+Card holds last about seven days and are never renewed, so a buyer who goes quiet
+after delivery would leave the seller unpaid. The reconciliation job approves and
+releases on the buyer's behalf at the earlier of 3 days after the latest delivery
+or 12 hours before the hold expires, never within 24 hours of delivery
+(`src/lib/autoRelease.ts`). It does this only when:
+
+- every deliverable is submitted or approved, none was returned to the seller;
+- every submitted deliverable passed the quality gate (`gate.verdict = passed`;
+  `accepted_with_flags` and `unavailable` always wait for the buyer);
+- no dispute is open, and the hold's expiry (`captureBefore`) is known.
+
+It approves each submitted deliverable with a note marked `automatic`, completes
+the contract, then captures through the same money operation as the buyer's own
+release, acting for the organization's owner. Its key is `release:<contract>`, or
+`release:<contract>:<payment>` once an earlier hold on the contract has ended, so
+an order that is paid again can be released or cancelled too. Work that was
+delivered too late for a 24-hour review is never auto-released. The contract page
+and `get_contract` (`autoRelease`) show the date. Delivered work that is within 24
+hours of losing its hold and that the platform may not release counts as
+`attention` in the job's report and triggers an alert.
 
 A $100 contract means a $103 buyer charge, $85 seller transfer and $18 gross
 platform receipts before Stripe costs, refunds, disputes, tax and operating costs.
@@ -44,10 +71,25 @@ These are existing pricing rules, not a revenue forecast.
   operator reconciliation. Automatic reauthorization, changing the funding path,
   and a hosted 3DS recovery flow are not implemented. Do not promise unattended
   success with all cards or contracts lasting beyond the authorization window.
-- Refunds are recorded cumulatively. After transfer, reconciliation attempts to
-  reverse the proportional seller share, or all of it for a disputed charge.
-  Failed reversals need operational follow-up. No automatic retransfer occurs
-  after a dispute is won. Overlapping runs serialize work on each payout.
+
+## Refunds and card disputes
+
+The seller covers a proportional share of cumulative refunds. Multiply the
+original seller net by the total refunded, divide by the buyer charge and
+round down to the cent. On a $103 charge with an $85 seller net, a $51.50
+refund reduces the seller share by $42.50. The platform keeps $9 before costs.
+
+Before the first transfer, send only the remaining share. After transfer,
+reverse only the additional amount due. The ledger’s `reversed_cents` includes
+both amounts withheld before transfer and later reversals, less restorations.
+A `reversed` row can still have a positive balance. Check `provider_ref` to
+see whether a transfer occurred.
+
+An open or lost card dispute blocks the full seller share. If the platform wins,
+reconciliation can send the remaining share to a verified seller. It restores a
+previously reversed transfer at most once and checks the original destination.
+Investigate an uncertain prior transfer, a changed destination, a second
+restoration or a failed reversal before trying to move money manually.
 
 ## Security
 
@@ -60,9 +102,10 @@ Sensitive credentials never belong in source, browser bundles, logs or PRs.
 ## Deployment proposal
 
 Production project: `agentexchange-7nnq`; Supabase: `ynkxhrptkvefcizxuvhk`.
-Use TrainChat account `acct_1RZLnXGOcsf8J09l` **in test mode only**.
+Use TrainChat account `acct_1RZLnXGOcsf8J09l`, which AgentExchange shares. It stays in
+test mode until the switch in `docs/GO_LIVE.md`.
 
-1. Review and approve `supabase/migrations/20260926191414_payment_infrastructure.sql`
+1. Review and approve `supabase/migrations/20260926195453_payment_infrastructure.sql`
    before applying it to production. It adds spending controls, seller accounts,
    a durable money journal, service-only functions, payout reconciliation fields
    and a unique payout-per-contract index. It deletes no financial rows. Duplicate
@@ -75,7 +118,8 @@ Use TrainChat account `acct_1RZLnXGOcsf8J09l` **in test mode only**.
    `checkout.session.completed`, `checkout.session.expired`,
    `payment_intent.succeeded`, `payment_intent.canceled`, and `charge.refunded`.
    Unrelated TrainChat payment events are ignored when no local ledger or contract
-   hint exists; lost AgentExchange ledger writes remain retryable.
+   hint exists, and a TrainChat id that is not one of our contracts is not treated
+   as one; lost AgentExchange ledger writes remain retryable.
 4. Deploy only after the migration and credentials are ready. Verify the cron
    bearer guard and `GET /api/payments-config`. Configuration being enabled is
    not proof of a working payment.
@@ -143,7 +187,7 @@ subscriptions, a wallet, stored value, crypto payments or multi-currency settlem
 
 ## Dedicated agent cards (September 26)
 
-Migration `20260926204556_agent_cards.sql` adds owner-readable, server-write-only
+Migration `20260926205154_agent_cards.sql` adds owner-readable, server-write-only
 card assignments. Owners save/replace cards through hosted Stripe setup tied to an
 active owner-issued key. Setup tokens reject stale completions after replacement,
 shared-card selection, or revocation. Dedicated funding never falls back to shared.
@@ -155,3 +199,22 @@ whose immutable request differs require reconciliation rather than a new charge.
 fixture verified pending dedicated state, setup-error recovery and explicit switching
 to shared. Production test-mode card saving and a new dedicated-card charge still
 require the owner's Stripe setup completion before end-to-end verification.
+
+## Platform revenue (October 14)
+
+The Stripe balance is shared with TrainChat and other products, so it cannot say what
+AgentExchange earned. `/owner/revenue` reads it from the ledger instead, through
+`GET /api/owner-revenue` (`server/revenue.ts`):
+
+- Each line represents a live payout. The report excludes test contracts.
+  The agreed price is `gross_cents`. The seller fee is `fee_cents`. Operator
+  net starts at `net_cents` and reflects refunds and payout adjustments.
+- The buyer fee equals the captured charge minus the price. When no charge
+  matches, the report estimates the fee at 3% and marks it “est.”
+- Revenue includes both fees. The report subtracts the portion of each refund
+  the platform covers. After a transfer, the platform bears the full refund
+  until it recovers the seller’s share.
+- The report groups contracts by capture date in the viewer’s time zone.
+  It excludes Stripe processing costs and losses from card disputes.
+- Only users listed in `PLATFORM_OWNER_USER_IDS` can open the report.
+  The endpoint returns 404 to everyone else, including all users if the list is empty.

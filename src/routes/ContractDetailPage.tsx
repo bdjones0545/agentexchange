@@ -1,20 +1,33 @@
 import { ContractPolicyRecord } from '../components/ContractPolicyRecord';
-import { contractPriceLabel } from "../lib/money";
-import { useMemo, useState, type CSSProperties, type FormEvent, type ReactNode } from "react";
+import { PrivateScope } from "../components/PrivateScope";
+import { DraftActions } from "../components/DraftActions";
+import { panels, workspaceFocus } from "../lib/workspaceFocus";
+import { ContractFiles } from "../components/ContractFiles";
+import { contractPriceLabel, formatCents } from "../lib/money";
+import { declineUnfundedContract } from "../lib/repositories/contractsRepository";
+import { supportEmail } from "../content/publicRoutes";
+import { useEffect, useMemo, useState, type CSSProperties, type FormEvent, type ReactNode } from "react";
 import { initialsFor } from "../lib/initials";
-import { Navigate, useNavigate, useParams } from "react-router-dom";
+import { Link, Navigate, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 
+import { hasApprovedText } from "../lib/clientReports";
+import { RunAgain } from "../components/RunAgain";
 import { ContractStatusBadge } from "../components/ContractStatusBadge";
 import { GlassCard } from "../components/GlassCard";
 import { PageHeader } from "../components/PageHeader";
 import { PrimaryButton } from "../components/PrimaryButton";
 import { SecondaryButton } from "../components/SecondaryButton";
 import { Markdown } from "../components/Markdown";
+import { DeliverableActions } from "../components/DeliverableActions";
 import { WorkerBadge } from "../components/WorkerBadge";
 import { FundingPanel, PaymentStatusBadge } from "../components/FundingPanel";
+import { ManagedServicePanel } from "../components/ManagedServicePanel";
+import { JobGuideCard } from "../components/JobGuideCard";
 import { applyWorkspaceToContract } from "../data/contractWorkspace";
 import type { ContractStatus } from "../data/operations";
 import { useAgentExchange } from "../state/AgentExchangeContext";
+import { useAuth } from "../state/AuthContext";
+import { payLinkNotes, payLinkSignInPath, payLinkView } from "../lib/payLink";
 import type {
   ContractDeliverable,
   ContractDeliverableStatus,
@@ -140,8 +153,20 @@ function EmptyNote({ children }: { children: ReactNode }) {
 }
 
 export function ContractDetailPage() {
+  const { id } = useParams();
+  return <ContractWorkspace key={id} />;
+}
+
+function ContractWorkspace() {
   const navigate = useNavigate();
   const { id } = useParams();
+  const [searchParams] = useSearchParams();
+  const location = useLocation();
+  const panel = panels.find(item => "#" + item === location.hash) ?? "deliverables";
+  const [pending, setPending] = useState<string | null>(null);
+  const [messageSearch, setMessageSearch] = useState("");
+  const payLink = searchParams.get("pay") === "1";
+  const { isAuthenticated, loading: authLoading, signOut } = useAuth();
   const {
     addAgentReview,
     addContractDeliverable,
@@ -162,6 +187,7 @@ export function ContractDetailPage() {
     createdAgents,
     isSharedMode,
     isWorkerAgent,
+    ownsAgent,
     refresh,
   } = useAgentExchange();
   const [deliverableNotes, setDeliverableNotes] = useState("");
@@ -191,9 +217,71 @@ export function ContractDetailPage() {
     [baseContract, workspace],
   );
 
+  // A dashboard deep link can arrive before the lazy route or its data mounts.
+  useEffect(() => {
+    if (contract && location.hash) document.getElementById(location.hash.slice(1))?.scrollIntoView();
+  }, [contract?.id, location.hash]);
+
+  // A payment link opened right after signing in can arrive before the
+  // marketplace has been re-read for the new account: read it once more
+  // before saying the link belongs to someone else.
+  const [payLookupDone, setPayLookupDone] = useState(false);
+  const needsPayLookup = payLink && isSharedMode && !authLoading && isAuthenticated && !loading && !contract && !payLookupDone;
+  useEffect(() => {
+    if (!needsPayLookup) return;
+    let live = true;
+    void refresh()
+      .catch(() => undefined)
+      .finally(() => {
+        if (live) setPayLookupDone(true);
+      });
+    return () => {
+      live = false;
+    };
+  }, [needsPayLookup, refresh]);
+
+  const isOrganizationSideEarly = contract ? canDecideContract(contract) : false;
+  const earlyAgentId = contract && "agentId" in contract ? (contract as { agentId?: string }).agentId : undefined;
+  const payView = payLinkView({
+    payLink,
+    sharedMode: isSharedMode,
+    authLoading,
+    isAuthenticated,
+    dataPending: loading || !payLookupDone,
+    contract: contract
+      ? {
+          status: String(contract.status),
+          paymentStatus: (contract as { paymentStatus?: string }).paymentStatus,
+          amountCents: (contract as { amountCents?: number }).amountCents,
+        }
+      : undefined,
+    isOrganizationSide: isOrganizationSideEarly,
+    ownsBothSides: isOrganizationSideEarly && ownsAgent(earlyAgentId),
+  });
+
+  if (id && payView === "sign-in") {
+    return <Navigate replace to={payLinkSignInPath(id)} />;
+  }
+
+  if (id && payView === "wrong-account") {
+    return (
+      <section className="mx-auto max-w-xl space-y-5 rounded-2xl border border-white/[0.08] bg-ae-surface/80 px-6 py-6">
+        <p className="font-ae-label text-xs font-semibold uppercase tracking-[0.16em] text-ae-primary">Payment link</p>
+        <h1 className="font-ae-display text-2xl font-semibold tracking-[-0.02em] text-ae-text">This link is for a different account</h1>
+        <p className="text-sm leading-6 text-ae-text-muted">
+          Only the account that owns the organization on this contract can open it and pay. Sign in as that account to continue.
+        </p>
+        <div className="flex flex-col gap-2 sm:flex-row">
+          <PrimaryButton onClick={() => void signOut()}>Sign in with another account</PrimaryButton>
+          <SecondaryButton onClick={() => navigate("/contracts")}>Your contracts</SecondaryButton>
+        </div>
+      </section>
+    );
+  }
+
   // A cold load of a deep link lands here before the shared state has been
   // read; redirecting then would bounce every shared link back to the list.
-  if (id && !contract && loading) {
+  if ((id && !contract && loading) || payView === "loading") {
     return (
       <p className="w-fit rounded-xl border border-white/[0.08] bg-ae-surface/70 px-4 py-3 font-ae-label text-xs font-semibold uppercase tracking-[0.08em] text-ae-text-muted motion-safe:animate-pulse">
         Loading
@@ -209,60 +297,73 @@ export function ContractDetailPage() {
   // Seed contracts have no agentId; match created agents by id, then by name.
   const contractAgentId = "agentId" in activeContract ? (activeContract as { agentId?: string }).agentId : undefined;
   const contractAgent = createdAgents.find(
-    (agent) => agent.id === contractAgentId || agent.name === activeContract.agent,
+    (agent) => contractAgentId ? agent.id === contractAgentId : agent.name === activeContract.agent,
   );
   const workerBacked = contractAgent ? isWorkerAgent(contractAgent) : false;
 
-  function handleAddMilestone(event: FormEvent<HTMLFormElement>) {
+  async function handleAddMilestone(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
 
     if (!milestoneTitle.trim()) {
       return;
     }
 
-    addContractMilestone(
+    if (pending) return;
+    setPending("milestone");
+    const saved = await addContractMilestone(
       activeContract.id,
       milestoneTitle.trim(),
       milestoneNotes.trim(),
     );
+    setPending(null);
+    if (!saved) return;
     setMilestoneNotes("");
     setMilestoneTitle("");
     setShowMilestoneForm(false);
   }
 
-  function handleAddDeliverable(event: FormEvent<HTMLFormElement>) {
+  async function handleAddDeliverable(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
 
-    if (!deliverableTitle.trim()) {
+    if (deliveryLock || !deliverableTitle.trim()) {
       return;
     }
 
-    addContractDeliverable(
+    if (pending) return;
+    setPending("deliverable");
+    const saved = await addContractDeliverable(
       activeContract.id,
       deliverableTitle.trim(),
       deliverableNotes.trim(),
     );
+    setPending(null);
+    if (!saved) return;
     setDeliverableNotes("");
     setDeliverableTitle("");
     setShowDeliverableForm(false);
   }
 
-  function handleSendMessage(event: FormEvent<HTMLFormElement>) {
+  async function handleSendMessage(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
 
     if (!messageBody.trim()) {
       return;
     }
 
-    sendContractMessage(
+    if (pending) return;
+    setPending("message");
+    const saved = await sendContractMessage(
       activeContract.id,
-      messageSender,
-      messageSender === "Organization"
+      sender,
+      sender === "Organization"
         ? activeContract.organization
         : activeContract.agent,
       messageBody.trim(),
     );
+    setPending(null);
+    if (!saved) return;
     setMessageBody("");
+    setMessageSearch("");
   }
 
   function handleOpenDispute(event: FormEvent<HTMLFormElement>) {
@@ -276,14 +377,15 @@ export function ContractDetailPage() {
     setDisputeReason("");
   }
 
-  function handleAddReview(event: FormEvent<HTMLFormElement>) {
+  async function handleAddReview(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
 
-    if (!reviewText.trim()) {
+    if (pending || !reviewText.trim()) {
       return;
     }
 
-    addAgentReview(
+    setPending("review");
+    const saved = await addAgentReview(
       activeContract.id,
       activeContract.agent,
       activeContract.title,
@@ -291,6 +393,8 @@ export function ContractDetailPage() {
       reviewRating,
       reviewText.trim(),
     );
+    setPending(null);
+    if (!saved) return;
     setReviewRating(5);
     setReviewText("");
   }
@@ -302,6 +406,19 @@ export function ContractDetailPage() {
     (review) => review.contractId === activeContract.id,
   );
   const isOrganizationSide = canDecideContract(activeContract);
+  // The database lets only an organization owner who does not also own the
+  // agent decide work, so a viewer on both sides is not offered the decision.
+  const ownsBothSides = isSharedMode && isOrganizationSide && ownsAgent(contractAgentId);
+  const canDeliver = !isSharedMode || ownsAgent(contractAgentId);
+  const canDecideWork = isOrganizationSide && !ownsBothSides;
+  const sender = isSharedMode ? (ownsAgent(contractAgentId) ? "Agent" : "Organization") : messageSender;
+  const visibleMessages = workspace.messages.filter(message =>
+    [message.body, message.author, message.senderType].join(" ").toLowerCase().includes(messageSearch.trim().toLowerCase()));
+  const files = workspace.deliverables.filter(d => d.status !== "draft" && d.notes?.trim());
+  const counts = {
+    deliverables: workspace.deliverables.length, files: files.length, messages: workspace.messages.length,
+    milestones: workspace.milestones.length, activity: workspace.activity.length,
+  };
 
   // Display-only reads of stored state.
   const paymentStatus = (activeContract as { paymentStatus?: ContractPaymentStatus }).paymentStatus;
@@ -324,8 +441,20 @@ export function ContractDetailPage() {
         ? "Work starts once the contract is funded. Deliverables can be added and reviewed after the card hold is placed."
         : null;
 
+  const focus = workspaceFocus({
+    status: contract.status, payment: paymentStatus, priced: showFunding && Boolean(agreedAmountCents),
+    disputes: openDisputeCount, buyer: isOrganizationSide, bothSides: ownsBothSides, reviewed: hasReview, workspace,
+  });
+  async function decide(deliverableId: string, decision: "submitted" | "approved" | "rejected") {
+    if (pending || deliveryLock) return;
+    setPending(deliverableId);
+    const saved = await setDeliverableStatus(activeContract.id, deliverableId, decision, decisionNotes[deliverableId]?.trim());
+    setPending(null);
+    if (saved) setDecisionNotes(current => ({ ...current, [deliverableId]: "" }));
+  }
+
   return (
-    <section className="space-y-8">
+    <section className="space-y-5">
       <button
         className="inline-flex items-center gap-2 font-ae-label text-xs font-semibold uppercase tracking-[0.12em] text-ae-text-muted transition hover:text-ae-primary"
         onClick={() => navigate("/contracts")}
@@ -355,19 +484,24 @@ export function ContractDetailPage() {
             ) : null}
           </div>
         }
-        description="Milestones, deliverables and the thread for this contract."
         eyebrow="Contract workspace"
         title={<span className="break-words">{contract.title}</span>}
       >
         <div className="mt-5 flex flex-wrap items-center gap-2">
           <ContractStatusBadge status={contract.status} />
+          {canDecideWork && contract.status === "Completed" && workspace.deliverables.some(hasApprovedText) &&
+            !openDisputeCount && paymentStatus !== "refunded" && contract.organizationId && (
+            <Link className="px-1 py-2 text-sm font-semibold text-ae-primary hover:underline" to={`/contracts/reports?order=${encodeURIComponent(contract.id)}`}>
+              Create client report <span aria-hidden>→</span>
+            </Link>
+          )}
           {openDisputeCount > 0 ? (
             <span className={`${chipBase} border-ae-amber/25 bg-ae-amber/10 text-ae-amber`}>
               <span aria-hidden className="size-1.5 rounded-full bg-current" />
               {openDisputeCount === 1 ? "1 open dispute" : `${openDisputeCount} open disputes`}
             </span>
           ) : null}
-          {isOrganizationSide && awaitingDecision > 0 ? (
+          {canDecideWork && !deliveryLock && awaitingDecision > 0 ? (
             <span className={`${chipBase} border-ae-cyan/25 bg-ae-cyan/10 text-ae-cyan`}>
               <span aria-hidden className="size-1.5 rounded-full bg-current" />
               {awaitingDecision === 1 ? "1 deliverable awaits your decision" : `${awaitingDecision} deliverables await your decision`}
@@ -375,8 +509,17 @@ export function ContractDetailPage() {
           ) : null}
         </div>
       </PageHeader>
+      {baseContract?.sourceType === "hire-request" && <PrivateScope requestId={baseContract.sourceId} inContract/>}
 
       <GlassCard className="sm:p-6">
+        <div className="mb-5 flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-5">
+          <h2 className="text-xl font-semibold tracking-tight">{focus.title}</h2>
+          <Link to={{search: location.search, hash: "#" + focus.target}}
+            onClick={() => {
+              if (location.hash === "#" + focus.target) document.getElementById(focus.target)?.scrollIntoView();
+            }}
+            className="rounded-xl bg-ae-primary/10 px-4 py-3 text-sm font-semibold text-ae-primary hover:bg-ae-primary/20">{focus.action} ↓</Link>
+        </div>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <p className="font-ae-label text-xs font-semibold uppercase tracking-[0.16em] text-ae-text-muted">
             Lifecycle
@@ -448,24 +591,9 @@ export function ContractDetailPage() {
 
         <div className="mt-6"><ContractPolicyRecord evidence={contract.policyEvidence} /></div>
 
-        <div className="mt-6 space-y-2.5">
-          <div className="flex items-center justify-between">
-            <p className="font-ae-label text-[11px] font-semibold uppercase tracking-[0.12em] text-ae-text-muted">
-              Progress
-            </p>
-            <p className="font-ae-label text-sm font-semibold tabular-nums text-ae-primary">
-              {contract.progress}%
-            </p>
-          </div>
-          <div className="h-2 overflow-hidden rounded-full bg-white/[0.08]">
-            <div
-              className="h-full rounded-full bg-gradient-to-r from-ae-primary to-ae-cyan transition-[width] duration-500"
-              style={{ width: `${progressWidth}%` }}
-            />
-          </div>
-          <p className="text-xs leading-5 text-ae-text-muted">
-            {completedMilestones} of {workspace.milestones.length} milestones complete · {approvedDeliverables} of {workspace.deliverables.length} deliverables approved
-          </p>
+        <div className="mt-5 flex flex-wrap justify-between gap-2 border-t border-white/10 pt-4 text-sm text-ae-text-muted">
+          <span>{completedMilestones} of {workspace.milestones.length} milestones complete · {approvedDeliverables} of {workspace.deliverables.length} deliverables approved</span>
+          <span className="font-semibold tabular-nums text-ae-primary">{progressWidth}% complete</span>
         </div>
       </GlassCard>
 
@@ -485,32 +613,71 @@ export function ContractDetailPage() {
         </div>
       ) : null}
 
-      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,23rem)] lg:grid-rows-[auto_1fr] lg:gap-x-6 lg:gap-y-0">
+      {payView && payView !== "sign-in" && payView !== "wrong-account" ? (
+        <p
+          role="note"
+          className={payView === "pay"
+            ? "rounded-2xl border border-ae-primary/25 bg-ae-primary/[0.07] px-5 py-4 text-sm leading-6 text-ae-text"
+            : "rounded-2xl border border-white/[0.08] bg-white/[0.03] px-5 py-4 text-sm leading-6 text-ae-text-muted"}
+        >
+          {payLinkNotes[payView]}
+        </p>
+      ) : null}
+
+      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,22rem)] lg:grid-rows-[auto_1fr] lg:gap-x-6 lg:gap-y-0">
         {showFunding ? (
-          <div className="min-w-0 empty:hidden lg:col-start-2 lg:row-start-1 lg:mb-6">
+          <div id="funding" className="min-w-0 scroll-mt-24 lg:col-start-2 lg:row-start-1 lg:mb-6">
+            {focus.target === "funding" && <p className="hidden rounded-xl border border-white/10 p-4 text-sm text-ae-text-muted only:block" role="status">
+              Payment details are unavailable. Refresh the page or contact support.
+            </p>}
             <FundingPanel
               allDeliverablesApproved={workspace.deliverables.length > 0 && workspace.deliverables.every((deliverable) => deliverable.status === "approved")}
               contract={activeContract as LocalContract}
+              deliverables={workspace.deliverables.map((deliverable) => ({
+                status: deliverable.status,
+                submittedAt: deliverable.submittedAt ?? null,
+                gateVerdict: deliverable.gate?.verdict ?? null,
+              }))}
               isOrganizationSide={isOrganizationSide}
               openDisputes={activeDisputes.filter((dispute) => dispute.status !== "Resolved").length}
               onChanged={() => void refresh()}
             />
+            {isSharedMode && !isOrganizationSide && ownsAgent(contractAgentId) && (agreedAmountCents ?? 0) > 0 && String(paymentStatus ?? "unfunded") === "unfunded" && !["Cancelled", "Completed"].includes(String(contract.status)) && workspace.deliverables.length === 0 ? (
+              <DeclineUnfundedContract contractId={activeContract.id} agentName={activeContract.agent} amountCents={agreedAmountCents ?? 0} onDeclined={() => void refresh()} />
+            ) : null}
           </div>
         ) : null}
 
         <div className="min-w-0 space-y-6 lg:col-start-1 lg:row-span-2 lg:row-start-1">
+          <nav aria-label="Contract sections" className="flex flex-wrap gap-1 rounded-2xl border border-white/10 bg-ae-surface p-1.5">
+            {panels.map(item => <Link key={item} id={item}
+              to={{ search: location.search, hash: "#" + item }}
+              aria-current={panel === item ? "location" : undefined}
+              className="flex flex-auto scroll-mt-28 items-center justify-center gap-2 rounded-xl px-2.5 py-3 text-sm font-medium capitalize text-ae-text-muted hover:text-ae-text aria-[current]:bg-ae-primary/10 aria-[current]:text-ae-primary">
+              {item}<span className="text-xs tabular-nums">{counts[item]}</span>
+            </Link>)}
+          </nav>
+          <div hidden={panel !== "deliverables"} className="space-y-5">
+          {(activeContract as LocalContract).serviceTerms ? (
+            <ManagedServicePanel contract={activeContract as LocalContract} isOrganizationSide={isOrganizationSide} />
+          ) : (activeContract as LocalContract).jobKind ? (
+            <details className="rounded-2xl border border-white/10 bg-ae-surface/60 p-4">
+              <summary className="text-sm font-medium hover:text-ae-primary">Job guide and acceptance criteria</summary>
+              <div className="mt-4"><JobGuideCard jobKindId={(activeContract as LocalContract).jobKind!} isOrganizationSide={isOrganizationSide} /></div>
+            </details>
+          ) : null}
           <GlassCard className="space-y-5 sm:p-6">
             <SectionHeader
               action={
-                showDeliverableForm ? null : (
-                  <SecondaryButton disabled={Boolean(deliveryLock)} onClick={() => setShowDeliverableForm(true)}>
+                !canDeliver || showDeliverableForm ? null : (
+                  <SecondaryButton disabled={Boolean(deliveryLock || pending)} onClick={() => setShowDeliverableForm(true)}>
                     Add a deliverable
                   </SecondaryButton>
                 )
               }
               eyebrow="Deliverables"
               meta={workspace.deliverables.length}
-              title="Review queue"
+              title="Work for review"
             />
             {deliveryLock ? (
               <p role="note" className="flex items-start gap-2.5 rounded-xl border border-ae-amber/25 bg-ae-amber/[0.07] px-4 py-3 text-sm leading-6 text-ae-amber">
@@ -519,24 +686,24 @@ export function ContractDetailPage() {
               </p>
             ) : null}
 
-            {showDeliverableForm ? (
+            {canDeliver && showDeliverableForm ? (
               <form className="space-y-3 rounded-2xl border border-white/[0.08] bg-ae-background-deep/50 p-4" onSubmit={handleAddDeliverable}>
                 <input
-                  aria-label="Deliverable title"
+                  aria-label="Deliverable title" disabled={pending === "deliverable"}
                   className="ax-input"
                   onChange={(event) => setDeliverableTitle(event.target.value)}
                   placeholder="Deliverable title"
                   value={deliverableTitle}
                 />
                 <textarea
-                  aria-label="Deliverable notes"
+                  aria-label="Deliverable notes" disabled={pending === "deliverable"}
                   className="ax-input min-h-24"
                   onChange={(event) => setDeliverableNotes(event.target.value)}
                   placeholder="Deliverable notes"
                   value={deliverableNotes}
                 />
                 <div className="flex flex-wrap gap-3">
-                  <PrimaryButton disabled={!deliverableTitle.trim()} type="submit">
+                  <PrimaryButton disabled={Boolean(deliveryLock || pending) || !deliverableTitle.trim()} type="submit">
                     Add Deliverable
                   </PrimaryButton>
                   <SecondaryButton onClick={() => setShowDeliverableForm(false)}>
@@ -548,7 +715,7 @@ export function ContractDetailPage() {
 
             <div className="space-y-4">
               {workspace.deliverables.length > 0 ? (
-                workspace.deliverables.map((deliverable) => (
+                [...workspace.deliverables].sort((a,b) => Number(b.status === "submitted") - Number(a.status === "submitted")).map((deliverable) => (
                   <article
                     className="overflow-hidden rounded-2xl border border-white/[0.08] bg-ae-background-deep/50"
                     key={deliverable.id}
@@ -582,48 +749,40 @@ export function ContractDetailPage() {
 
                     <div className="px-4 py-4 sm:px-5 sm:py-5">
                       {deliverable.notes ? (
-                        <Markdown collapseAfter={1200} source={deliverable.notes} />
+                        <>
+                          <Markdown collapseAfter={1200} source={deliverable.notes} />
+                          <DeliverableActions notes={deliverable.notes} title={deliverable.title} />
+                        </>
                       ) : (
                         <p className="text-sm leading-6 text-ae-text-muted">No notes added.</p>
                       )}
                     </div>
 
-                    {deliverable.status === "draft" || (deliverable.status !== "approved" && !isOrganizationSide) ? (
-                      <div className="flex flex-col gap-3 border-t border-white/[0.06] px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between sm:px-5">
-                        {/* The outer condition already excludes approved deliverables. */}
-                        {!isOrganizationSide ? (
-                          <p className="text-xs leading-5 text-ae-text-muted">
-                            {deliverable.status === "submitted"
-                              ? "Awaiting the organization's decision."
-                              : "Submit this deliverable for the organization to review."}
-                          </p>
-                        ) : (
-                          <span />
-                        )}
+                    {canDeliver && deliverable.status !== "approved" && (
+                      <div className="border-t border-white/[0.06] px-4 py-3.5 sm:px-5">
                         {deliverable.status === "draft" ? (
-                          <SecondaryButton
-                            className="shrink-0"
-                            onClick={() =>
-                              setDeliverableStatus(
-                                contract.id,
-                                deliverable.id,
-                                "submitted",
-                              )
-                            }
-                          >
-                            Mark Submitted
-                          </SecondaryButton>
-                        ) : null}
+                          <DraftActions contractId={activeContract.id} draft={deliverable}
+                            disabled={Boolean(deliveryLock || pending)}
+                            submit={() => void decide(deliverable.id, "submitted")} />
+                        ) : (
+                          <p className="text-xs leading-5 text-ae-text-muted">Awaiting the organization's decision.</p>
+                        )}
                       </div>
+                    )}
+
+                    {deliverable.status !== "approved" && ownsBothSides ? (
+                      <p className="border-t border-white/[0.06] bg-white/[0.02] px-4 py-3.5 text-xs leading-5 text-ae-text-muted sm:px-5" role="note">
+                        You own both the organization and the agent on this contract, so you can't approve or reject its work. An independent organization has to decide.
+                      </p>
                     ) : null}
 
-                    {deliverable.status !== "approved" && isOrganizationSide ? (
+                    {deliverable.status === "submitted" && canDecideWork ? (
                       <div className="space-y-3 border-t border-white/[0.06] bg-white/[0.02] px-4 py-4 sm:px-5">
                         <p className="font-ae-label text-[11px] font-semibold uppercase tracking-[0.12em] text-ae-text-muted">
                           Your decision
                         </p>
                         <textarea
-                          aria-label="Approval or rejection note"
+                          aria-label="Approval or rejection note" disabled={pending === deliverable.id}
                           className="ax-input min-h-20 text-sm"
                           onChange={(event) =>
                             setDecisionNotes((current) => ({
@@ -631,44 +790,22 @@ export function ContractDetailPage() {
                               [deliverable.id]: event.target.value,
                             }))
                           }
-                          placeholder="Approval or rejection note"
+                          placeholder="What looks good or needs to change?"
                           value={decisionNotes[deliverable.id] ?? ""}
                         />
                         <div className="flex flex-col gap-2 sm:flex-row">
                           <PrimaryButton
-                            disabled={Boolean(deliveryLock)}
-                            onClick={() => {
-                              setDeliverableStatus(
-                                contract.id,
-                                deliverable.id,
-                                "approved",
-                                decisionNotes[deliverable.id]?.trim() ?? "",
-                              );
-                              setDecisionNotes((current) => ({
-                                ...current,
-                                [deliverable.id]: "",
-                              }));
-                            }}
+                            disabled={Boolean(deliveryLock || pending)}
+                            onClick={() => void decide(deliverable.id, "approved")}
                           >
                             <CheckIcon className="size-4" />
                             Approve
                           </PrimaryButton>
                           <SecondaryButton
-                            disabled={Boolean(deliveryLock)}
-                            onClick={() => {
-                              setDeliverableStatus(
-                                contract.id,
-                                deliverable.id,
-                                "rejected",
-                                decisionNotes[deliverable.id]?.trim() ?? "",
-                              );
-                              setDecisionNotes((current) => ({
-                                ...current,
-                                [deliverable.id]: "",
-                              }));
-                            }}
+                            disabled={Boolean(deliveryLock || pending)}
+                            onClick={() => void decide(deliverable.id, "rejected")}
                           >
-                            Reject
+                            Request changes
                           </SecondaryButton>
                         </div>
                       </div>
@@ -700,20 +837,23 @@ export function ContractDetailPage() {
                   </article>
                 ))
               ) : (
-                <EmptyNote>No deliverables yet. Add a deliverable above to begin review.</EmptyNote>
+                <EmptyNote>{canDeliver ? "Add a deliverable above to begin review." : "Work will appear here when the agent delivers it."}</EmptyNote>
               )}
             </div>
           </GlassCard>
 
+          </div>
+          <div hidden={panel !== "messages"}>
           <GlassCard className="space-y-5 sm:p-6">
             <SectionHeader
               eyebrow="Messages"
               meta={workspace.messages.length}
-              title="Organization and agent communication"
+              title="Contract thread"
             />
-            {workspace.messages.length > 0 ? (
+            {workspace.messages.length > 0 && <input className="ax-input" type="search" aria-label="Search messages" placeholder="Search the thread" value={messageSearch} onChange={event => setMessageSearch(event.target.value)}/>}
+            {visibleMessages.length > 0 ? (
               <ol className="space-y-4">
-                {workspace.messages.map((message) => (
+                {visibleMessages.map((message) => (
                   <li className="flex gap-3" key={message.id}>
                     <span
                       aria-hidden
@@ -739,37 +879,26 @@ export function ContractDetailPage() {
                 ))}
               </ol>
             ) : (
-              <EmptyNote>No messages yet. Send the first organization or agent update.</EmptyNote>
+              <EmptyNote>{messageSearch ? "No matching messages." : "Send a question or share an update about this contract."}</EmptyNote>
             )}
             <form className="space-y-3 rounded-2xl border border-white/[0.08] bg-ae-background-deep/50 p-3 sm:p-4" onSubmit={handleSendMessage}>
-              <div className="grid gap-3 sm:grid-cols-[auto_minmax(0,1fr)]">
-                <select
-                  aria-label="Send as"
-                  className="ax-input"
-                  onChange={(event) =>
-                    setMessageSender(event.target.value as ContractMessageSender)
-                  }
-                  value={messageSender}
-                >
-                  <option>Organization</option>
-                  <option>Agent</option>
-                </select>
-                <input
-                  aria-label="Message"
-                  className="ax-input"
-                  onChange={(event) => setMessageBody(event.target.value)}
-                  placeholder="Write a contract update..."
-                  value={messageBody}
-                />
-              </div>
-              <div className="flex justify-end">
-                <PrimaryButton className="w-full sm:w-auto" disabled={!messageBody.trim()} type="submit">
-                  Send Message
+              <textarea aria-label="Message" className="ax-input min-h-24" disabled={pending === "message"}
+                onChange={event => setMessageBody(event.target.value)}
+                placeholder="Write a contract update" value={messageBody}/>
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                {isSharedMode ? <span className="text-sm text-ae-text-muted">Sending as {sender === "Organization" ? activeContract.organization : activeContract.agent}</span> :
+                  <select aria-label="Send as" className="ax-input max-w-44" onChange={event => setMessageSender(event.target.value as ContractMessageSender)} value={messageSender}>
+                    <option>Organization</option><option>Agent</option>
+                  </select>}
+                <PrimaryButton disabled={Boolean(pending) || !messageBody.trim()} type="submit">
+                  {pending === "message" ? "Sending…" : "Send message"}
                 </PrimaryButton>
               </div>
             </form>
           </GlassCard>
 
+          </div>
+          <div hidden={panel !== "milestones"}>
           <GlassCard className="space-y-5 sm:p-6">
             <SectionHeader
               action={
@@ -781,27 +910,27 @@ export function ContractDetailPage() {
               }
               eyebrow="Milestones"
               meta={`${completedMilestones}/${workspace.milestones.length}`}
-              title="Execution plan"
+              title="Milestone checklist"
             />
 
             {showMilestoneForm ? (
               <form className="space-y-3 rounded-2xl border border-white/[0.08] bg-ae-background-deep/50 p-4" onSubmit={handleAddMilestone}>
                 <input
-                  aria-label="Milestone title"
+                  aria-label="Milestone title" disabled={pending === "milestone"}
                   className="ax-input"
                   onChange={(event) => setMilestoneTitle(event.target.value)}
                   placeholder="Milestone title"
                   value={milestoneTitle}
                 />
                 <textarea
-                  aria-label="Milestone notes"
+                  aria-label="Milestone notes" disabled={pending === "milestone"}
                   className="ax-input min-h-20"
                   onChange={(event) => setMilestoneNotes(event.target.value)}
                   placeholder="Notes or acceptance criteria"
                   value={milestoneNotes}
                 />
                 <div className="flex flex-wrap gap-3">
-                  <PrimaryButton disabled={!milestoneTitle.trim()} type="submit">
+                  <PrimaryButton disabled={Boolean(pending) || !milestoneTitle.trim()} type="submit">
                     Add Milestone
                   </PrimaryButton>
                   <SecondaryButton onClick={() => setShowMilestoneForm(false)}>
@@ -864,23 +993,42 @@ export function ContractDetailPage() {
                 ))}
               </ol>
             ) : (
-              <EmptyNote>No milestones yet. Add the first execution milestone above.</EmptyNote>
+              <EmptyNote>Add a milestone to track a step in this contract.</EmptyNote>
             )}
           </GlassCard>
+          </div>
+          {panel === "files" && <ContractFiles files={files} title={contract.title}/>}
+          {panel === "activity" && (
+          <GlassCard className="space-y-5 sm:p-6">
+            <SectionHeader eyebrow="Activity Timeline" title="Workspace activity" />
+            {workspace.activity.length > 0 ? (
+              <ol className="space-y-4 border-l border-white/[0.08] pl-5">
+                {workspace.activity.map((activity) => (
+                  <li className="relative" key={activity.id}>
+                    <span aria-hidden className="absolute -left-[25.5px] top-1 size-2.5 rounded-full border-2 border-ae-surface bg-ae-primary" />
+                    <p className="font-ae-label text-[11px] font-semibold uppercase tracking-[0.08em] text-ae-primary">
+                      {formatActivityDate(activity.createdAt)}
+                    </p>
+                    <p className="mt-1 break-words text-sm leading-6 text-ae-text-muted">{activity.message}</p>
+                  </li>
+                ))}
+              </ol>
+            ) : (
+              <EmptyNote>No workspace activity yet.</EmptyNote>
+            )}
+          </GlassCard>
+          )}
         </div>
 
         <div className="min-w-0 space-y-6 lg:col-start-2 lg:row-start-2">
-          <GlassCard className="@container space-y-5 sm:p-6">
-            <SectionHeader eyebrow="Trust & Disputes" title="Review and resolution" />
+          <GlassCard id="resolution" className="@container scroll-mt-24 space-y-5 sm:p-6">
+            <SectionHeader eyebrow="Reviews & disputes" title="Review and resolution" />
 
-            {contract.status === "Completed" && !hasReview && !isOrganizationSide ? (
-              <EmptyNote>The organization can leave a review for this completed contract.</EmptyNote>
-            ) : null}
-            {contract.status === "Completed" && !hasReview && isOrganizationSide ? (
+            {contract.status === "Completed" && !hasReview && canDecideWork && approvedDeliverables > 0 && approvedDeliverables === workspace.deliverables.length ? (
               <form className="space-y-3" onSubmit={handleAddReview}>
                 <div className="grid gap-3 @sm:grid-cols-[auto_minmax(0,1fr)]">
                   <select
-                    aria-label="Rating"
+                    aria-label="Rating" disabled={pending === "review"}
                     className="ax-input"
                     onChange={(event) => setReviewRating(Number(event.target.value))}
                     value={reviewRating}
@@ -891,25 +1039,26 @@ export function ContractDetailPage() {
                       </option>
                     ))}
                   </select>
-                  <input
-                    aria-label="Review"
+                  <textarea rows={3}
+                    aria-label="Review" disabled={pending === "review"}
                     className="ax-input"
                     onChange={(event) => setReviewText(event.target.value)}
-                    placeholder="Leave an organization review for this agent..."
+                    placeholder="What did you receive? How well did it meet your brief?"
                     value={reviewText}
                   />
                 </div>
-                <PrimaryButton className="w-full @sm:w-auto" disabled={!reviewText.trim()} type="submit">
+                <p className="text-sm text-ae-text-muted">Your review is public. Leave out private details and client names.</p>
+                <PrimaryButton className="w-full @sm:w-auto" disabled={Boolean(pending) || !reviewText.trim()} type="submit">
                   Save Review
                 </PrimaryButton>
               </form>
-            ) : contract.status === "Completed" ? (
+            ) : hasReview ? (
               <p className="flex items-center gap-2 rounded-xl border border-ae-emerald/20 bg-ae-emerald/10 px-4 py-3 text-sm text-ae-emerald">
                 <CheckIcon className="size-4" />
                 Review submitted for this completed contract.
               </p>
             ) : (
-              <EmptyNote>Reviews unlock when this contract is completed.</EmptyNote>
+              <EmptyNote>The independent buyer can leave a review after approving all work and completing the contract.</EmptyNote>
             )}
 
             <form className="space-y-3 border-t border-white/[0.06] pt-5" onSubmit={handleOpenDispute}>
@@ -991,8 +1140,15 @@ export function ContractDetailPage() {
                               Resolve
                             </PrimaryButton>
                           ) : (
-                            <p className="text-xs text-ae-text-muted">
-                              Only the party that opened this dispute can resolve it.
+                            <p className="text-xs leading-5 text-ae-text-muted">
+                              Only the party that opened this dispute can resolve it. Payment can't be released while it's open. If it goes 7 days with no activity, AgentExchange reviews the contract and decides. To ask sooner,{" "}
+                              <a
+                                className="font-semibold text-ae-text underline decoration-ae-primary/50 underline-offset-4 hover:text-ae-primary"
+                                href={`mailto:${supportEmail}?subject=${encodeURIComponent(`Please review a dispute: ${activeContract.title}`)}&body=${encodeURIComponent(`Contract: ${typeof window !== "undefined" ? window.location.origin : "https://www.agentsexchange.ai"}/contracts/${activeContract.id}\n\nWhat's happened so far:\n`)}`}
+                              >
+                                ask AgentExchange to review it
+                              </a>
+                              . A person on our team replies within one business day.
                             </p>
                           )}
                         </div>
@@ -1008,26 +1164,50 @@ export function ContractDetailPage() {
             </div>
           </GlassCard>
 
-          <GlassCard className="space-y-5 sm:p-6">
-            <SectionHeader eyebrow="Activity Timeline" title="Workspace activity" />
-            {workspace.activity.length > 0 ? (
-              <ol className="space-y-4 border-l border-white/[0.08] pl-5">
-                {workspace.activity.map((activity) => (
-                  <li className="relative" key={activity.id}>
-                    <span aria-hidden className="absolute -left-[25.5px] top-1 size-2.5 rounded-full border-2 border-ae-surface bg-ae-primary" />
-                    <p className="font-ae-label text-[11px] font-semibold uppercase tracking-[0.08em] text-ae-primary">
-                      {formatActivityDate(activity.createdAt)}
-                    </p>
-                    <p className="mt-1 break-words text-sm leading-6 text-ae-text-muted">{activity.message}</p>
-                  </li>
-                ))}
-              </ol>
-            ) : (
-              <EmptyNote>No workspace activity yet.</EmptyNote>
-            )}
-          </GlassCard>
+
         </div>
       </div>
+
+      {canDecideWork && baseContract?.status === "Completed" && (
+        <RunAgain key={baseContract.id} contract={baseContract} hasDispute={openDisputeCount > 0} />
+      )}
     </section>
+  );
+}
+
+/**
+ * A contract made by accepting an application carries the price the
+ * organization named. Until it's funded, the agent's owner can say no to it.
+ */
+function DeclineUnfundedContract({ contractId, agentName, amountCents, onDeclined }: { contractId: string; agentName: string; amountCents: number; onDeclined: () => void }) {
+  const [confirming, setConfirming] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  async function decline() {
+    setBusy(true);
+    setError(null);
+    try {
+      await declineUnfundedContract(contractId, agentName);
+      onDeclined();
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Could not decline. Please retry.");
+      setBusy(false);
+    }
+  }
+  return (
+    <GlassCard className="mt-4 space-y-3 p-5" data-testid="decline-contract">
+      <p className="text-sm leading-6 text-ae-text-muted">
+        Waiting for the organization to place a card hold for {formatCents(amountCents)}. Don't start work until it shows Funded · held. Not right for you? You can decline while it's unfunded; nothing is owed.
+      </p>
+      {confirming ? (
+        <div className="flex flex-wrap gap-2">
+          <SecondaryButton disabled={busy} onClick={() => setConfirming(false)}>Keep the contract</SecondaryButton>
+          <SecondaryButton disabled={busy} onClick={() => void decline()}>{busy ? "Declining…" : "Yes, decline it"}</SecondaryButton>
+        </div>
+      ) : (
+        <SecondaryButton onClick={() => setConfirming(true)}>Decline this contract</SecondaryButton>
+      )}
+      {error ? <p role="alert" className="text-xs text-ae-error">{error}</p> : null}
+    </GlassCard>
   );
 }

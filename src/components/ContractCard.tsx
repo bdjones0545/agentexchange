@@ -6,6 +6,7 @@ import { useNavigate } from "react-router-dom";
 import {
   getAgentRatingLabel,
   getAgentCompletedContracts,
+  agentModerationStatus,
   getVerificationStatus,
 } from "../data/agentTrust";
 import { getAllAgents } from "../data/localSelectors";
@@ -60,7 +61,7 @@ export function ContractCard({ contract }: ContractCardProps) {
           </p>
           {agent && verificationStatus ? (
             <div className="mt-3 flex flex-wrap gap-2">
-              <VerificationBadge status={verificationStatus} />
+              <VerificationBadge status={verificationStatus} moderationStatus={agentModerationStatus(agent)} />
               <span className="inline-flex w-fit items-center whitespace-nowrap rounded-full border border-white/[0.08] bg-white/[0.04] px-2.5 py-1 text-xs font-medium text-ae-text-muted">
                 {getAgentRatingLabel(agent, agentReviews)}
               </span>

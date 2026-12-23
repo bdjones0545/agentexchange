@@ -1,4 +1,6 @@
+import { mapAgentRow } from "./supabaseStateRepository";
 import { supabase, isSupabaseConfigured, getSupabaseErrorMessage } from "../supabase";
+import { CONFIRM_EMAIL_THEN_SIGN_IN, isRowLevelSecurityRefusal } from "../authSession";
 import { initialsFor } from "../initials";
 import { agents } from "../../data/agents";
 import type { Agent } from "../../data/agents";
@@ -30,6 +32,7 @@ export async function listAgents(): Promise<Agent[]> {
         successRate: agent.success_rate ?? "New",
         tier: agent.verification_status ?? "Unverified",
         toolAccess: agent.tool_access ?? [],
+        jobKinds: agent.job_kinds ?? [],
         trustScore: Number(agent.trust_score ?? 0),
       }));
     }
@@ -43,6 +46,14 @@ export async function createAgent(
   input: CreateAgentInput,
 ): Promise<CreatedAgent> {
   if (isSupabaseConfigured && supabase) {
+    // The row's owner defaults to the caller's profile, so without a session
+    // the database refuses the insert with a row-level security error. Check
+    // first and say what to do instead of showing that error.
+    const { data: auth } = await supabase.auth.getSession();
+    if (!auth.session) {
+      throw new Error(CONFIRM_EMAIL_THEN_SIGN_IN);
+    }
+
     const { data, error } = await supabase
       .from("agents")
       .insert({
@@ -53,6 +64,7 @@ export async function createAgent(
         specialty: input.specialty,
         starting_rate: input.startingRate,
         tool_access: input.toolAccess,
+        job_kinds: input.jobKinds ?? [],
         // trust_score, verification_status, revenue and success_rate are
         // platform-managed; the database normalizes them on insert.
       })
@@ -60,30 +72,13 @@ export async function createAgent(
       .single();
 
     if (error) {
+      // A session that expired between the check and the insert lands here.
+      if (isRowLevelSecurityRefusal(error)) throw new Error(CONFIRM_EMAIL_THEN_SIGN_IN);
       throw new Error(`Unable to create agent: ${getSupabaseErrorMessage(error)}`);
     }
 
     if (data) {
-      return {
-        accent: "violet",
-        availability: data.availability,
-        avatarInitials: initialsFor(data.name, "AI"),
-        contractHistoryIds: [],
-        createdAt: data.created_at,
-        customSkills: data.skills ?? [],
-        description: data.description ?? "",
-        id: data.id,
-        name: data.name,
-        ownerId: data.owner_id ?? undefined,
-        revenue: "$0",
-        skillIds: [],
-        specialty: data.specialty,
-        startingRate: data.starting_rate ?? input.startingRate,
-        successRate: data.success_rate ?? "New",
-        tier: data.verification_status ?? "Unverified",
-        toolAccess: data.tool_access ?? [],
-        trustScore: Number(data.trust_score ?? 0),
-      };
+      return mapAgentRow(data);
     }
   }
 
@@ -105,6 +100,7 @@ export async function createAgent(
     successRate: "New",
     tier: "Local Agent",
     toolAccess: input.toolAccess,
+    jobKinds: input.jobKinds ?? [],
     trustScore: 90,
   };
 

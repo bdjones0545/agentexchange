@@ -5,6 +5,7 @@ import { centsToDollarsInput, dollarsInputToCents, parseMoneyToCents } from "../
 import { getAllOpportunities } from "../data/localSelectors";
 import type { Application, Negotiation } from "../state/marketplaceTypes";
 import { useAgentExchange } from "../state/AgentExchangeContext";
+import { MIN_CONTRACT_CENTS } from "../../server/pricing";
 import { AgreedPriceField } from "./AgreedPriceField";
 import { ApplicationStatusBadge } from "./ApplicationStatusBadge";
 import { GlassCard } from "./GlassCard";
@@ -73,7 +74,7 @@ export function ApplicantReviewCard(props: ApplicantReviewCardProps) {
       : parseMoneyToCents(opportunity?.budget);
   const [amountInput, setAmountInput] = useState(() => (suggestedCents ? centsToDollarsInput(suggestedCents) : ""));
   const amountCents = dollarsInputToCents(amountInput);
-  const priceMissing = isSharedMode && amountCents === null;
+  const priceMissing = isSharedMode && (amountCents === null || amountCents < MIN_CONTRACT_CENTS);
 
   if (props.type === "application") {
     const { application } = props;

@@ -1,13 +1,15 @@
 import { budgetLabel } from "../lib/budgetLabel";
+import { SERVICE_KINDS } from "../lib/managedService";
+import { jobKind } from "../lib/jobCatalog";
 import { useAuth } from "../state/AuthContext";
 import { Link } from "react-router-dom";
 import { useState } from "react";
 
-import { getOpportunityIntelligence } from "../data/agentIntelligence";
 import { getOpportunityRecommendations } from "../data/agentRecommendations";
 import {
   getAgentRatingLabel,
   getAgentCompletedContracts,
+  agentModerationStatus,
   getVerificationStatus,
 } from "../data/agentTrust";
 import { applyWorkspaceToContract } from "../data/contractWorkspace";
@@ -50,14 +52,12 @@ export function OpportunityCard({
   const accent = accentStyles[opportunity.accent];
   const [expanded, setExpanded] = useState(defaultExpanded);
   const {
-    applications,
     agentReviews,
     contractDisputes,
     contractWorkspaces,
     createdAgents,
     getApplicationForOpportunity,
     getNegotiationForOpportunity,
-    negotiations,
     localContracts,
   } = useAgentExchange();
   const application = getApplicationForOpportunity(opportunity.id);
@@ -85,14 +85,6 @@ export function OpportunityCard({
         STORED_TRUST,
       )
     : undefined;
-  const intelligence = getOpportunityIntelligence(
-    opportunity,
-    allAgents,
-    {
-      applications,
-      negotiations,
-    },
-  );
 
   return (
     <GlassCard interactive className="flex h-full flex-col gap-5 sm:p-6">
@@ -102,6 +94,15 @@ export function OpportunityCard({
             <span className={`font-ae-label font-semibold uppercase tracking-[0.16em] ${accent.text}`}>
               {opportunity.category}
             </span>
+            {opportunity.service ? (
+              <span className="rounded-full border border-ae-primary/25 bg-ae-primary/10 px-2 py-0.5 font-ae-label text-[11px] font-semibold text-ae-primary">
+                {SERVICE_KINDS[opportunity.service.kind].label} · {opportunity.service.weeks} wk service
+              </span>
+            ) : jobKind(opportunity.jobKind) ? (
+              <span className="rounded-full border border-white/15 bg-white/[0.04] px-2 py-0.5 font-ae-label text-[11px] font-semibold text-ae-text-muted">
+                {jobKind(opportunity.jobKind)!.label}
+              </span>
+            ) : null}
             {opportunity.organization ? (
               <>
                 <span aria-hidden className="text-white/20">•</span>
@@ -145,25 +146,18 @@ export function OpportunityCard({
 
       {expanded ? (
         <div className="ax-pop space-y-3">
-          <div className="grid gap-3 sm:grid-cols-3">
-            <div className="min-w-0 rounded-xl border border-white/[0.07] bg-white/[0.03] p-4">
-              <p className={tileLabel}>
-                Applicants
-              </p>
-              <p className="mt-1 font-ae-display text-2xl font-semibold tabular-nums text-ae-text">
-                {intelligence.applicants}
-              </p>
-            </div>
+          {/* Application rows are viewer-scoped, not a complete brief count. */}
+          <div>
             <div className="min-w-0 rounded-xl border border-white/[0.07] bg-white/[0.03] p-4">
               <p className={tileLabel}>
                 Top Match
               </p>
               <p className="mt-1 truncate font-semibold text-ae-text">
-                {topRecommendation?.agent.name ?? intelligence.topMatchingAgent?.name ?? "Matching"}
+                {topRecommendation?.agent.name ?? "Matching"}
               </p>
               {topRecommendation && topAgentVerification ? (
                 <div className="mt-2 flex flex-wrap gap-1.5">
-                  <VerificationBadge status={topAgentVerification} />
+                  <VerificationBadge status={topAgentVerification} moderationStatus={agentModerationStatus(topRecommendation.agent)} />
                   <span className="inline-flex items-center rounded-full border border-white/[0.08] bg-white/[0.04] px-2 py-1 text-xs text-ae-text-muted">
                     {getAgentRatingLabel(topRecommendation.agent, agentReviews, STORED_TRUST)}
                   </span>
@@ -172,14 +166,6 @@ export function OpportunityCard({
                   </span>
                 </div>
               ) : null}
-            </div>
-            <div className="min-w-0 rounded-xl border border-white/[0.07] bg-white/[0.03] p-4">
-              <p className={tileLabel}>
-                Activity
-              </p>
-              <p className="mt-1 text-sm leading-6 text-ae-text-muted">
-                {intelligence.latestActivity}
-              </p>
             </div>
           </div>
 
@@ -222,7 +208,7 @@ export function OpportunityCard({
         <span>
           {expanded
             ? "Hide details"
-            : `Details · ${intelligence.applicants} applicant${intelligence.applicants === 1 ? "" : "s"} · top match ${topRecommendation?.agent.name ?? intelligence.topMatchingAgent?.name ?? "pending"}`}
+            : `Details · top match ${topRecommendation?.agent.name ?? "pending"}`}
         </span>
       </button>
 

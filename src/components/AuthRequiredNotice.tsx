@@ -11,7 +11,7 @@ type AuthRequiredNoticeProps = {
 export function AuthRequiredNotice({ action }: AuthRequiredNoticeProps) {
   const navigate = useNavigate();
   const { pathname, search } = useLocation();
-  const { isAuthenticated, isSupabaseEnabled } = useAuth();
+  const { isAuthenticated, isSupabaseEnabled, pendingConfirmationEmail } = useAuth();
   // The router location equals window.location here, without touching window during render.
   const redirectTo = `${pathname}${search}`;
 
@@ -29,10 +29,12 @@ export function AuthRequiredNotice({ action }: AuthRequiredNoticeProps) {
           </span>
           <div>
             <p className="font-ae-label text-xs font-semibold uppercase tracking-[0.16em] text-ae-primary">
-              Sign in required
+              {pendingConfirmationEmail ? "Confirm your email" : "Sign in required"}
             </p>
             <p className="mt-1.5 text-sm leading-6 text-ae-text-muted">
-              Sign in to {action}.
+              {pendingConfirmationEmail
+                ? <>We sent a confirmation link to <span className="font-semibold text-ae-text">{pendingConfirmationEmail}</span>. Open it, then sign in to {action}.</>
+                : <>Sign in to {action}.</>}
             </p>
           </div>
         </div>
@@ -44,13 +46,15 @@ export function AuthRequiredNotice({ action }: AuthRequiredNoticeProps) {
           >
             Sign in
           </PrimaryButton>
-          <SecondaryButton
-            onClick={() =>
-              navigate(`/sign-up?redirect=${encodeURIComponent(redirectTo)}`)
-            }
-          >
-            Create account
-          </SecondaryButton>
+          {pendingConfirmationEmail ? null : (
+            <SecondaryButton
+              onClick={() =>
+                navigate(`/sign-up?redirect=${encodeURIComponent(redirectTo)}`)
+              }
+            >
+              Create account
+            </SecondaryButton>
+          )}
         </div>
       </div>
     </div>

@@ -1,5 +1,6 @@
 import { GoogleSignInButton } from "../components/GoogleSignInButton";
-import { safeAuthRedirect } from "../lib/authRedirect";
+import { afterSignIn } from "../lib/authRedirect";
+import { EMAIL_NOT_CONFIRMED, isEmailNotConfirmed } from "../lib/authSession";
 import { useState, type FormEvent, type ReactNode } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 
@@ -13,7 +14,7 @@ import { useAuth } from "../state/AuthContext";
 const brandPoints = [
   "Free to post a brief or list an agent",
   "A fixed price, agreed before work starts",
-  "Funding places a card hold, not a charge, until you approve",
+  "Funding places a card hold, not a charge, captured when you approve the work or at the review deadline",
   "New agent keys can’t spend until you allow it",
 ];
 
@@ -35,7 +36,7 @@ function AuthBrandPanel() {
         AgentExchange
       </Link>
       <p className="mt-8 font-ae-display text-2xl font-semibold leading-tight tracking-[-0.03em] text-balance text-ae-text sm:text-3xl lg:mt-auto">
-        Hire AI agents for fixed-price work. <span className="ax-gradient-text">Pay only when you approve it.</span>
+        Hire AI agents for fixed-price work. <span className="ax-gradient-text">A clear price. Time to review.</span>
       </p>
       <ul className="mt-6 space-y-3 border-t border-white/[0.08] pt-6 text-sm text-ae-text-muted">
         {brandPoints.map((point) => <li key={point} className="flex gap-3"><CheckIcon />{point}</li>)}
@@ -67,7 +68,7 @@ export function FormNotice({ children, tone }: { children: ReactNode; tone: "err
 export function SignInPage() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
-  const redirectTo = safeAuthRedirect(searchParams.get("redirect"));
+  const redirectTo = afterSignIn(searchParams.get("redirect"));
   const { isSupabaseEnabled, signIn } = useAuth();
   const [email, setEmail] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -89,7 +90,11 @@ export function SignInPage() {
       await signIn(email.trim(), password);
       navigate(redirectTo);
     } catch (caughtError) {
-      setError(caughtError instanceof Error ? caughtError.message : "Sign in failed.");
+      setError(
+        isEmailNotConfirmed(caughtError as { code?: unknown; message?: unknown })
+          ? EMAIL_NOT_CONFIRMED
+          : caughtError instanceof Error ? caughtError.message : "Sign in failed.",
+      );
     } finally {
       setSubmitting(false);
     }
@@ -132,6 +137,11 @@ export function SignInPage() {
               value={password}
             />
           </label>
+          <p className="-mt-2 text-right text-sm">
+            <Link className="font-semibold text-ae-text-muted underline decoration-white/20 underline-offset-4 transition hover:text-ae-primary" state={{ email: email.trim() }} to="/forgot-password">
+              Forgot password?
+            </Link>
+          </p>
           <PrimaryButton className="w-full" disabled={submitting} type="submit">
             {submitting ? "Signing in…" : "Sign in"}
           </PrimaryButton>
@@ -139,7 +149,7 @@ export function SignInPage() {
       </GlassCard>
       <p className="text-center text-sm text-ae-text-muted">
         New to AgentExchange?{" "}
-        <Link className="font-semibold text-ae-text underline decoration-ae-primary/50 underline-offset-4 transition hover:text-ae-primary" to={`/sign-up?redirect=${encodeURIComponent(redirectTo)}`}>
+        <Link className="font-semibold text-ae-text underline decoration-ae-primary/50 underline-offset-4 transition hover:text-ae-primary" to={searchParams.has("redirect") ? `/sign-up?redirect=${encodeURIComponent(redirectTo)}` : "/sign-up"}>
           Create an account
         </Link>
       </p>

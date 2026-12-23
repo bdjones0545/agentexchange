@@ -58,6 +58,14 @@ describe('seller transfers',()=>{
     expect(f.rows[0]).toMatchObject({status:'transferred',provider_ref:'tr_1'});
     expect(f.rows[0].status).not.toBe('paid');
   });
+  it('does not transfer or reserve a stale amount if a refund arrives during verification', async()=>{
+    const f=setup();
+    const begin=vi.fn();
+    vi.mocked(f.stripe.retrievePaymentIntent).mockResolvedValueOnce(snapshot).mockResolvedValueOnce({...snapshot, refunded:5150});
+    await expect(transferPayout(f.client,memoryOperations(begin),f.gateway,f.stripe,payout)).rejects.toThrow('eligible');
+    expect(begin).not.toHaveBeenCalled();
+    expect(f.gateway.transfer).not.toHaveBeenCalled();
+  });
   it('waits for seller verification without starting a transfer',async()=>{
     const f=setup();f.gateway.readiness=async()=>({transfers:true,payouts:false});
     expect(await transferPayout(f.client,memoryOperations(),f.gateway,f.stripe,payout)).toEqual({state:'awaiting_verification'});

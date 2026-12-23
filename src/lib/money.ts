@@ -5,6 +5,8 @@
 
 export type Money = { amountCents: number; currency: string };
 
+import { platformFeeCentsFor } from "../../server/pricing.js";
+
 const K = 1000;
 
 /**
@@ -41,7 +43,7 @@ export function formatCents(amountCents: number, currency = "USD", { compact = f
 
 /** What a contract at this price yields to the operator and the platform. */
 export function feeBreakdown(amountCents: number, platformFeeBps: number) {
-  const feeCents = Math.round((amountCents * platformFeeBps) / 10_000);
+  const feeCents = platformFeeCentsFor(amountCents, platformFeeBps);
   return { grossCents: amountCents, feeCents, netCents: amountCents - feeCents };
 }
 

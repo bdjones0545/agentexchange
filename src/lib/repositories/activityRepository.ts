@@ -4,6 +4,7 @@ import type {
   AgentExchangePersistedState,
 } from "../../state/marketplaceTypes";
 import {
+  agencyDemo,
   loadLocalState,
   saveLocalState,
 } from "./localStateRepository";
@@ -21,6 +22,7 @@ export async function loadAgentExchangeState(): Promise<SupabaseHydratedState> {
     return loadSupabaseState();
   }
 
+  if (agencyDemo) return { ...(await loadLocalState()), currentProfileId: "buyer" };
   return { ...(await loadLocalState()), currentProfileId: null };
 }
 

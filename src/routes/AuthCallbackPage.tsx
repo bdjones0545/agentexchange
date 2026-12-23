@@ -3,6 +3,8 @@ import { Link, useNavigate } from "react-router-dom";
 import { PageHeader } from "../components/PageHeader";
 import { supabase } from "../lib/supabase";
 import { authDestinationKey, safeAuthRedirect } from "../lib/authRedirect";
+import { googleAnalytics } from "../lib/googleAnalytics";
+import { isNewGoogleSignUp, metaPixel } from "../lib/metaPixel";
 
 export function AuthCallbackPage() {
   const navigate = useNavigate();
@@ -21,6 +23,13 @@ export function AuthCallbackPage() {
         if (active) {
           sessionStorage.removeItem(authDestinationKey);
           navigate(destination, { replace: true });
+          // A Google sign-in that just made the account is a sign-up. Sent after
+          // navigating, so the address it carries is the destination, not this
+          // page's one-use code.
+          if (isNewGoogleSignUp(data.session.user, Date.now())) {
+            metaPixel.completeRegistration();
+            googleAnalytics.signUp("google");
+          }
         }
       } catch {
         if (active) {

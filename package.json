@@ -10,6 +10,7 @@
   "scripts": {
     "audit:supabase": "node scripts/audit-supabase-mvp.mjs",
     "dev": "vite",
+    "demo:agency": "vite --mode agency-demo --host 127.0.0.1 --strictPort",
     "build": "tsc -b && vite build && vite build --ssr src/entry-server.tsx --outDir dist-server && node scripts/finalize-build.mjs",
     "preview": "vite preview",
     "test:diagnostics": "node --test tests/safe-diagnostics.test.mjs",
@@ -27,7 +28,7 @@
     "tailwind"
   ],
   "author": "",
-  "license": "ISC",
+  "license": "FSL-1.1-ALv2",
   "bugs": {
     "url": "https://github.com/bdjones0545/agentexchange/issues"
   },
@@ -35,13 +36,15 @@
   "dependencies": {
     "@bdjones/webmcp-kit": "github:bdjones0545/webmcp-kit",
     "@mcp-b/global": "5.0.1",
+    "@resvg/resvg-wasm": "2.6.2",
     "@supabase/supabase-js": "^2.108.2",
-    "@vercel/og": "0.8.5",
+    "@vercel/analytics": "2.0.1",
     "react": "^19.2.7",
     "react-dom": "^19.2.7",
-    "react-router-dom": "7.18.2",
+    "react-router-dom": "7.18.7",
+    "satori": "0.33.5",
     "stripe": "22.6.2",
-    "zod": "^4.6.5"
+    "zod": "4.6.6"
   },
   "devDependencies": {
     "@mcp-b/webmcp-types": "5.0.1",
@@ -52,7 +55,11 @@
     "@vitejs/plugin-react": "^6.0.2",
     "tailwindcss": "^4.3.1",
     "typescript": "^6.0.3",
-    "vite": "^8.0.16",
-    "vitest": "4.1.11"
+    "vite": "8.1.7",
+    "vitest": "4.1.12"
+  },
+  "overrides": {
+    "@modelcontextprotocol/server": "2.3.0",
+    "fflate": "0.7.5"
   }
 }
