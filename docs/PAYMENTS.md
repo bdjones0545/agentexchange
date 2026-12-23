@@ -40,8 +40,10 @@ or 12 hours before the hold expires, never within 24 hours of delivery
 - no dispute is open, and the hold's expiry (`captureBefore`) is known.
 
 It approves each submitted deliverable with a note marked `automatic`, completes
-the contract, then captures through the same `release:<contract>` money operation
-as the buyer's own release, acting for the organization's owner. Work that was
+the contract, then captures through the same money operation as the buyer's own
+release, acting for the organization's owner. Its key is `release:<contract>`, or
+`release:<contract>:<payment>` once an earlier hold on the contract has ended, so
+an order that is paid again can be released or cancelled too. Work that was
 delivered too late for a 24-hour review is never auto-released. The contract page
 and `get_contract` (`autoRelease`) show the date. Delivered work that is within 24
 hours of losing its hold and that the platform may not release counts as

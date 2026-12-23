@@ -79,7 +79,8 @@ export async function reconcileMoney(client: SupabaseClient, deps: FundingDeps, 
       if(pi.contractId!==contract.id || pi.amount!==quote.totalCents || pi.currency!==quote.currency) throw new Error('Payment mismatch');
       if(pi.status==='canceled') {
         await deps.ledger.updatePayment(pi.id,{status:'failed'});
-        await deps.ledger.setPaymentStatus(contract.id,'unfunded');
+        // Another hold may have paid for the contract since this one ended.
+        if(!await deps.ledger.authorizedPaymentRef(contract.id)) await deps.ledger.setPaymentStatus(contract.id,'unfunded');
       } else if(pi.status==='succeeded') {
         if(pi.amountReceived!==quote.totalCents) throw new Error('Captured amount mismatch');
         await deps.ledger.updatePayment(pi.id,{status:'captured'});

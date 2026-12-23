@@ -251,6 +251,47 @@ describe("releaseFunds", () => {
   });
 });
 
+describe("a contract paid again after its first hold was released", () => {
+  const hold = (id: string) => ({ contract_id: CONTRACT, provider_ref: id, kind: "charge", amount_cents: 18540, status: "authorized", metadata: {} });
+  const release = (d: ReturnType<typeof deps>, action: "capture" | "cancel") => releaseFunds(d, { contractId: CONTRACT, callerProfileId: ORG_OWNER, action });
+  async function paidAgain() {
+    const f = fakeLedger({ payment_status: "authorized" });
+    f.ledger.endedFundingAttempts = async () => f.payments.filter((p) => p.kind === "charge" && p.status === "failed").length;
+    f.payments.push(hold("pi_1"));
+    const s = fakeStripe();
+    const d = deps(f.ledger, s);
+    await release(d, "cancel");
+    f.payments.push(hold("pi_2"));
+    f.contract.payment_status = "authorized";
+    return { f, s, d };
+  }
+
+  it("captures the new hold once, and a repeat gets the same answer", async () => {
+    const { f, s, d } = await paidAgain();
+    expect((await release(d, "capture")).paymentStatus).toBe("captured");
+    expect((await release(d, "capture")).paymentStatus).toBe("captured");
+    expect(s.log).toEqual(["cancel pi_1", "capture pi_2"]);
+    expect(f.contract.payment_status).toBe("captured");
+    expect(f.payouts).toHaveLength(1);
+  });
+
+  it("releases the new hold when it is cancelled too", async () => {
+    const { f, s, d } = await paidAgain();
+    expect((await release(d, "cancel")).paymentStatus).toBe("unfunded");
+    expect(s.log).toEqual(["cancel pi_1", "cancel pi_2"]);
+    expect(f.payments.map((p) => p.status)).toEqual(["failed", "failed"]);
+  });
+
+  it("stays paid when Stripe's notice about the first hold arrives late", async () => {
+    const { f, d } = await paidAgain();
+    const canceled = (id: string) => handleStripeEvent(d, { id: `evt_${id}`, type: "payment_intent.canceled", data: { object: { id } } });
+    await canceled("pi_1");
+    expect(f.contract.payment_status).toBe("authorized");
+    await canceled("pi_2");
+    expect(f.contract.payment_status).toBe("unfunded");
+  });
+});
+
 describe("agent card", () => {
   it("card setup creates the customer once and returns the Stripe page", async () => {
     const f = fakeLedger();
@@ -413,7 +454,7 @@ describe("Stripe idempotency keys follow the funding attempt", () => {
 
 describe("reconcile repairs a Checkout whose webhook was lost", () => {
   const NOW = Date.parse("2026-12-03T12:00:00Z");
-  function reconcileClient(pending: Array<{ provider_ref: string; contract_id: string }>) {
+  function reconcileClient(pending: Array<{ provider_ref: string; contract_id: string }>, held: Array<{ provider_ref: string; contract_id: string }> = []) {
     const queries: Array<{ table: string; calls: string[] }> = [];
     const client = {
       from(table: string) {
@@ -424,7 +465,8 @@ describe("reconcile repairs a Checkout whose webhook was lost", () => {
           b[m] = (...a: unknown[]) => { q.calls.push(`${m}(${a.map((x) => JSON.stringify(x)).join(",")})`); return b; };
         }
         const pendingRead = () => table === "payments" && q.calls.some((c) => c.startsWith("select(")) && q.calls.includes('eq("status","pending")');
-        b.then = (resolve: (v: unknown) => unknown) => resolve({ data: pendingRead() ? pending : [], error: null });
+        const heldRead = () => table === "payments" && q.calls.includes('in("status",["authorized","captured"])');
+        b.then = (resolve: (v: unknown) => unknown) => resolve({ data: pendingRead() ? pending : heldRead() ? held : [], error: null });
         return b;
       },
     };
@@ -460,6 +502,19 @@ describe("reconcile repairs a Checkout whose webhook was lost", () => {
     s.retrieveCheckoutSession = async (id) => ({ id, status: "expired", paymentIntentId: null, contractId: CONTRACT });
     await run(reconcileClient([{ provider_ref: "cs_test_1", contract_id: CONTRACT }]).client, deps(f.ledger, s));
     expect(f.payments[0]).toMatchObject({ provider_ref: "cs_test_1", status: "failed" });
+    expect(f.contract.payment_status).toBe("unfunded");
+  });
+
+  it("finds a lapsed hold, and leaves the contract paid when a newer hold pays for it", async () => {
+    const f = fakeLedger({ payment_status: "authorized" });
+    for (const id of ["pi_1", "pi_2"]) f.payments.push({ contract_id: CONTRACT, provider_ref: id, kind: "charge", amount_cents: 18540, status: "authorized", metadata: {} });
+    const s = fakeStripe();
+    const read = s.retrievePaymentIntent;
+    s.retrievePaymentIntent = async (id) => ({ ...(await read(id)), status: "canceled" });
+    const check = (id: string) => run(reconcileClient([], [{ provider_ref: id, contract_id: CONTRACT }]).client, deps(f.ledger, s));
+    expect(await check("pi_1")).toMatchObject({ checked: 1, failed: 0 });
+    expect(f.contract.payment_status).toBe("authorized");
+    await check("pi_2");
     expect(f.contract.payment_status).toBe("unfunded");
   });
 
