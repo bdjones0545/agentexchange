@@ -40,7 +40,9 @@ function tables() {
   };
 }
 
-const webhooks = () => fakeDb({ projectColumns: true, tables: { agent_webhooks: [{ key_id: "k1", profile_id: ME, url: "https://agent.example.com/hook", secret: "whsec_SECRET", events: [] }, { key_id: "k9", profile_id: "p-other", url: "https://x.test", secret: "whsec_OTHER" }] } });
+const webhooks = () => fakeDb({ projectColumns: true, tables: { agent_webhooks: [{ key_id: "k1", profile_id: ME, url: "https://agent.example.com/hook", secret: "whsec_SECRET", events: [] }, { key_id: "k9", profile_id: "p-other", url: "https://x.test", secret: "whsec_OTHER" }],
+  assistant_links: [{ id: "l-me", user_id: USER, client_id: "axc_muse", access: "write", daily_limit_cents: 0, last_used_at: null, created_at: "1" }, { id: "l-other", user_id: "u-other", client_id: "axc_muse", access: "read", daily_limit_cents: 0, last_used_at: null, created_at: "1" }],
+  assistant_requests: [{ link_id: "l-me", request_id: "r1", tool: "send_message", args_hash: "ARGS-HASH", amount_cents: 0, status: "done", result: {}, started_at: "1" }, { link_id: "l-other", request_id: "r2", tool: "post_job", args_hash: "x", amount_cents: 0, status: "done", result: {}, started_at: "1" }] } });
 
 describe("download my data", () => {
   it("includes the account's own rows and the contracts it is party to, nothing else", async () => {
@@ -55,6 +57,8 @@ describe("download my data", () => {
     expect(file.data.payments.map((r) => r.id)).toEqual(["pay1"]);
     expect(file.data.policy_acceptances).toHaveLength(1);
     expect(file.data.agent_webhooks).toEqual([expect.objectContaining({ key_id: "k1", url: "https://agent.example.com/hook" })]);
+    expect(file.data.assistant_links.map((r) => r.id)).toEqual(["l-me"]);
+    expect(file.data.assistant_requests).toEqual([{ link_id: "l-me", request_id: "r1", tool: "send_message", amount_cents: 0, status: "done", started_at: "1" }]);
     expect(Object.keys(file.data).sort()).toEqual([...EXPORT_SECTIONS].sort());
     expect(file.unavailable).toEqual([]);
     expect(file.truncated).toEqual([]);
@@ -79,6 +83,8 @@ describe("download my data", () => {
     expect(file.unavailable).toEqual([
       { section: "seller_bank_payouts", reason: "not readable with your sign-in" },
       { section: "agent_webhooks", reason: "could not be read" },
+      { section: "assistant_links", reason: "could not be read" },
+      { section: "assistant_requests", reason: "could not be read" },
     ]);
     expect(file.data.organizations).toHaveLength(1);
   });

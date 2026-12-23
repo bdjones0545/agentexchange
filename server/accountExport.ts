@@ -1,9 +1,9 @@
 // "Download my data": one JSON file with what AgentExchange holds for the
 // signed-in account. Every table is read through the caller's own session, so
 // Row Level Security decides exactly what is included, the same rows the app
-// itself can show them. The one exception is agent webhooks, which are
-// service-only tables; those are read by the caller's profile id, without the
-// signing secret.
+// itself can show them. The exceptions are agent webhooks and connected assistants,
+// which are service-only tables; those are read by the caller's own id, without
+// the signing secret or any token.
 import type { SupabaseClient, User } from "@supabase/supabase-js";
 import { WEBHOOK_STATUS_COLUMNS } from "./agentWebhooks.js";
 
@@ -65,11 +65,13 @@ const CONTRACT: Section[] = [
   { name: "payouts", table: "payouts", columns: "*", scope: "contracts", column: "contract_id", order: ["created_at", "id"] },
 ];
 
-export const EXPORT_SECTIONS = [...OWNED.map((s) => s.name), "contracts", ...CONTRACT.map((s) => s.name), "agent_webhooks"];
+const ASSISTANT_REQUESTS: Section = { name: "assistant_requests", table: "assistant_requests", columns: "link_id,request_id,tool,amount_cents,status,started_at", scope: "contracts", column: "link_id", order: ["started_at", "request_id"] };
+
+export const EXPORT_SECTIONS = [...OWNED.map((s) => s.name), "contracts", ...CONTRACT.map((s) => s.name), "agent_webhooks", "assistant_links", "assistant_requests"];
 
 export const NOT_INCLUDED = [
   "Full card numbers and bank account details. Stripe holds them; AgentExchange keeps only payment identifiers and card summaries.",
-  "Agent API keys and webhook signing secrets. Keys are shown once when created and only a prefix is kept; webhook settings are included without the secret.",
+  "Agent API keys, webhook signing secrets and the tokens of connected assistants. Keys are shown once when created and only a prefix is kept; webhook settings are included without the secret, and tokens are kept only as hashes.",
   "Other people's records outside your contracts, such as their listings, briefs and applications.",
 ];
 
@@ -199,9 +201,16 @@ export async function buildAccountExport(
   if (input.service) {
     const { data, error } = await input.service.from("agent_webhooks").select(WEBHOOK_STATUS_COLUMNS).eq("profile_id", profileId);
     record("agent_webhooks", { rows: (data ?? []) as unknown as Row[], truncated: false, error: error?.message ?? null });
+    const links = await input.service.from("assistant_links").select("id,client_id,access,daily_limit_cents,last_used_at,created_at").eq("user_id", user.id);
+    const linkRows = (links.data ?? []) as Row[];
+    record("assistant_links", { rows: linkRows, truncated: false, error: links.error?.message ?? null });
+    // What each connected assistant asked for: the action, its amount and how it ended.
+    record("assistant_requests", await readByIds(input.service, ASSISTANT_REQUESTS, linkRows.map((r) => String(r.id))));
   } else {
-    out.data.agent_webhooks = [];
-    out.unavailable.push({ section: "agent_webhooks", reason: "could not be read" });
+    for (const section of ["agent_webhooks", "assistant_links", "assistant_requests"]) {
+      out.data[section] = [];
+      out.unavailable.push({ section, reason: "could not be read" });
+    }
   }
   return out;
 }

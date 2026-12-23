@@ -155,7 +155,7 @@ test('forward migration applied twice supplies the same grants and service-only 
   await fresh.exec(workspace); await fresh.exec(workspace);
   const migrations=new URL('../supabase/migrations/',import.meta.url);
   const readMigration=suffix=>readFileSync(new URL(readdirSync(migrations).find(file=>file.endsWith('_'+suffix+'.sql')),migrations),'utf8');
-  for (const suffix of ['private_requests','historical_purchase_privacy','private_quotes','buyer_acquisition','buyer_retention','buyer_retention'])
+  for (const suffix of ['private_requests','historical_purchase_privacy','private_quotes','buyer_acquisition','buyer_retention','buyer_retention','assistant_connections','assistant_connections'])
     await fresh.exec(readMigration(suffix));
   await as('postgres');
   const aclQuery = `select t.tablename,r.role,p.privilege,has_table_privilege(r.role,quote_ident(t.schemaname)||'.'||quote_ident(t.tablename),p.privilege) as allowed

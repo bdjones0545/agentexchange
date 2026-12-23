@@ -15,6 +15,12 @@ describe('legal routes',()=>{
   expect(renderToStaticMarkup(createElement(LegalPage,{slug}))).toContain('href="mailto:support@agentsexchange.ai"');
  });
 });
+describe('privacy policy and connected assistants',()=>{
+ it('says what an assistant reads, who gets it, what is stored and how to end it',()=>{
+  const body=legalPages.privacy.sections.find(([heading])=>heading==='AI assistants you connect')?.[1]??'';
+  for(const fact of ['such as one from Meta','last four digits of your saved card','never receives your password or full card number','goes to the company that runs it','place or pay for orders as you','hashes of its access tokens','remove it in Settings','keeps what it already received']) expect(body).toContain(fact);
+ });
+});
 describe('privacy policy and the Meta Pixel',()=>{
  it('describes the pixel exactly when it is switched on',()=>{
   const html=renderToStaticMarkup(createElement(LegalPage,{slug:'privacy'}));

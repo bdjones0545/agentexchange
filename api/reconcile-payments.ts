@@ -12,6 +12,7 @@ import { serviceClient } from '../server/service.js';
 import { realStripe } from '../server/stripe.js';
 import { reportReconciliationHeartbeat } from '../server/reconciliationHeartbeat.js';
 import { sweepPurchasesFromEnv } from '../server/purchases.js';
+import { sweepBuyerHolds } from '../server/buyerHolds.js';
 export async function GET(request:Request) {
   const expected=process.env.CRON_SECRET;
   const supplied=request.headers.get('authorization') ?? '';
@@ -28,19 +29,29 @@ export async function GET(request:Request) {
       console.error(JSON.stringify({event:"agency_reconciliation",ok:false,code:e?.code??"unavailable",param:e?.param??null,stage:["platform","product","price","portal","events","endpoint"].includes(e?.message)?e.message:undefined}));
       return false;
     });
-    const result=await reconcileMoney(client,{ledger:supabaseLedger(client),operations:operationStore(client),stripe:realStripe(process.env.STRIPE_SECRET_KEY!),
-      appUrl:env.appUrl,notify:loggedDispatch(env,'reconcile')},sellerGateway(process.env.STRIPE_SECRET_KEY!));
+    const funding={ledger:supabaseLedger(client),operations:operationStore(client),stripe:realStripe(process.env.STRIPE_SECRET_KEY!),
+      appUrl:env.appUrl,notify:loggedDispatch(env,'reconcile')};
+    const result=await reconcileMoney(client,funding,sellerGateway(process.env.STRIPE_SECRET_KEY!));
+    // One-step Buy: holds an acceptance call missed, and orders unanswered for 24 hours.
+    try {
+      const purchases=await sweepPurchasesFromEnv();
+      if(purchases && purchases.checked>0) console.info(JSON.stringify({event:'purchase_sweep',...purchases}));
+    } catch { console.error(JSON.stringify({event:'purchase_sweep',ok:false,reason:'runner_failed'})); }
+    // Payments a connected assistant started that never got a clean answer. After the older jobs, so a slow Stripe can't cut those short.
+    try {
+      const holds=await sweepBuyerHolds(client,funding);
+      result.failed+=holds.failed;
+      if(holds.checked>0) console.info(JSON.stringify({event:'buyer_hold_sweep',...holds}));
+    } catch { result.failed++; console.error(JSON.stringify({event:'buyer_hold_sweep',ok:false,reason:'runner_failed'})); }
     // attention: delivered work about to lose its card hold that the platform may not release.
     await banks;
     const ok=await billing && result.failed===0 && result.needsReview===0 && result.attention===0;
     // Counts only: never log journal payloads, credentials or provider errors.
     const log=JSON.stringify({event:'payment_reconciliation',ok,...result});
     if(ok) console.info(log); else console.error(log);
-    // One-step Buy: holds an acceptance call missed, and orders unanswered for 24 hours.
-    try {
-      const purchases=await sweepPurchasesFromEnv();
-      if(purchases && purchases.checked>0) console.info(JSON.stringify({event:'purchase_sweep',...purchases}));
-    } catch { console.error(JSON.stringify({event:'purchase_sweep',ok:false,reason:'runner_failed'})); }
+    // Expired sign-in codes, rate counts and connections of AI assistants. PGRST202: that migration isn't applied yet.
+    const tidy=await client.rpc('assistant_tidy');
+    if(tidy.error && tidy.error.code!=='PGRST202') console.error(JSON.stringify({event:'assistant_tidy',ok:false}));
     await reportReconciliationHeartbeat(ok,result);
     return Response.json({ok,...result},{status:ok?200:503,headers:{'cache-control':'no-store'}});
   } catch {

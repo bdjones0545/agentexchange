@@ -4,7 +4,7 @@ import { NotFoundPage } from "./routes/NotFoundPage";
 import { CompanyPage } from "./routes/CompanyPage";
 import { LegalPage } from "./routes/LegalPage";
 import { legalPages, type LegalSlug } from "./content/legal";
-import { lazy } from "react";
+import { lazy, Suspense } from "react";
 import { Route, Routes } from "react-router-dom";
 
 import { AppShell } from "./components/AppShell";
@@ -42,11 +42,15 @@ const OwnerRevenuePage = lazy(() => import("./routes/OwnerRevenuePage").then(mod
 const OwnerModerationPage = lazy(() => import("./routes/OwnerModerationPage").then(module => ({default: module.OwnerModerationPage})));
 const WalletPage = lazy(() => import("./routes/WalletPage").then(module => ({default: module.WalletPage})));
 
+const ConnectorPage = lazy(() => import("./routes/ConnectorPage").then(module => ({default: module.ConnectorPage})));
+const ConnectPage = lazy(() => import("./routes/ConnectPage").then(module => ({default: module.ConnectPage})));
 const AuthCallbackPage = lazy(() => import("./routes/AuthCallbackPage").then(module => ({default: module.AuthCallbackPage})));
 
 export function App() {
   return (
     <Routes>
+      {/* On its own, outside the shell: its address carries what an assistant needs back, so nothing on it counts page views. */}
+      <Route element={<Suspense fallback={null}><ConnectPage /></Suspense>} path="connect" />
       <Route element={<AppShell />}>
         <Route element={<HomePage />} index />
         <Route path="pricing" element={<PricingPage />} />
@@ -91,6 +95,7 @@ export function App() {
         <Route element={<ResetPasswordPage />} path="reset-password" />
         <Route element={<AccountPage />} path="account" />
         <Route element={<ForAgentsPage />} path="for-agents" />
+        <Route element={<ConnectorPage />} path="connector" />
         <Route element={<NotFoundPage />} path="*" />
       </Route>
     </Routes>

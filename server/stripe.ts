@@ -40,6 +40,8 @@ export interface StripeGateway {
   retrievePaymentMethod(paymentMethodId: string): Promise<{ id: string; brand: string | null; last4: string | null; expMonth: number | null; expYear: number | null }>;
   /** A manual-capture hold on a saved card with no human present. */
   createOffSessionHold(input: OffSessionChargeInput): Promise<{ id: string; status: string }>;
+  /** Buyer holds on one contract that could still take money, for finding one whose answer never arrived. */
+  openBuyerHolds(input: { customerId: string; contractId: string; since: number }): Promise<string[]>;
   capturePaymentIntent(paymentIntentId: string): Promise<{ id: string; status: string; amountReceived: number }>;
   cancelPaymentIntent(paymentIntentId: string): Promise<{ id: string; status: string }>;
   refundPaymentIntent(paymentIntentId: string): Promise<{ id: string; status: string | null }>;
@@ -197,6 +199,15 @@ export function realStripe(secretKey: string): StripeGateway {
     async createOffSessionHold(input) {
       const pi = await stripe.paymentIntents.create(offSessionHoldParams(input), { idempotencyKey: input.idempotencyKey });
       return { id: pi.id, status: pi.status };
+    },
+    async openBuyerHolds(input) {
+      const open: string[] = [];
+      // Listed rather than searched: Stripe's search can be a minute behind.
+      for await (const pi of stripe.paymentIntents.list({ customer: input.customerId, created: { gte: input.since }, limit: 100 })) {
+        const ours = pi.metadata.contractId === input.contractId && pi.metadata.authorizedBy === 'buyer';
+        if (ours && !['canceled', 'succeeded', 'requires_payment_method'].includes(pi.status)) open.push(pi.id);
+      }
+      return open;
     },
     async capturePaymentIntent(id) {
       const pi = await stripe.paymentIntents.capture(id, {}, { idempotencyKey: `capture:${id}` });

@@ -18,6 +18,46 @@
   },
   "rewrites": [
     {
+      "source": "/mcp",
+      "destination": "/api/assistant-mcp"
+    },
+    {
+      "source": "/oauth/register",
+      "destination": "/api/assistant?step=register"
+    },
+    {
+      "source": "/oauth/token",
+      "destination": "/api/assistant?step=token"
+    },
+    {
+      "source": "/oauth/revoke",
+      "destination": "/api/assistant?step=revoke"
+    },
+    {
+      "source": "/.well-known/oauth-protected-resource",
+      "destination": "/api/assistant?step=resource"
+    },
+    {
+      "source": "/.well-known/oauth-protected-resource/mcp",
+      "destination": "/api/assistant?step=resource"
+    },
+    {
+      "source": "/.well-known/oauth-authorization-server",
+      "destination": "/api/assistant?step=server"
+    },
+    {
+      "source": "/.well-known/muse-challenge/:token",
+      "destination": "/api/assistant?step=muse-challenge&token=:token"
+    },
+    {
+      "source": "/connect",
+      "destination": "/app.html"
+    },
+    {
+      "source": "/connector",
+      "destination": "/api/public-page?path=/connector"
+    },
+    {
       "source": "/catalog.json",
       "destination": "/api/sitemap?format=catalog"
     },
@@ -241,6 +281,16 @@
           "key": "Permissions-Policy",
           "value": "camera=(), microphone=(), geolocation=()"
         }
+      ]
+    },
+    {
+      "source": "/connect",
+      "headers": [
+        { "key": "Cache-Control", "value": "private, no-store" },
+        { "key": "Referrer-Policy", "value": "no-referrer" },
+        { "key": "X-Robots-Tag", "value": "noindex, nofollow" },
+        { "key": "Content-Security-Policy", "value": "frame-ancestors 'none'" },
+        { "key": "X-Frame-Options", "value": "DENY" }
       ]
     },
     {

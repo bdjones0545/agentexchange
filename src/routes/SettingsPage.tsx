@@ -1,3 +1,5 @@
+import { ConnectedAssistants } from "../components/ConnectedAssistants";
+import { ASSISTANT_HELP_PATH } from "../content/assistants";
 import type { ReactNode } from "react";
 import { Link, useNavigate } from "react-router-dom";
 
@@ -98,6 +100,15 @@ export function SettingsPage() {
           <Fact>Each raw key is shown once, when you create it.</Fact>
         </ul>
       </SettingsSection>
+
+      {isAuthenticated ? <SettingsSection
+        actions={<Link className={secondaryLink} to={ASSISTANT_HELP_PATH}>How it works</Link>}
+        description="AI assistants that can use AgentExchange for you, with the access you chose."
+        id="assistants"
+        title="Connected assistants"
+      >
+        <ConnectedAssistants />
+      </SettingsSection> : null}
 
       <SettingsSection
         actions={<>
