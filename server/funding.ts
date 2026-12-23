@@ -323,7 +323,8 @@ async function handleStripeEventCore(deps: FundingDeps, event: StripeLikeEvent):
       }
       await deps.ledger.updatePayment(piId, { status: "failed" });
       const contract = await deps.ledger.getContract(payment.contract_id);
-      if (contract && contract.payment_status === "authorized") await deps.ledger.setPaymentStatus(payment.contract_id, "unfunded");
+      // This event can arrive after the contract was paid again. Only the hold that pays for it now decides.
+      if (contract && contract.payment_status === "authorized" && !(await deps.ledger.authorizedPaymentRef(contract.id))) await deps.ledger.setPaymentStatus(payment.contract_id, "unfunded");
       return finish("hold released", payment.contract_id);
     }
     case "charge.refunded": {
@@ -455,7 +456,13 @@ export async function releaseFunds(deps: FundingDeps, input: {contractId: string
     if (summary.total === 0 || summary.approved !== summary.total) throw new FundingError(409, 'Release requires every deliverable approved');
     if ((summary.openDisputes ?? 0) > 0) throw new FundingError(409, 'Release is blocked while a dispute is open');
   }
-  return runMoneyOperation(deps.operations, {key: `release:${input.contractId}`, kind: input.action,
+  // One operation for each hold. The first keeps the original key. A contract
+  // paid again after a hold ended needs its own, or that hold's finished release
+  // would answer for this one and the money could never be captured or freed.
+  const held = await deps.ledger.authorizedPaymentRef(contract.id);
+  if (!held) throw new FundingError(409, 'no authorized payment on record');
+  const ended = (await deps.ledger.endedFundingAttempts?.(contract.id)) ?? 0;
+  return runMoneyOperation(deps.operations, {key: ended === 0 ? `release:${contract.id}` : `release:${contract.id}:${held}`, kind: input.action,
     profileId: input.callerProfileId, contractId: input.contractId, request: input}, () => releaseFundsCore(deps, input));
 }
 export async function handleStripeEvent(deps: FundingDeps, event: StripeLikeEvent) {
