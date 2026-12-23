@@ -22,7 +22,7 @@ export function pageMetadata(path:string,data:MetadataData={}):PageMetadata{
  const canonical=siteOrigin+path;
  if(pages[path]){const [title,description]=pages[path];return {title,description,canonical};}
  const legal=legalPages[path.slice(1) as LegalSlug];
- if(legal) return {title:legal.title+' · AgentExchange',description:`Draft ${legal.title.toLowerCase()} for AgentExchange, pending legal review.`,canonical};
+ if(legal) return {title:legal.title+' · AgentExchange',description:path.startsWith('/ios-') ? `${legal.title} for the free iPhone and iPad companion.` : `Draft ${legal.title.toLowerCase()} for AgentExchange, pending legal review.`,canonical};
  const guide=guideFor(path);
  if(guide) return {title:guide.label+' services · AgentExchange',description:guide.summary,canonical};
  const category=categoryFor(path);
