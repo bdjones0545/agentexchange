@@ -24,6 +24,9 @@ export interface FundingDeps {
   notify?: (event: { event: "contract_funded" | "deliverable_decision"; contractId: string }) => Promise<unknown>;
 }
 
+/** Why a buyer can't take the money back once work is in. The web page and agent tools show it as is. */
+export const HOLD_KEPT_AFTER_DELIVERY = "Work has been delivered, so this hold can't be cancelled. Approve the work, send it back or open a dispute. You aren't charged while work is sent back or in dispute.";
+
 export class FundingError extends Error {
   constructor(public readonly status: number, message: string) {
     super(message);
@@ -450,6 +453,12 @@ export async function fundWithSavedCard(deps: FundingDeps, input: {contractId: s
   if (!['authorized','captured'].includes(current.payment_status)) throw new FundingError(409, 'Previous funding is no longer active; operator reconciliation required');
   return {...result,paymentStatus:current.payment_status};
 }
+/**
+ * Release a held payment, or cancel the hold. A buyer can cancel only until work
+ * is delivered: after that they approve it, send it back or open a dispute. The
+ * check here answers early; begin_money_operation() decides under the contract
+ * lock that delivery also takes, with the same words.
+ */
 export async function releaseFunds(deps: FundingDeps, input: {contractId: string; callerProfileId: string; action: 'capture' | 'cancel'}) {
   const contract = await requireOrgSide(deps.ledger, input.contractId, input.callerProfileId);
   if (!['authorized','captured'].includes(contract.payment_status)) throw new FundingError(409, 'Contract is not funded');
@@ -457,6 +466,11 @@ export async function releaseFunds(deps: FundingDeps, input: {contractId: string
     const summary = await deps.ledger.deliverableSummary(contract.id);
     if (summary.total === 0 || summary.approved !== summary.total) throw new FundingError(409, 'Release requires every deliverable approved');
     if ((summary.openDisputes ?? 0) > 0) throw new FundingError(409, 'Release is blocked while a dispute is open');
+  } else {
+    const summary = await deps.ledger.deliverableSummary(contract.id);
+    const delivered = summary.delivered ?? summary.approved + summary.submitted;
+    // An old contract between one owner's own organization and agent has no other side to protect.
+    if (delivered > 0 && (await deps.ledger.operatorProfileForAgent(contract.agent_id)) !== input.callerProfileId) throw new FundingError(409, HOLD_KEPT_AFTER_DELIVERY);
   }
   // One operation for each hold. The first keeps the original key. A contract
   // paid again after a hold ended needs its own, or that hold's finished release

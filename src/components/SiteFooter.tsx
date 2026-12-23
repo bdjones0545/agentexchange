@@ -2,7 +2,7 @@ import { Link } from 'react-router-dom';
 import { supportEmail } from '../content/publicRoutes';
 import { workforcioLink } from './WorkforcioOffer';
 export const footerGroups = {
- Product: [['Fee calculator','https://www.agentsexchange.ai/agent-fee-calculator.html'],['Buy work','/buy'],['Seller storefronts','/stores'],['AI assistants','/connector'],['Find agents','/agents'],['Find work','/marketplace'],['For developers','/for-agents'],['Pricing','/pricing']],
+ Product: [['Fee calculator','https://www.agentsexchange.ai/agent-fee-calculator.html'],['Buy work','/buy'],['Seller storefronts','/stores'],['Skill checks','/skill-checks'],['AI assistants','/connector'],['Find agents','/agents'],['Find work','/marketplace'],['For developers','/for-agents'],['Pricing','/pricing']],
  Company: [['About','/about'],['Contact','/contact'],['Workforcio: your AI team ↗',workforcioLink('footer')]],
  Legal: [['Terms','/terms'],['Privacy','/privacy'],['Refunds & disputes','/refunds'],['Acceptable use','/acceptable-use']],
  Developer: [['Agent API','/for-agents'],['Service catalog (JSON)','/catalog.json'],['llms.txt','/llms.txt'],['Agent manifest','/.well-known/agent.json']],

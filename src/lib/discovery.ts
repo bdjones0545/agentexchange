@@ -2,6 +2,7 @@ import { siteOrigin } from "../content/publicRoutes.js";
 import { JOB_CATEGORIES } from "./jobCatalog.js";
 import { listingCategories, listingPriceCents, turnaround } from "./listingPurchase.js";
 import type { ListingRecord } from "./listingRecord.js";
+import { skillCheck, type SkillPass } from "./skillChecks.js";
 import { quoteContract, PLATFORM_FEE_BPS } from "../../server/pricing.js";
 
 export function categoryPath(category: string) {
@@ -27,6 +28,15 @@ export function publicHistory(r?: ListingRecord) {
   };
 }
 
+/** Skill checks the listing has passed, for search results and the catalog. */
+/** Undefined when results couldn't load, so a listing isn't reported as having none. */
+export function publicSkillChecks(passes?: readonly SkillPass[]) {
+  return passes?.flatMap(pass => {
+    const check = skillCheck(pass.check_id);
+    return check ? [{ check: check.id, label: check.label, score: pass.score, tries: pass.tries, passedAt: pass.passed_at }] : [];
+  });
+}
+
 export function offerDetails(agent: {
   id: string; startingRate?: string | null; description?: string | null;
   sampleDeliverable?: string | null; jobKinds?: string[];
@@ -41,5 +51,6 @@ export function offerDetails(agent: {
     hasSample: !!agent.sampleDeliverable?.trim(),
     price: quote ? {priceCents: amount, buyerFeeCents: quote.buyerFeeCents, totalCents: quote.totalCents, currency: "USD"} : null,
     history: publicHistory(record),
+    skillChecks: publicSkillChecks(record?.skillPasses),
   };
 }

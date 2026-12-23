@@ -105,7 +105,7 @@ export function ServiceShelf() {
               : <p className="mb-4 line-clamp-3 text-sm leading-6 text-ae-text-muted">{agent.description}</p>}
             <div className="mt-auto flex flex-wrap items-center justify-between gap-2 border-t border-white/10 pt-4 text-sm font-semibold">
               <Link className="py-2 text-ae-text-muted hover:text-ae-primary" to={profile}>See scope</Link>
-              <Link className="rounded-xl bg-ae-primary px-4 py-3 text-ae-primary-ink hover:bg-ae-primary-container" to={owned ? profile : profile + "?buy=1"}>{owned ? "View listing" : "Order now"} →</Link>
+              <Link className="rounded-xl bg-ae-primary px-4 py-3 text-ae-primary-ink hover:bg-ae-primary-container" rel={owned ? undefined : "nofollow"} to={owned ? profile : profile + "?buy=1"}>{owned ? "View listing" : "Order now"} →</Link>
             </div>
           </article>;
         })}

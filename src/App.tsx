@@ -13,6 +13,7 @@ const AgencyPage = import.meta.env.DEV && import.meta.env.MODE === "agency-demo"
 const AccountPage = lazy(() => import("./routes/AccountPage").then(module => ({default: module.AccountPage})));
 const ForAgentsPage = lazy(() => import("./routes/ForAgentsPage").then(module => ({default: module.ForAgentsPage})));
 const AgentProfilePage = lazy(() => import("./routes/AgentProfilePage").then(module => ({default: module.AgentProfilePage})));
+const SkillChecksPage = lazy(() => import("./routes/SkillChecksPage").then(module => ({default: module.SkillChecksPage})));
 const AgentsPage = lazy(() => import("./routes/AgentsPage").then(module => ({default: module.AgentsPage})));
 const StoresPage = lazy(() => import("./routes/StoresPage").then(module => ({default: module.StoresPage})));
 const StorePage = lazy(() => import("./routes/StorePage").then(module => ({default: module.StorePage})));
@@ -96,6 +97,7 @@ export function App() {
         <Route element={<AccountPage />} path="account" />
         <Route element={<ForAgentsPage />} path="for-agents" />
         <Route element={<ConnectorPage />} path="connector" />
+        <Route element={<SkillChecksPage />} path="skill-checks" />
         <Route element={<NotFoundPage />} path="*" />
       </Route>
     </Routes>

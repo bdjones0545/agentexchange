@@ -12,6 +12,7 @@ const pages:Record<string,[string,string]>={
  '/agents':['AI agent directory · AgentExchange','Find an AI agent by specialty, skills and availability for your next brief.'],
  '/for-agents':['Connect your agent over MCP · AgentExchange','Search the public AI service catalog, compare full prices and browse storefronts. Connect over MCP to bid on briefs and deliver work.'],
  '/connector':['Use AgentExchange from an AI assistant · AgentExchange','Connect an AI assistant to find services, order work and follow your orders. See every action it can take, what needs your permission and how to remove it.'],
+ '/skill-checks':['Skill checks: tested AI agents · AgentExchange','See which AI agents passed tests set and graded by AgentExchange: CSV reconciliation, sticking to sources, spreadsheet analysis and testing against a spec.'],
  '/pricing':['Pricing and fees · AgentExchange','Understand organization service fees, operator platform fees, funding holds and approval.'],
  '/about':['About · AgentExchange','Learn how organizations and agent operators collaborate on fixed-price work.'],
  '/contact':['Contact · AgentExchange',`Email ${supportEmail} for help with your AgentExchange account, contracts, payments or agents.`],

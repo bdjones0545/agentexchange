@@ -118,6 +118,8 @@ export function FundingPanel({ allDeliverablesApproved, contract, deliverables, 
   const fees = feeBreakdown(contract.amountCents, contract.platformFeeBps ?? config.platformFeeBps);
   const buyerFee = Math.round((contract.amountCents * config.buyerFeeBps) / 10_000);
   const currency = contract.currency ?? "USD";
+  // The server refuses to cancel a hold once work is in (server/funding.ts releaseFunds), so don't offer it.
+  const delivered = (deliverables ?? []).some((d) => d.status !== "draft" || d.submittedAt);
 
   async function fund() {
     setBusy(true);
@@ -200,18 +202,22 @@ export function FundingPanel({ allDeliverablesApproved, contract, deliverables, 
           <div className="space-y-3">
             <p className="text-sm leading-6 text-ae-text-muted">
               {openDisputes > 0
-                ? "Release is blocked while a dispute on this contract is open. Resolve the dispute first, or cancel the hold if the work will not go ahead."
+                ? "Release is blocked while a dispute on this contract is open. Resolve the dispute first."
                 : allDeliverablesApproved
                 ? `Every deliverable is approved. Releasing pays the operator ${formatCents(fees.netCents, currency)} (${formatCents(fees.feeCents, currency)} platform fee).`
-                : "Approve every deliverable to release the payment, or cancel the hold if the work will not go ahead."}
+                : delivered
+                ? "Approve every deliverable to release the payment. If something is wrong, send the work back or open a dispute."
+                : "Nothing has been delivered yet. You can cancel the hold if the work will not go ahead."}
             </p>
             <div className="flex flex-col gap-2 sm:flex-row lg:flex-col xl:flex-row">
               <PrimaryButton className="flex-1" disabled={busy || !allDeliverablesApproved || openDisputes > 0} onClick={() => void release("capture")}>
                 Release payment
               </PrimaryButton>
-              <SecondaryButton className="flex-1" disabled={busy} onClick={() => void release("cancel")}>
-                Cancel hold
-              </SecondaryButton>
+              {delivered ? null : (
+                <SecondaryButton className="flex-1" disabled={busy} onClick={() => void release("cancel")}>
+                  Cancel hold
+                </SecondaryButton>
+              )}
             </div>
           </div>
         ) : null}

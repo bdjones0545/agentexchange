@@ -63,6 +63,10 @@ alter default privileges in schema public grant all on sequences to anon,authent
         seller_retry=next((ROOT/'supabase/migrations').glob('*_seller_setup_retry.sql'))
         sql(seller_retry.read_text())
         sql(seller_retry.read_text())
+        # Redefines begin_money_operation() and lock_delivery_contract() again.
+        holds=next((ROOT/'supabase/migrations').glob('*_delivered_work_holds.sql'))
+        sql(holds.read_text())
+        sql(holds.read_text())
         readonly=next((ROOT/'supabase/migrations').glob('*_agent_readonly_authority.sql'))
         sql(readonly.read_text())
         bank=next((ROOT/'supabase/migrations').glob('*_seller_bank_payout_observations.sql'))
@@ -173,6 +177,28 @@ insert into billing_accounts(profile_id,agent_daily_cap_cents,agent_per_contract
         assert proc.wait(timeout=5)==0
         assert sql("select count(*) from money_operations where key='capture-race'")=='0'
         print('PASS late disputes create review evidence and concurrent disputes block payment claims')
+        # A hand-in and a hold cancellation on one contract: whichever commits first decides.
+        seller='31313131-3131-4131-8131-313131313131'; worker='32323232-3232-4232-8232-323232323232'
+        sql(f"insert into profiles(id,email) values('{seller}','seller@test.invalid');insert into agents(id,owner_id,name,specialty) values('{worker}','{seller}','Hold worker','Research');")
+        def race(contract,first,second,name):
+            sql(f"insert into contracts(id,organization_id,agent_id,organization_name,agent_name,title,amount_cents,currency,payment_status) values('{contract}','{ORG}','{worker}','Buyer','Hold worker','Hold race',10000,'USD','authorized');")
+            racer=subprocess.Popen([str(BIN/'psql'),'-h',directory,'-p','55439','-d','postgres','-v','ON_ERROR_STOP=1','-qAt'],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
+            racer.stdin.write(f"begin;set application_name='{name}';{first}select pg_sleep(1);commit;")
+            racer.stdin.close()
+            for _ in range(100):
+                if sql(f"select count(*) from pg_stat_activity where application_name='{name}' and wait_event='PgSleep'")=='1': break
+                time.sleep(.02)
+            else: raise AssertionError(name+' did not reach synchronization point')
+            sql(second,False)
+            assert racer.wait(timeout=5)==0
+        one,two='34343434-3434-4434-8434-343434343434','35353535-3535-4535-8535-353535353535'
+        deliver=lambda contract: f"insert into contract_deliverables(contract_id,title,status) values('{contract}','Report','submitted');"
+        cancel=lambda contract: f"select begin_money_operation('release:{contract}','cancel','{PROFILE}','{contract}','{{}}',0);"
+        race(one,deliver(one),cancel(one),'ax_delivery_first')
+        assert sql(f"select count(*) from money_operations where contract_id='{one}'")=='0'
+        race(two,cancel(two),deliver(two),'ax_cancel_first')
+        assert sql(f"select count(*) from contract_deliverables where contract_id='{two}'")=='0'
+        print('PASS a hand-in and a hold cancellation cannot cross')
         sql(f"insert into seller_accounts(profile_id,stripe_account_id) values('{PROFILE}','acct_bank_test');")
         def observe(status,stamp):
             return f"select observe_bank_payout('acct_bank_test','po_test',8500,'usd','{status}',true,now(),null,'{stamp}');"

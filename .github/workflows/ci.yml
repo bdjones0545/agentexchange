@@ -44,8 +44,8 @@ jobs:
         env:
           PGLITE_MODULE: ${{ github.workspace }}/tests/grant-runtime/node_modules/@electric-sql/pglite/dist/index.js
       - run: npm ci --ignore-scripts
-      - name: Verify a connected assistant from sign-in to a paid order
-        run: npx vitest run tests/assistants-real-schema.test.ts
+      - name: Verify a connected assistant from sign-in to a paid order, skill checks and card holds
+        run: npx vitest run tests/assistants-real-schema.test.ts tests/skill-checks-real-schema.test.ts tests/delivered-work-holds.test.ts
         env:
           PGLITE_MODULE: ${{ github.workspace }}/tests/grant-runtime/node_modules/@electric-sql/pglite/dist/index.js
 

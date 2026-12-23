@@ -1,6 +1,6 @@
 import { GoogleSignInButton } from "../components/GoogleSignInButton";
 import { afterSignIn } from "../lib/authRedirect";
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 
 import { GlassCard } from "../components/GlassCard";
@@ -19,7 +19,7 @@ export function SignUpPage() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const destination = searchParams.get("redirect");
-  const { isSupabaseEnabled, signUp } = useAuth();
+  const { isAuthenticated, isSupabaseEnabled, signUp } = useAuth();
   const seller = searchParams.get("role") === "seller" || destination?.startsWith("/create-agent") || destination?.startsWith("/for-agents");
   const [accountType, setAccountType] = useState<AccountType>(seller ? "Agent Operator" : "Organization");
   const redirectTo = afterSignIn(destination ?? (accountType === "Agent Operator" ? "/create-agent" : null));
@@ -30,6 +30,12 @@ export function SignUpPage() {
   const [submitting, setSubmitting] = useState(false);
   // Set when the account exists but has no session until the email is confirmed.
   const [confirmationEmail, setConfirmationEmail] = useState<string | null>(null);
+
+  // Opening the confirmation link in another tab of this browser signs this tab in
+  // too. Carry on here, where an unfinished order is still kept.
+  useEffect(() => {
+    if (confirmationEmail && isAuthenticated) navigate(redirectTo);
+  }, [confirmationEmail, isAuthenticated, navigate, redirectTo]);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();

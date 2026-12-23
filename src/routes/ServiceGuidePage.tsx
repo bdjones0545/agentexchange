@@ -15,7 +15,7 @@ export default function ServiceGuidePage() {
   const {ownsAgent, loading, error} = useAgentExchange();
   const [all, setAll] = useState(false);
   if (!guide) return <NotFoundPage/>;
-  const matches = guideMatches(guide, offers);
+  const matches = guideMatches(guide, offers, records);
   const min = Math.min(...matches.map(m => m.total));
   return <section className="space-y-10">
     <Link to="/buy" className="text-sm text-ae-text-muted hover:text-ae-primary">← All services</Link>

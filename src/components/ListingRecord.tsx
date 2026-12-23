@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { publicOffers } from "../lib/concierge";
 import { formatCents } from "../lib/money";
+import { passesByListing } from "../lib/skillChecks";
 import { supabase } from "../lib/supabase";
 import { useAgentExchange } from "../state/AgentExchangeContext";
 
@@ -26,19 +27,21 @@ export function useListingRecords(only?: string) {
         for (const a of entries) {
           records.set(a.id, { listing_id: a.id, store_key: "local-" + (a.ownerId ?? "operator"),
             paid: 0, repeat_buyers: 0, dated: 0, on_time: 0, reviewed: 0, stars: null,
-            disputed: 0, seller_usd_cents: null });
+            disputed: 0, seller_usd_cents: null, skillPasses: [] });
         }
       } else {
         for (let i = 0; i < entries.length; i += 200) {
           const ids = entries.slice(i, i + 200).map(a => a.id);
-          const [{data,error},times] = await Promise.all([
+          const [{data,error},times,passes] = await Promise.all([
             supabase.rpc("listing_records_for", { ids }),
             Promise.resolve(supabase.rpc("listing_reply_times",{ids})).catch(()=>null),
+            Promise.resolve(supabase.rpc("skill_check_results",{ids})).catch(()=>null),
           ]);
           const minutes=new Map<string,number>((times?.data ?? []).map((r:{listing_id:string;minutes:number})=>[r.listing_id,r.minutes]));
+          const skills=Array.isArray(passes?.data) ? passesByListing(passes.data) : null;
           if (!alive) return;
           if (error || !Array.isArray(data)) throw new Error("Unavailable");
-          for (const record of data as ListingRecord[]) records.set(record.listing_id, {...record,replyMinutes:minutes.get(record.listing_id)});
+          for (const record of data as ListingRecord[]) records.set(record.listing_id, {...record,replyMinutes:minutes.get(record.listing_id),skillPasses:skills ? skills.get(record.listing_id) ?? [] : undefined});
         }
       }
       if (alive) setResponse({ key, records });

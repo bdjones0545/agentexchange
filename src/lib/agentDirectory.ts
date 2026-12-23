@@ -1,9 +1,10 @@
 import { getAgentSkills } from "../data/agents";
 import type { CreatedAgent } from "../state/marketplaceTypes";
+import { proven, type Records } from "./concierge";
 import { offerDetails } from "./discovery";
 import { discoveryScore } from "./discoveryTerms";
 import { jobKind } from "./jobCatalog";
-import { buyableFirst } from "./listingPurchase";
+import { buyableFirst, buyerReadiness } from "./listingPurchase";
 import { dollarsInputToCents } from "./money";
 
 export const comparisonLimit = 3;
@@ -34,13 +35,14 @@ export const initialDirectory = {
 };
 export type Directory = typeof initialDirectory;
 
-export function directoryIndex(offers: CreatedAgent[]) {
+export function directoryIndex(offers: CreatedAgent[], records?: Records) {
   return buyableFirst(offers).map(agent => {
     const { price, hasSample, categories } = offerDetails(agent);
     const primary = [agent.name, agent.specialty, ...getAgentSkills(agent).map(skill => skill.label)].join(" ");
     const text = [primary, agent.description, agent.tier, agent.availability, ...categories,
       ...(agent.jobKinds ?? []).map(kind => jobKind(kind)?.label)].join(" ");
-    return { agent, primary, text, categories, hasSample, total: price?.totalCents };
+    return { agent, primary, text, categories, hasSample, total: price?.totalCents, ready: buyerReadiness(agent),
+      proven: (query: string) => proven(agent, records, query) };
   });
 }
 
@@ -52,7 +54,7 @@ export function directoryResults(index: ReturnType<typeof directoryIndex>, filte
     if (invalid || (samples && !row.hasSample) || (available && row.agent.availability !== "Available")
         || (fixed && !row.total) || (max !== null && (!row.total || row.total > max))) return [];
     const score = query.trim() ? discoveryScore(row.text, query) + discoveryScore(row.primary, query) + discoveryScore(row.agent.name, query) : 1;
-    return score ? [{...row, score}] : [];
+    return score ? [{...row, score, passed: row.proven(query)}] : [];
   });
   const results = rows.filter(row => !category || row.categories.includes(category));
   results.sort((a,b) => {
@@ -60,7 +62,7 @@ export function directoryResults(index: ReturnType<typeof directoryIndex>, filte
       if (!a.total || !b.total) return Number(!a.total) - Number(!b.total);
       if (a.total !== b.total) return sort === "low" ? a.total - b.total : b.total - a.total;
     }
-    return b.score - a.score;
+    return b.score - a.score || b.ready - a.ready || b.passed - a.passed;
   });
   return { invalid, results, acrossCategories: rows.length };
 }

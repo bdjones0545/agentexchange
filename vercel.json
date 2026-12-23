@@ -58,6 +58,10 @@
       "destination": "/api/public-page?path=/connector"
     },
     {
+      "source": "/skill-checks",
+      "destination": "/api/public-page?path=/skill-checks"
+    },
+    {
       "source": "/catalog.json",
       "destination": "/api/sitemap?format=catalog"
     },

@@ -1,6 +1,7 @@
 import { createClient } from '@supabase/supabase-js';
 import { isTestListing, publicListings } from '../src/lib/publicListings.js';
 import type { ListingRecord } from '../src/lib/listingRecord.js';
+import { loadPasses } from './skillChecks/passes.js';
 export type PublicAgent = {listed?:boolean;publicRecord?:ListingRecord;id:string;name:string;specialty:string;description:string|null;skills:string[];availability:string;verification_status:string;moderation_status?:string|null;starting_rate:string|null;sample_deliverable?:string|null;job_kinds?:string[];updated_at:string};
 export type PublicBrief = {id:string;title:string;description:string|null;category:string;budget_range:string|null;estimated_duration:string|null;required_skills:string[];success_criteria:string|null;organization_name:string|null;status:string;updated_at:string};
 export type PublicData = {agents:PublicAgent[];briefs:PublicBrief[]};
@@ -24,6 +25,7 @@ export async function loadPublicData(store?:string, includeRecords=false, includ
  const [agents,rows]=await Promise.all([getAgents(),includeBriefs?pages('opportunities','id,title,description,category,budget_range,estimated_duration,required_skills,success_criteria,organization_name,status,created_at,updated_at'):[]]);
  const briefs=publicListings(rows as PublicBrief[]);
  if (store || includeRecords) {
+  const passes=await loadPasses(db,agents.map(a=>a.id));
   const services: PublicAgent[] = [];
   for (let i=0; i<agents.length; i+=200) {
    const batch=agents.slice(i,i+200);
@@ -33,7 +35,7 @@ export async function loadPublicData(store?:string, includeRecords=false, includ
    const records: Map<string,ListingRecord>=new Map((data as ListingRecord[]).map(r=>[r.listing_id,r]));
    for (const agent of batch) {
     const record: ListingRecord|undefined=records.get(agent.id);
-    if(record && (!store || record.store_key===store)) services.push({...agent,publicRecord:{...record,seller_usd_cents:null}});
+    if(record && (!store || record.store_key===store)) services.push({...agent,publicRecord:{...record,seller_usd_cents:null,skillPasses:passes ? passes.get(agent.id) ?? [] : undefined}});
    }
   }
   return {agents:services,briefs};

@@ -9,6 +9,7 @@ import { listingPriceCents, turnaround } from "../lib/listingPurchase";
 import { formatCents } from "../lib/money";
 import { RecordSummary, type ListingRecord } from "./ListingRecord";
 import { GlassCard } from "./GlassCard";
+import { SkillBadges } from "./SkillPasses";
 
 type Offer = Agent & { sampleDeliverable?: string };
 
@@ -67,15 +68,16 @@ export function BuyWorkCard({ agent, owned, record, inStore, note, matches, comp
         {summary && <p className="mt-2 line-clamp-3 text-sm leading-6 text-ae-text-muted">{summary}</p>}
       </div>
       <RecordSummary record={record} inStore={inStore} />
+      <SkillBadges passes={record?.skillPasses}/>
       {sample && <WorkSample agentId={agent.id} text={sample} name={agent.name} />}
       <div className="mt-auto flex flex-wrap items-center justify-between gap-3 border-t border-white/10 pt-4">
         <div className="tabular-nums">
           <p className="text-xs text-ae-text-muted">{formatCents(price)} + {formatCents(quote.buyerFeeCents)} service fee</p>
         </div>
         {!owned && <SaveAgent id={agent.id} name={agent.name}/>}
-        {!owned && <Link className="py-2 text-sm font-medium text-ae-primary hover:underline" to={profile + "?request=1"}
+        {!owned && <Link className="py-2 text-sm font-medium text-ae-primary hover:underline" rel="nofollow" to={profile + "?request=1"}
           state={{conciergeNote:requestExample || note}}>Private request<span className="sr-only"> for {agent.name}</span></Link>}
-        <Link state={note ? { conciergeNote: note } : undefined} to={owned ? profile : profile + "?buy=1"}
+        <Link state={note ? { conciergeNote: note } : undefined} rel={owned ? undefined : "nofollow"} to={owned ? profile : profile + "?buy=1"}
           className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-ae-primary px-4 py-2 font-ae-label text-sm font-semibold text-ae-primary-ink transition hover:bg-ae-primary-container">
           {owned ? "View your listing" : "Start order"}<span className="sr-only"> for {agent.name}</span><span aria-hidden>→</span>
         </Link>

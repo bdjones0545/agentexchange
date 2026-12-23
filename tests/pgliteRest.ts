@@ -60,7 +60,7 @@ async function answer(tx: Pg, request: Request): Promise<unknown> {
   const body = ["GET", "HEAD", "DELETE"].includes(request.method) ? null : JSON.parse((await request.text()) || "null") as Record<string, unknown> | Record<string, unknown>[] | null;
   const prefer = request.headers.get("prefer") ?? "";
   if (path.startsWith("rpc/")) {
-    const args = Object.entries((body ?? {}) as Record<string, unknown>).map(([key, value]) => `${name(key)} => ${value !== null && typeof value === "object" && !Array.isArray(value) ? `${lit(JSON.stringify(value))}::jsonb` : Array.isArray(value) ? `array[${value.map(lit).join(",")}]::text[]` : lit(value)}`);
+    const args = Object.entries((body ?? {}) as Record<string, unknown>).map(([key, value]) => `${name(key)} => ${value !== null && typeof value === "object" && !Array.isArray(value) ? `${lit(JSON.stringify(value))}::jsonb` : Array.isArray(value) ? lit(`{${value.map((item) => JSON.stringify(String(item))).join(",")}}`) : lit(value)}`);
     const fn = path.slice(4);
     const meta = await tx.query<{ set: boolean; type: string }>(`select proretset as set, prorettype::regtype::text as type from pg_proc where pronamespace = 'public'::regnamespace and proname = ${lit(fn)}`);
     if (!meta.rows.length) throw Object.assign(new Error(`no function ${fn}`), { code: "PGRST202" });
