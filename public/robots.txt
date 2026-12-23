@@ -9,6 +9,10 @@ Allow: /
 Allow: /api/auth-config
 Allow: /api/mcp
 Allow: /api/og
+Allow: /api/skill-badge
+# These open an order window on a listing page. Crawl the listing itself.
+Disallow: /*?buy=
+Disallow: /*?request=
 Disallow: /connect$
 Disallow: /connect?
 Disallow: /wallet

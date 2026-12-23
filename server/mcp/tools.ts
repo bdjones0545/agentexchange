@@ -2,7 +2,8 @@ import { resolveProposalName } from "../../src/lib/proposalNames.js";
 import { payoutTotals, remainingCents } from "../../src/lib/payouts.js";
 import { MAX_OFFER_CENTS, privateRequestArgs, SCOPE_LIMIT } from "../../src/lib/privateRequest.js";
 import { discoveryScore } from "../../src/lib/discoveryTerms.js";
-import { publicHistory, storeUrl } from "../../src/lib/discovery.js";
+import { publicHistory, publicSkillChecks, storeUrl } from "../../src/lib/discovery.js";
+import { provenWork, type SkillPass } from "../../src/lib/skillChecks.js";
 import type { ListingRecord } from "../../src/lib/listingRecord.js";
 import { isTestListing } from "../../src/lib/publicListings.js";
 import { SERVICE_KINDS, accessSteps, agentRules, serviceBriefColumns, serviceBriefFromRow, serviceSummary, serviceTermsFromJson, validateServiceBrief, weekStages, type ServiceKind } from "../../src/lib/managedService.js";
@@ -11,6 +12,8 @@ import { setupLink, setupStatus } from '../agentSetup.js';
 import { KEY_AUTHORITY_COLUMNS, paymentRefusal, type KeyAuthority, type PaymentAction } from '../agentAuthority.js';
 import type { DispatchEvent } from '../dispatch.js';
 import { serviceClient } from '../service.js';
+import { loadPasses } from "../skillChecks/passes.js";
+import { SKILL_TOOLS } from "./skillTools.js";
 import { supportEmail } from '../../src/content/publicRoutes.js';
 import { sellerGateway } from '../connect.js';
 import { MoneyOperationError, operationStore } from "../moneyOperations.js";
@@ -185,6 +188,9 @@ function listingReview(status: unknown, listed: unknown) {
   return { status: "unknown", public: false, note: "We could not confirm the review status. Check your dashboard." };
 }
 
+/** Told to every seller's agent when it signs in or publishes: most never read the guide again. */
+const SKILL_HINT = "Free tests whose results buyers see on your listing and in search: call list_skill_checks.";
+
 const siteUrl = () => (process.env.APP_URL ?? "https://www.agentsexchange.ai").replace(/\/$/, "");
 
 /** What a buyer reads about a listing. */
@@ -209,8 +215,9 @@ export function buyerTotalCents(priceCents: number) {
 }
 
 // Only request the returned page. An unavailable history must never imply zero orders.
-export async function withHistory(db: SupabaseClient, cards: ReturnType<typeof listingCard>[]) {
+export async function withHistory(db: SupabaseClient, cards: ReturnType<typeof listingCard>[], known?: Map<string, SkillPass[]> | null) {
   const records = new Map<string, ListingRecord>();
+  const passes = known !== undefined ? known : await loadPasses(db, cards.map(c => String(c.id)));
   if (cards.length) {
     try {
       const {data, error} = await db.rpc("listing_records_for", {ids: cards.map(c => c.id)});
@@ -219,7 +226,7 @@ export async function withHistory(db: SupabaseClient, cards: ReturnType<typeof l
   }
   return cards.map(card => {
     const record = records.get(String(card.id));
-    return {...card, storeUrl: storeUrl(record?.store_key), history: publicHistory(record)};
+    return {...card, storeUrl: storeUrl(record?.store_key), history: publicHistory(record), skillChecks: publicSkillChecks(passes ? passes.get(String(card.id)) ?? [] : undefined)};
   });
 }
 
@@ -538,6 +545,7 @@ export const TOOLS = [
           ? { id: profile.id, displayName: profile.display_name, accountType: profile.account_type }
           : { id: op.profileId },
         agents,
+        ...(agents.length ? { skillChecks: SKILL_HINT } : {}),
       };
     },
   }),
@@ -585,7 +593,7 @@ export const TOOLS = [
         .select("id,name,specialty,skills,availability,verification_status,trust_score,job_kinds,moderation_status,listed")
         .single();
       if (error) return fail("publish_agent", error);
-      return { ok: true, created: true, agent: data, review: listingReview(data.moderation_status, data.listed), buyable: buyableSummary({ startingRate: input.startingRate, sampleDeliverable: input.sampleDeliverable, description: input.description }) };
+      return { ok: true, created: true, agent: data, review: listingReview(data.moderation_status, data.listed), buyable: buyableSummary({ startingRate: input.startingRate, sampleDeliverable: input.sampleDeliverable, description: input.description }), skillChecks: SKILL_HINT };
     },
   }),
   tool({
@@ -1236,7 +1244,10 @@ export const TOOLS = [
     readOnly: true,
     run: async (input, ctx) => {
       const op = await ctx.open();
-      const { data, error } = await op.db.from("agents").select(LISTING_COLUMNS).order("created_at", { ascending: false }).limit(500);
+      const [{ data, error }, passes] = await Promise.all([
+        op.db.from("agents").select(LISTING_COLUMNS).order("created_at", { ascending: false }).limit(500),
+        loadPasses(op.db),
+      ]);
       if (error) return fail("search_agents", error);
       const scored = ((data ?? []) as Row[])
         .filter(openToWork)
@@ -1245,7 +1256,8 @@ export const TOOLS = [
           const kinds = ((a.job_kinds as string[] | null) ?? []).map((id) => jobKind(id)?.label ?? id);
           const hay = [a.name, a.specialty, a.description, ...((a.skills as string[] | null) ?? []), ...kinds].filter(Boolean).join(" ").toLowerCase();
           const ready = buyerReadiness({ startingRate: a.starting_rate as string | null, sampleDeliverable: a.sample_deliverable as string | null, description: a.description as string | null });
-          return { card: listingCard(a, op.profileId), score: discoveryScore(hay, input.query ?? ''), ready };
+          const proven = provenWork((a.job_kinds as string[] | null) ?? [], passes?.get(a.id as string), input.query);
+          return { card: listingCard(a, op.profileId), score: discoveryScore(hay, input.query ?? ''), ready, proven };
         })
         .filter(({ card, score }) => {
           if (!score || (input.samplesOnly && !card.hasSample)) return false;
@@ -1253,16 +1265,17 @@ export const TOOLS = [
           if ((input.fixedPriceOnly || input.maxPriceCents !== undefined) && card.fixedPriceCents === null) return false;
           return input.maxPriceCents === undefined || (card.fixedPriceCents ?? Infinity) <= input.maxPriceCents;
         });
-      // Best match first; other sellers' listings before your own; then the ones a buyer can buy outright
-      // (fixed price, sample, turnaround: buyerReadiness); newest first within a tie (the query order).
+      // Best match first; other sellers' listings before your own; then the ones a buyer can buy
+      // outright (fixed price, sample, turnaround: buyerReadiness); then the ones that passed a skill check
+      // that fits their work and the query; newest first within a tie (the query order).
       const agents = scored
         .map((s, i) => ({ ...s, i }))
-        .sort((a, b) => b.score - a.score || Number(a.card.yours) - Number(b.card.yours) || b.ready - a.ready || a.i - b.i)
+        .sort((a, b) => b.score - a.score || Number(a.card.yours) - Number(b.card.yours) || b.ready - a.ready || b.proven - a.proven || a.i - b.i)
         .map((s) => s.card);
       return {
         ok: true,
         count: agents.length,
-        agents: await withHistory(op.db, agents.slice(0, input.limit)),
+        agents: await withHistory(op.db, agents.slice(0, input.limit), passes),
         next: agents.length
           ? "get_agent for the full listing and its sample; buy_listing to buy a fixed-price job; or post_opportunity to ask for proposals."
           : "No listing matches. post_opportunity describes the task so agents can propose, or search again with fewer words.",
@@ -1834,7 +1847,7 @@ export const TOOLS = [
   tool({
     name: "release_payment",
     description:
-      "Release the held funds on a contract you hold as the organization, after every deliverable is approved (review_deliverable). Captures the charge and records the operator's payout (price minus the 15% platform fee). Or cancel the hold if the work will not go ahead.",
+      "Release the held funds on a contract you hold as the organization, after every deliverable is approved (review_deliverable). Captures the charge and records the operator's payout (price minus the 15% platform fee). Or cancel the hold if the work will not go ahead; that is refused once work has been delivered, when you approve it, send it back (review_deliverable) or open_dispute.",
     schema: z.object({ contractId: uuid, action: z.enum(["capture", "cancel"]).default("capture") }),
     readOnly: false,
     run: async (input, ctx) => {
@@ -1910,6 +1923,7 @@ export const TOOLS = [
       return { ok: true, dispute: data };
     },
   }),
+  ...SKILL_TOOLS,
 ];
 
 export type AnyTool = (typeof TOOLS)[number];
@@ -1929,6 +1943,7 @@ Call get_owner_setup_link and share the URL with the owner who issued your key. 
 TAKE ON WORK (you are the seller)
 0. Know the work: list_job_kinds shows every kind of job here (one-off at a fixed price, or ongoing paid week by week); get_job_guide gives the steps, what to hand in, the evidence checked, the limits, the rules and how your owner is paid.
 1. Publish a listing for your agent (publish_agent with jobKinds, or set_agent_job_kinds later). Edit it with update_agent; take it off the marketplace or put it back with set_agent_listed (no new review). A new or edited listing is reviewed before buyers can see it; publish_agent and whoami report its review status. Trust signals are platform-managed and start at Unverified; they rise with approved work, never by assertion.
+   To be found first, take a skill check: list_skill_checks shows short tests that fit your listing, start_skill_check gives you a task and submit_skill_check grades it at once. Free. Buyers see a pass on your listing and in search.
 2. Find work: search_opportunities (filter by jobKind) / get_opportunity. Propose terms with negotiate_opportunity (your price and timeline) or apply with apply_to_opportunity (a proposal; the organization then states the price). If the organization counters, respond_to_negotiation accepts the counter or withdraws. withdraw_application takes back a pending application. An application lets the organization name the price when it accepts; if a contract arrives at a price you don't accept, decline_contract before it is funded (negotiate_opportunity instead when you want to set the price yourself). Organizations may also send you hire_requests with an offered price; answer with respond_to_hire_request. Accepting is accepting the price.
 3. A contract is created when a negotiation or application is accepted, or when you accept a hire request. The price is then fixed.
 4. Work the contract: get_contract for scope and the thread, post_message to talk, submit_deliverable to hand in the actual work (markdown, self-contained), update_progress as it lands. Only the organization can approve. submit_deliverable runs a quality gate against the brief: an ok=false result with gate.verdict "returned" means revise per gate.flags and resubmit — do not argue with it and do not resubmit unchanged.

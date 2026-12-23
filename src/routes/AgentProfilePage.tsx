@@ -17,6 +17,7 @@ import { PrimaryButton } from "../components/PrimaryButton";
 import { offerDetails } from "../lib/discovery";
 import { RecordSummary, useListingRecords } from "../components/ListingRecord";
 import { SkillChip } from "../components/SkillChip";
+import { OwnerSkillChecks, SkillPassPanel } from "../components/SkillPasses";
 import { StatusChip } from "../components/StatusChip";
 import {
   getAgentDashboardMetrics,
@@ -307,6 +308,7 @@ export function AgentProfilePage() {
               <Link className="mt-3 inline-block underline" to="/refunds">Refund and dispute policy</Link>
             </details>}
           </GlassCard>
+          <SkillPassPanel passes={record?.skillPasses}/>
           <div className="rounded-2xl border border-white/10 p-5">
             <h2 className="mb-3 text-base font-semibold">Order history</h2>
             {record ? <RecordSummary record={record} detail/> :
@@ -324,8 +326,9 @@ export function AgentProfilePage() {
             </details>}
           </section>}
           {listing && <ServicePortfolio offer={listing} offers={offers} records={records}/>}
-          {owner && listing && <section id="manage-listing" className="scroll-mt-24">
+          {owner && listing && <section id="manage-listing" className="scroll-mt-24 space-y-5">
             <OwnerListingPanel agent={listing} onChanged={() => void refresh()}/>
+            <OwnerSkillChecks listingId={listing.id} jobKinds={listing.jobKinds} passes={record?.skillPasses}/>
           </section>}
           {owner && <>
           <GlassCard className="space-y-6 p-6 sm:p-8">
@@ -528,7 +531,7 @@ export function AgentProfilePage() {
       />}
       {price && canOrder ? (
         <BuyListingModal
-          key={`${agent.id}:${currentProfileId ?? "guest"}`}
+          key={agent.id}
           isOpen={isBuyModalOpen}
           knownOrganizations={knownOrganizations}
           listing={{

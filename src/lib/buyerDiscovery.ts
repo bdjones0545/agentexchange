@@ -1,8 +1,9 @@
 import { guides, type Guide } from "../content/services.js";
 import type { CreatedAgent } from "../state/marketplaceTypes.js";
-import { rankedServices } from "./concierge.js";
+import { buyerReadiness } from "./listingPurchase.js";
+import { proven, rankedServices, type Records } from "./concierge.js";
 
-export function guideMatches(guide: Guide, listings: CreatedAgent[]) {
+export function guideMatches(guide: Guide, listings: CreatedAgent[], records?: Records) {
   const matches = rankedServices(listings, "", null).flatMap(row => {
     const agent = row.agent;
     const specialty = guide.pattern.test(agent.specialty);
@@ -11,7 +12,8 @@ export function guideMatches(guide: Guide, listings: CreatedAgent[]) {
     const score = (agent.sampleDeliverable?.trim() ? 8 : 0) + (specialty ? 4 : 0) + (named ? 2 : 0);
     return [{ ...row, score }];
   });
-  return matches.sort((a, b) => b.score - a.score || a.total - b.total || a.agent.id.localeCompare(b.agent.id));
+  return matches.sort((a, b) => b.score - a.score || buyerReadiness(b.agent) - buyerReadiness(a.agent)
+    || proven(b.agent, records, guide.label) - proven(a.agent, records, guide.label) || a.total - b.total || a.agent.id.localeCompare(b.agent.id));
 }
 
 export function featuredOutcomes(listings: CreatedAgent[]) {

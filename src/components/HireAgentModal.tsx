@@ -1,5 +1,5 @@
 import { remember, forget, restore } from "../lib/recovery";
-import { countStep } from "../lib/acquisition";
+import { countStep, hasInteracted } from "../lib/acquisition";
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 
 import { BUYER_FEE_BPS, PLATFORM_FEE_BPS, quoteContract } from "../../server/pricing";
@@ -22,10 +22,12 @@ type Props = {
 };
 
 export function HireAgentModal({ agent, initialScope, resumeScope, continueDraft, repeat, knownOrganizations, onClose, onSent }: Props) {
-  useEffect(()=>countStep("start",agent.id),[agent.id]);
+  // As in BuyListingModal: a window opened by its address alone counts from the first click or key press inside it.
+  const started = () => countStep("start", agent.id);
+  useEffect(()=>{ if (hasInteracted()) countStep("start",agent.id); },[agent.id]);
   const titleId = useId();
   const dialog = useRef<HTMLDialogElement>(null);
-  const { createdOpportunities, currentProfileId, isSharedMode, ownsOpportunity, submitHireRequest } = useAgentExchange();
+  const { accountPending, createdOpportunities, currentProfileId, isSharedMode, ownsOpportunity, submitHireRequest } = useAgentExchange();
   const posted = createdOpportunities.filter(item =>
     !item.privateAgentId && item.status !== "closed" && ownsOpportunity(item.id));
   const [existing, setExisting] = useState(false);
@@ -97,7 +99,7 @@ export function HireAgentModal({ agent, initialScope, resumeScope, continueDraft
 
   const label = "block space-y-1.5 text-sm font-medium text-ae-text";
   return (
-    <dialog ref={dialog} aria-labelledby={titleId}
+    <dialog ref={dialog} aria-labelledby={titleId} onPointerDown={started} onKeyDown={started}
       onCancel={event => { event.preventDefault(); if (!busy) onClose(); }}
       className="ax-pop m-auto max-h-[94dvh] w-[calc(100%-1.5rem)] max-w-xl overscroll-contain rounded-3xl border border-white/10 bg-ae-surface bg-linear-to-b from-ae-primary/[0.07] to-transparent to-40% text-ae-text shadow-2xl backdrop:bg-black/70 backdrop:backdrop-blur-sm">
       <header className="flex items-start gap-3 px-5 pt-5 sm:pt-6 sm:px-7">
@@ -123,7 +125,7 @@ export function HireAgentModal({ agent, initialScope, resumeScope, continueDraft
           {existing ? "Your brief stays public. Only this seller receives your offer."
             : "Only you and this seller can see the request."}
         </p>
-        {isSharedMode && !currentProfileId ? (
+        {accountPending ? <p role="status" className="mt-5 text-sm leading-6 text-ae-text-muted">Loading your account…</p> : isSharedMode && !currentProfileId ? (
           <a className="mt-5 block rounded-xl bg-ae-primary-action p-3 text-center text-sm font-semibold text-ae-primary-ink"
             onClick={() => {
               if (!scope) return;

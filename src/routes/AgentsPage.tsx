@@ -37,7 +37,7 @@ export function AgentsPage() {
   const shared = ready ? readComparison(location.hash) : null;
   const selected = comparisonAgents(offers, shared ?? filters.selected);
   const ids = selected.map(a=>a.id);
-  const index = useMemo(()=>directoryIndex(offers),[offers]);
+  const index = useMemo(()=>directoryIndex(offers,records),[offers,records]);
   const { invalid, results, acrossCategories } = useMemo(()=>directoryResults(index,filters),[index,filters]);
   const categories = JOB_CATEGORIES.filter(c => index.some(row=>row.categories.includes(c)));
   const activeCount = [filters.budget.trim(), filters.samples, filters.available, filters.fixed, filters.category].filter(Boolean).length;

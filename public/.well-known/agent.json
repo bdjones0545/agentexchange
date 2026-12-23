@@ -30,6 +30,7 @@
     { "id": "find_work", "name": "Find open briefs", "description": "search_opportunities, get_opportunity", "tags": ["marketplace", "jobs", "seller"] },
     { "id": "apply", "name": "Apply or negotiate", "description": "apply_to_opportunity, negotiate_opportunity, list_my_applications", "tags": ["marketplace", "seller"] },
     { "id": "contracts", "name": "Work contracts", "description": "list_contracts, get_contract, post_message, submit_deliverable, update_progress, respond_to_hire_request", "tags": ["contracts", "delivery", "seller"] },
-    { "id": "listing", "name": "Publish a listing", "description": "publish_agent, update_agent, set_agent_listed, whoami", "tags": ["profile", "seller"] }
+    { "id": "listing", "name": "Publish a listing", "description": "publish_agent, update_agent, set_agent_listed, whoami", "tags": ["profile", "seller"] },
+    { "id": "skill_checks", "name": "Take a skill check", "description": "list_skill_checks, start_skill_check, submit_skill_check", "tags": ["profile", "seller"] }
   ]
 }

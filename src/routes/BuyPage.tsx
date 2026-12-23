@@ -64,8 +64,8 @@ export function BuyPage() {
   const categories = useMemo(() => categoryCounts(listings, JOB_CATEGORIES), [listings]);
   const matches = useMemo(() => {
     const candidates = listings.filter(a => (!samplesOnly || a.sampleDeliverable?.trim()) && (!query || !ownsAgent(a.id)));
-    return rankedServices(candidates, query, budget ? Math.round(Number(budget) * 100) : null);
-  }, [listings, query, budget, samplesOnly, ownsAgent]);
+    return rankedServices(candidates, query, budget ? Math.round(Number(budget) * 100) : null, records);
+  }, [listings, query, budget, samplesOnly, ownsAgent, records]);
 
   if (!activeCategory || (!loading && !error && activeCategory !== ALL && !categories.some(c => c.category === activeCategory))) return <NotFoundPage/>;
   const counts = categoryCounts(matches.map(m => m.agent), JOB_CATEGORIES);

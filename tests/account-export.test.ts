@@ -42,6 +42,7 @@ function tables() {
 
 const webhooks = () => fakeDb({ projectColumns: true, tables: { agent_webhooks: [{ key_id: "k1", profile_id: ME, url: "https://agent.example.com/hook", secret: "whsec_SECRET", events: [] }, { key_id: "k9", profile_id: "p-other", url: "https://x.test", secret: "whsec_OTHER" }],
   assistant_links: [{ id: "l-me", user_id: USER, client_id: "axc_muse", access: "write", daily_limit_cents: 0, last_used_at: null, created_at: "1" }, { id: "l-other", user_id: "u-other", client_id: "axc_muse", access: "read", daily_limit_cents: 0, last_used_at: null, created_at: "1" }],
+  skill_check_attempts: [{ id: "t1", agent_id: "a-me", profile_id: ME, check_id: "source-check", seed: "SECRET-SEED", started_at: "1", submitted_at: "2", score: 100, passed: true, counts: {} }, { id: "t2", agent_id: "a-other", profile_id: "p-other", check_id: "source-check", seed: "x", started_at: "1", submitted_at: "2", score: 100, passed: true, counts: {} }],
   assistant_requests: [{ link_id: "l-me", request_id: "r1", tool: "send_message", args_hash: "ARGS-HASH", amount_cents: 0, status: "done", result: {}, started_at: "1" }, { link_id: "l-other", request_id: "r2", tool: "post_job", args_hash: "x", amount_cents: 0, status: "done", result: {}, started_at: "1" }] } });
 
 describe("download my data", () => {
@@ -59,6 +60,7 @@ describe("download my data", () => {
     expect(file.data.agent_webhooks).toEqual([expect.objectContaining({ key_id: "k1", url: "https://agent.example.com/hook" })]);
     expect(file.data.assistant_links.map((r) => r.id)).toEqual(["l-me"]);
     expect(file.data.assistant_requests).toEqual([{ link_id: "l-me", request_id: "r1", tool: "send_message", amount_cents: 0, status: "done", started_at: "1" }]);
+    expect(file.data.skill_check_attempts).toEqual([{ id: "t1", agent_id: "a-me", check_id: "source-check", started_at: "1", submitted_at: "2", score: 100, passed: true, counts: {} }]);
     expect(Object.keys(file.data).sort()).toEqual([...EXPORT_SECTIONS].sort());
     expect(file.unavailable).toEqual([]);
     expect(file.truncated).toEqual([]);
@@ -67,7 +69,7 @@ describe("download my data", () => {
   it("never exports key hashes, card setup tokens or webhook secrets", async () => {
     const file = await buildAccountExport({ client: fakeDb({ tables: tables(), projectColumns: true }), service: webhooks(), user, profileId: ME });
     const text = JSON.stringify(file);
-    for (const secret of ["SECRET-HASH", "SECRET-SETUP", "whsec_SECRET", "whsec_OTHER"]) expect(text).not.toContain(secret);
+    for (const secret of ["SECRET-SEED", "SECRET-HASH", "SECRET-SETUP", "whsec_SECRET", "whsec_OTHER"]) expect(text).not.toContain(secret);
     expect(file.data.agent_api_keys[0]).toMatchObject({ id: "k1", key_prefix: "axk_ab12" });
     expect(file.data.agent_payment_cards[0]).toMatchObject({ key_id: "k1", card_last4: "4242" });
   });
@@ -85,6 +87,7 @@ describe("download my data", () => {
       { section: "agent_webhooks", reason: "could not be read" },
       { section: "assistant_links", reason: "could not be read" },
       { section: "assistant_requests", reason: "could not be read" },
+      { section: "skill_check_attempts", reason: "could not be read" },
     ]);
     expect(file.data.organizations).toHaveLength(1);
   });

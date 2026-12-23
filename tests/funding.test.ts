@@ -1,7 +1,7 @@
 import { memoryOperations } from "./money-operation-store";
 import { MoneyOperationError } from "../server/moneyOperations";
 import { describe, expect, it } from "vitest";
-import { createCardSetup, createFunding, FundingError, fundWithSavedCard, handleStripeEvent, releaseFunds } from "../server/funding";
+import { createCardSetup, createFunding, FundingError, fundWithSavedCard, handleStripeEvent, HOLD_KEPT_AFTER_DELIVERY, releaseFunds } from "../server/funding";
 import { supabaseLedger, type ContractMoneyRow, type Ledger, type PaymentStatus } from "../server/ledger";
 import { quoteContract } from "../server/pricing";
 import { checkoutSessionParams, offSessionHoldParams, realStripe, setupSessionParams, signTestEvent, type StripeGateway } from "../server/stripe";
@@ -87,6 +87,7 @@ describe("pricing", () => {
 describe("createFunding", () => {
   it("replays a live attempt, and opens a new one only after the earlier hold ended", async () => {
     const f = fakeLedger();
+    f.setDeliverables({ total: 0, approved: 0, submitted: 0 });
     let ended = 0;
     f.ledger.endedFundingAttempts = async () => ended;
     const s = fakeStripe();
@@ -225,7 +226,7 @@ describe("releaseFunds", () => {
     expect(f.contract.payment_status).toBe("captured");
     expect(f.payouts).toEqual([expect.objectContaining({ contractId: CONTRACT, operatorProfileId: OPERATOR, grossCents: 18000, feeCents: 2700, netCents: 15300 })]);
   });
-  it("an unresolved dispute blocks capture but still allows the hold to be canceled", async () => {
+  it("an unresolved dispute blocks capture", async () => {
     const f = fakeLedger({ payment_status: "authorized" });
     f.payments.push({ contract_id: CONTRACT, provider_ref: "pi_1", kind: "charge", amount_cents: 18540, status: "authorized", metadata: {} });
     const s = fakeStripe();
@@ -233,7 +234,26 @@ describe("releaseFunds", () => {
     await expect(releaseFunds(deps(f.ledger, s), { contractId: CONTRACT, callerProfileId: ORG_OWNER, action: "capture" })).rejects.toMatchObject({ status: 409 });
     expect(s.log).toEqual([]);
     expect(f.contract.payment_status).toBe("authorized");
-    expect((await releaseFunds(deps(f.ledger, s), { contractId: CONTRACT, callerProfileId: ORG_OWNER, action: "cancel" })).paymentStatus).toBe("unfunded");
+  });
+  it.each([
+    ["submitted", { total: 1, approved: 0, submitted: 1, delivered: 1 }],
+    ["approved", { total: 1, approved: 1, submitted: 0, delivered: 1 }],
+    ["sent back to draft", { total: 1, approved: 0, submitted: 0, delivered: 1 }],
+    ["disputed", { total: 1, approved: 0, submitted: 1, delivered: 1, openDisputes: 1 }],
+  ])("a buyer can't cancel the hold once work is %s", async (_state, deliverables) => {
+    const f = fakeLedger({ payment_status: "authorized" });
+    f.payments.push({ contract_id: CONTRACT, provider_ref: "pi_1", kind: "charge", amount_cents: 18540, status: "authorized", metadata: {} });
+    f.setDeliverables(deliverables);
+    const s = fakeStripe();
+    await expect(releaseFunds(deps(f.ledger, s), { contractId: CONTRACT, callerProfileId: ORG_OWNER, action: "cancel" })).rejects.toMatchObject({ status: 409, message: HOLD_KEPT_AFTER_DELIVERY });
+    expect(s.log).toEqual([]);
+    expect(f.contract.payment_status).toBe("authorized");
+  });
+  it("counts work the buyer has seen, but not a seller's first draft, as delivered", async () => {
+    const rows = [{ status: "draft", decisions: [] }, { status: "draft", decisions: [{ status: "rejected" }] }, { status: "submitted" }, { status: "approved" }];
+    const query = (result: unknown) => { const q: Record<string, unknown> = { then: (done: (v: unknown) => unknown) => Promise.resolve(result).then(done) }; for (const m of ["select", "eq", "neq"]) q[m] = () => q; return q; };
+    const client = { from: (table: string) => query(table === "disputes" ? { count: 0, error: null } : { data: rows, error: null }) };
+    expect(await supabaseLedger(client as never).deliverableSummary(CONTRACT)).toEqual({ total: 4, delivered: 3, approved: 1, submitted: 1, openDisputes: 0 });
   });
   it("the agent side cannot release, and nothing is captured on an unfunded contract", async () => {
     const f = fakeLedger({ payment_status: "authorized" });
@@ -243,6 +263,7 @@ describe("releaseFunds", () => {
   });
   it("cancel releases the hold and returns the contract to unfunded", async () => {
     const f = fakeLedger({ payment_status: "authorized" });
+    f.setDeliverables({ total: 0, approved: 0, submitted: 0 });
     f.payments.push({ contract_id: CONTRACT, provider_ref: "pi_1", kind: "charge", amount_cents: 18540, status: "authorized", metadata: {} });
     const s = fakeStripe();
     expect((await releaseFunds(deps(f.ledger, s), { contractId: CONTRACT, callerProfileId: ORG_OWNER, action: "cancel" })).paymentStatus).toBe("unfunded");
@@ -260,7 +281,9 @@ describe("a contract paid again after its first hold was released", () => {
     f.payments.push(hold("pi_1"));
     const s = fakeStripe();
     const d = deps(f.ledger, s);
+    f.setDeliverables({ total: 0, approved: 0, submitted: 0 });
     await release(d, "cancel");
+    f.setDeliverables({ total: 1, approved: 1, submitted: 0 });
     f.payments.push(hold("pi_2"));
     f.contract.payment_status = "authorized";
     return { f, s, d };
@@ -277,6 +300,7 @@ describe("a contract paid again after its first hold was released", () => {
 
   it("releases the new hold when it is cancelled too", async () => {
     const { f, s, d } = await paidAgain();
+    f.setDeliverables({ total: 0, approved: 0, submitted: 0 });
     expect((await release(d, "cancel")).paymentStatus).toBe("unfunded");
     expect(s.log).toEqual(["cancel pi_1", "cancel pi_2"]);
     expect(f.payments.map((p) => p.status)).toEqual(["failed", "failed"]);
@@ -422,6 +446,7 @@ describe("a contract cancelled while its Checkout page was open", () => {
 describe("Stripe idempotency keys follow the funding attempt", () => {
   it("a Checkout after an ended attempt gets a new session, not the expired one", async () => {
     const f = fakeLedger();
+    f.setDeliverables({ total: 0, approved: 0, submitted: 0 });
     let ended = 0;
     f.ledger.endedFundingAttempts = async () => ended;
     const s = fakeStripe();
@@ -437,6 +462,7 @@ describe("Stripe idempotency keys follow the funding attempt", () => {
 
   it("an agent hold after a cancelled one is placed again instead of replaying the cancelled PaymentIntent", async () => {
     const f = fakeLedger();
+    f.setDeliverables({ total: 0, approved: 0, submitted: 0 });
     let ended = 0;
     f.ledger.endedFundingAttempts = async () => ended;
     f.setBilling({ profile_id: ORG_OWNER, stripe_customer_id: "cus_1", default_payment_method_id: "pm_1", card_brand: "visa", card_last4: "4242", agent_daily_cap_cents: 100000 });

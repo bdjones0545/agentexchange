@@ -13,6 +13,7 @@ import { useAgentExchange } from "../state/AgentExchangeContext";
 import { accentStyles } from "./accentStyles";
 import { GlassCard } from "./GlassCard";
 import { SkillChip } from "./SkillChip";
+import { SkillBadges } from "./SkillPasses";
 import { StatusChip } from "./StatusChip";
 import { VerificationBadge } from "./VerificationBadge";
 import { WorkerBadge } from "./WorkerBadge";
@@ -66,6 +67,8 @@ export function AgentCard({ agent, record, comparison }: AgentCardProps) {
         {isWorkerAgent(agent) ? <WorkerBadge /> : null}
         {comparison && <div className="ml-auto">{comparison}</div>}
       </div>
+
+      <SkillBadges passes={record?.skillPasses}/>
 
       {previewSkills.length > 0 ? (
         <div className="flex flex-wrap gap-2">

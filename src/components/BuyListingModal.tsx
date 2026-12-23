@@ -1,5 +1,5 @@
 import { forget, remember, restore } from "../lib/recovery";
-import { countStep } from "../lib/acquisition";
+import { countStep, hasInteracted } from "../lib/acquisition";
 import { useEffect, useId, useState, type FormEvent } from "react";
 
 import { PURCHASE_NOTE_MAX, listingPriceCents, type PurchasableListing } from "../lib/listingPurchase";
@@ -50,8 +50,57 @@ function readDraft(key: string): { organizationId?: string; organization?: strin
   }
 }
 
+/**
+ * What a visitor typed before signing in, kept in this tab for 30 minutes. The
+ * first account to open it keeps it, so a reload doesn't lose the order and
+ * nobody else who signs in here sees it.
+ */
+export function readHandoff(key: string, account: string | null): { organization?: string; note?: string } {
+  try {
+    const saved = JSON.parse(window.sessionStorage.getItem(key) ?? "null");
+    if (!(saved?.until > Date.now()) || (saved.account && saved.account !== account)) return {};
+    return {
+      note: typeof saved.note === "string" ? saved.note.slice(0, PURCHASE_NOTE_MAX) : undefined,
+      organization: typeof saved.organization === "string" && saved.organization ? saved.organization.slice(0, 120) : undefined,
+    };
+  } catch {
+    return {};
+  }
+}
+
 const cardName = (card: SavedCard) =>
   `${card.brand ? card.brand.charAt(0).toUpperCase() + card.brand.slice(1) : "Card"} ending ${card.last4 ?? "····"}`;
+
+/** Shown while a signed-in buyer's account loads, instead of asking them to make one. */
+function AccountLoading({ onClose }: { onClose: () => void }) {
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setSlow(true), 8000);
+    return () => window.clearTimeout(timer);
+  }, []);
+  return (
+    <div aria-label="Your order" aria-modal="true" role="dialog" onKeyDown={event => { if (event.key === "Escape") onClose(); }}
+      className="fixed inset-0 z-[60] grid place-items-center bg-ae-background-deep/70 p-4 backdrop-blur-md">
+      <div className="w-full max-w-md space-y-5 rounded-3xl border border-white/10 bg-ae-surface p-6">
+        <p role="status" className="text-sm leading-6 text-ae-text">{slow ? "We couldn’t load your account. Reload the page to try again." : "Loading your account…"}</p>
+        <div className="flex justify-end gap-3">
+          <SecondaryButton autoFocus onClick={onClose}>Cancel</SecondaryButton>
+          {slow && <PrimaryButton onClick={() => window.location.reload()}>Reload</PrimaryButton>}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** The order window, once it's known whether the buyer is signed in. */
+export function BuyListingModal(props: BuyListingModalProps) {
+  const { accountPending, currentProfileId, isSharedMode } = useAgentExchange();
+  // A visitor who signs in from another tab keeps what they typed in this window.
+  const [typedAsGuest, setTypedAsGuest] = useState(false);
+  if (accountPending) return props.isOpen ? <AccountLoading onClose={props.onClose}/> : null;
+  return <OrderWindow {...props} key={currentProfileId ?? "guest"} guest={isSharedMode && !currentProfileId}
+    resumeConcierge={props.resumeConcierge || typedAsGuest} onGuestTyping={() => setTypedAsGuest(true)}/>;
+}
 
 /**
  * Buy a fixed-price listing at its listed price in one visit. With payments on,
@@ -60,30 +109,39 @@ const cardName = (card: SavedCard) =>
  * is held before that. With payments off, it is a request the buyer funds
  * after acceptance.
  */
-export function BuyListingModal({ listing, isOpen, onClose, onBought, knownOrganizations = [], initialNote, resumeConcierge, continueDraft, repeatDraft, scheduled, cardSetup = null }: BuyListingModalProps) {
+function OrderWindow({ listing, isOpen, onClose, onBought, knownOrganizations = [], initialNote, resumeConcierge, continueDraft, repeatDraft, scheduled, cardSetup = null, guest, onGuestTyping }: BuyListingModalProps & {
+  /** Signed out: the whole order can be read and filled in; an account is needed only to send it. */
+  guest: boolean;
+  onGuestTyping: () => void;
+}) {
   const titleId = useId();
   const { buyListing, currentProfileId, isSharedMode } = useAgentExchange();
-  useEffect(()=>{ if (isOpen) countStep("start",listing.id); },[isOpen,listing.id]);
+  // Someone who opened this window by clicking has started. A window opened by the
+  // address alone counts from the first click or key press inside it.
+  const started = () => countStep("start", listing.id);
+  useEffect(()=>{ if (isOpen && hasInteracted()) countStep("start",listing.id); },[isOpen,listing.id]);
   const storageKey = !scheduled && currentProfileId ? draftKey(listing.id, currentProfileId) : null;
   const [draft] = useState(() => repeatDraft ?? (continueDraft ? restore(currentProfileId,listing.id,"buy") : undefined) ?? (cardSetup && storageKey ? readDraft(storageKey) : {}));
-  const [organization, setOrganization] = useState(draft.organization ?? knownOrganizations[0] ?? "");
   const handoff = "ax-concierge:" + listing.id;
-  const [note, setNote] = useState(() => {
-    if (draft.note != null || initialNote) return draft.note ?? initialNote ?? "";
-    if (resumeConcierge && currentProfileId) {
-      try {
-        const saved = JSON.parse(sessionStorage.getItem(handoff) ?? "null");
-        if (saved?.until > Date.now() && typeof saved.note === "string") return String(saved.note).slice(0,160);
-      } catch { /* Storage may be unavailable. */ }
-    }
-    return "";
-  });
-  useEffect(() => {
-    if (resumeConcierge && currentProfileId) {
-      try { sessionStorage.removeItem(handoff); } catch { /* The form still works. */ }
-    }
-  }, [resumeConcierge, currentProfileId, handoff]);
+  // What was typed here before signing in.
+  const carries = guest || (!!resumeConcierge && !!currentProfileId);
+  const [carried] = useState(() => (carries && !scheduled && !repeatDraft ? readHandoff(handoff, currentProfileId) : {}));
+  const [organization, setOrganization] = useState(draft.organization ?? carried.organization ?? knownOrganizations[0] ?? "");
+  const [note, setNote] = useState(draft.note ?? initialNote ?? carried.note ?? "");
   const [edited,setEdited] = useState(false);
+  function carryOver() {
+    try {
+      if (!organization.trim() && !note.trim()) window.sessionStorage.removeItem(handoff);
+      else window.sessionStorage.setItem(handoff, JSON.stringify({ organization, note, account: currentProfileId, until: Date.now() + 1_800_000 }));
+    } catch { /* The form and signing in still work when storage is blocked. */ }
+  }
+  // The first account to open what a visitor typed keeps it.
+  useEffect(() => { if (carries && currentProfileId && (carried.note || carried.organization)) carryOver(); }, []);
+  useEffect(() => {
+    if (!edited) return;
+    if (carries) carryOver();
+    if (guest) onGuestTyping();
+  }, [carries, guest, edited, organization, note]);
   const organizationId = draft.organization === organization ? draft.organizationId : undefined;
   useEffect(()=>{
     if (edited && isOpen && !scheduled) remember(currentProfileId,listing.id,"buy","details",{organization,note,organizationId});
@@ -118,6 +176,10 @@ export function BuyListingModal({ listing, isOpen, onClose, onBought, knownOrgan
 
   useEffect(() => {
     if (!isOpen || !paymentsOn) return;
+    if (guest) {
+      setCardLoading(false);
+      return;
+    }
     let live = true;
     setCardLoading(true);
     // Back from Stripe, the webhook that saves the card can trail the redirect by a few seconds.
@@ -138,7 +200,7 @@ export function BuyListingModal({ listing, isOpen, onClose, onBought, knownOrgan
     return () => {
       live = false;
     };
-  }, [isOpen, paymentsOn, cardSetup]);
+  }, [isOpen, paymentsOn, cardSetup, guest]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -155,10 +217,10 @@ export function BuyListingModal({ listing, isOpen, onClose, onBought, knownOrgan
   const oneStep = paymentsOn && card !== undefined;
   const needsCard = oneStep && card === null;
   // While that is being worked out, show the one-step terms rather than flash the old ones.
-  const showOneStep = cardLoading || oneStep;
+  const showOneStep = cardLoading || oneStep || (guest && paymentsOn);
   const overLimit = scheduled && totals.totalCents > scheduled.limit;
   const unavailable = scheduled && isSharedMode && (!paymentsOn || !card);
-  const canSubmit = (!isSharedMode || !!currentProfileId) && organization.trim().length >= 2 && !busy && !cardLoading && !overLimit && !unavailable;
+  const canSubmit = !guest && organization.trim().length >= 2 && !busy && !cardLoading && !overLimit && !unavailable;
 
   async function addCard() {
     if (!scheduled) remember(currentProfileId,listing.id,"buy","card",{organization,note,organizationId});
@@ -179,8 +241,14 @@ export function BuyListingModal({ listing, isOpen, onClose, onBought, knownOrgan
     setCardError(setup.error ?? "Could not open the card page. Try again.");
   }
 
+  const accountUrl = (page: "/sign-in" | "/sign-up") => `${page}?redirect=${encodeURIComponent(`/agents/${listing.id}?buy=1${organization.trim() || note.trim() ? "&concierge=1" : ""}`)}`;
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (guest) {
+      carryOver();
+      window.location.assign(accountUrl("/sign-up"));
+      return;
+    }
     if (!canSubmit) return;
     if (needsCard) {
       await addCard();
@@ -201,6 +269,7 @@ export function BuyListingModal({ listing, isOpen, onClose, onBought, knownOrgan
       setNote("");
       try {
         if (storageKey) window.sessionStorage.removeItem(storageKey);
+        window.sessionStorage.removeItem(handoff);
       } catch {
         // nothing to clear
       }
@@ -222,7 +291,7 @@ export function BuyListingModal({ listing, isOpen, onClose, onBought, knownOrgan
           : `Send request for ${formatCents(totals.priceCents)}`;
 
   return (
-    <div onKeyDown={event => { if (event.key === "Escape" && !busy) onClose(); }} aria-labelledby={titleId} aria-modal="true" className="fixed inset-0 z-[60] overflow-y-auto bg-ae-background-deep/70 backdrop-blur-md" role="dialog">
+    <div onPointerDown={started} onKeyDown={event => { started(); if (event.key === "Escape" && !busy) onClose(); }} aria-labelledby={titleId} aria-modal="true" className="fixed inset-0 z-[60] overflow-y-auto bg-ae-background-deep/70 backdrop-blur-md" role="dialog">
       <div className="flex min-h-full items-center justify-center p-4 sm:p-6">
         <form onChange={()=>setEdited(true)}
           className="ax-pop relative w-full max-w-xl space-y-6 rounded-3xl border border-white/10 bg-gradient-to-b from-ae-surface to-ae-background-deep p-6 shadow-[inset_0_1px_0_rgb(255_255_255_/_0.05),0_40px_120px_-30px_rgb(0_0_0_/_0.9)] sm:p-8"
@@ -240,19 +309,6 @@ export function BuyListingModal({ listing, isOpen, onClose, onBought, knownOrgan
             </div>
           </div>
 
-          {isSharedMode && !currentProfileId ? (
-            <div className="flex flex-wrap items-center justify-between gap-4">
-              <SecondaryButton onClick={onClose}>Cancel</SecondaryButton>
-              <a className="font-semibold text-ae-primary hover:underline"
-                onClick={() => {
-                  if (initialNote) {
-                    try { sessionStorage.setItem(handoff, JSON.stringify({ note: initialNote, until: Date.now() + 1800000 })); }
-                    catch { /* Sign-in still works when storage is blocked. */ }
-                  }
-                }}
-                href={"/sign-in?redirect=" + encodeURIComponent("/agents/" + listing.id + "?buy=1" + (initialNote ? "&concierge=1" : ""))}>Sign in to continue →</a>
-            </div>
-          ) : <>
           {repeatDraft && (
             <div className="space-y-2 text-sm leading-6 text-ae-text-muted">
               <p className="font-semibold text-ae-text">{repeatDraft.organization ? "Review your previous instructions" : "New client · Blank instructions"}</p>
@@ -276,7 +332,7 @@ export function BuyListingModal({ listing, isOpen, onClose, onBought, knownOrgan
               </p>}
             </div>
           )}
-          {paymentsOn || cardLoading ? (
+          {!guest && (paymentsOn || cardLoading) ? (
             <div className="space-y-2 rounded-2xl border border-white/[0.08] bg-white/[0.03] p-4 text-sm">
               <div className="flex items-center justify-between gap-4">
                 <span className="text-ae-text-muted">Card</span>
@@ -336,7 +392,7 @@ export function BuyListingModal({ listing, isOpen, onClose, onBought, knownOrgan
                 setOrganization(event.target.value);
               }}
               placeholder="Example: Acme Fitness"
-              required
+              required={!guest}
               value={organization}
             />
             {knownOrganizations.length ? (
@@ -360,13 +416,19 @@ export function BuyListingModal({ listing, isOpen, onClose, onBought, knownOrgan
             </span>
           </label>
 
-          <div className="flex flex-col-reverse gap-3 border-t border-white/[0.06] pt-5 sm:flex-row sm:justify-end">
+          {guest ? <div className="space-y-4 border-t border-white/[0.06] pt-5">
+            <p className="text-sm leading-6 text-ae-text-muted">You need a free account to order. We bring you back here to check the order before you send it.</p>
+            <div className="flex flex-col-reverse gap-3 sm:flex-row sm:items-center sm:justify-end">
+              <SecondaryButton onClick={onClose}>Cancel</SecondaryButton>
+              <a className="px-2 py-3 text-center text-sm font-semibold text-ae-primary hover:underline" href={accountUrl("/sign-in")} onClick={carryOver}>I have an account</a>
+              <PrimaryButton type="submit">Create a free account</PrimaryButton>
+            </div>
+          </div> : <div className="flex flex-col-reverse gap-3 border-t border-white/[0.06] pt-5 sm:flex-row sm:justify-end">
             <SecondaryButton disabled={busy} onClick={onClose}>Cancel</SecondaryButton>
             <PrimaryButton disabled={!canSubmit} type="submit">
               {submitLabel}
             </PrimaryButton>
-          </div>
-          </>}
+          </div>}
         </form>
       </div>
     </div>

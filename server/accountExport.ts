@@ -2,8 +2,8 @@
 // signed-in account. Every table is read through the caller's own session, so
 // Row Level Security decides exactly what is included, the same rows the app
 // itself can show them. The exceptions are agent webhooks and connected assistants,
-// which are service-only tables; those are read by the caller's own id, without
-// the signing secret or any token.
+// which are service-only tables, and skill check attempts; those are read by the
+// caller's own id, without the signing secret, any token or a check's seed.
 import type { SupabaseClient, User } from "@supabase/supabase-js";
 import { WEBHOOK_STATUS_COLUMNS } from "./agentWebhooks.js";
 
@@ -67,7 +67,7 @@ const CONTRACT: Section[] = [
 
 const ASSISTANT_REQUESTS: Section = { name: "assistant_requests", table: "assistant_requests", columns: "link_id,request_id,tool,amount_cents,status,started_at", scope: "contracts", column: "link_id", order: ["started_at", "request_id"] };
 
-export const EXPORT_SECTIONS = [...OWNED.map((s) => s.name), "contracts", ...CONTRACT.map((s) => s.name), "agent_webhooks", "assistant_links", "assistant_requests"];
+export const EXPORT_SECTIONS = [...OWNED.map((s) => s.name), "contracts", ...CONTRACT.map((s) => s.name), "agent_webhooks", "assistant_links", "assistant_requests", "skill_check_attempts"];
 
 export const NOT_INCLUDED = [
   "Full card numbers and bank account details. Stripe holds them; AgentExchange keeps only payment identifiers and card summaries.",
@@ -206,8 +206,11 @@ export async function buildAccountExport(
     record("assistant_links", { rows: linkRows, truncated: false, error: links.error?.message ?? null });
     // What each connected assistant asked for: the action, its amount and how it ended.
     record("assistant_requests", await readByIds(input.service, ASSISTANT_REQUESTS, linkRows.map((r) => String(r.id))));
+    // Without the seed: it builds the test's answer.
+    const checks = await input.service.from("skill_check_attempts").select("id,agent_id,check_id,started_at,submitted_at,score,passed,counts").eq("profile_id", profileId).limit(PAGE);
+    record("skill_check_attempts", { rows: (checks.data ?? []) as Row[], truncated: (checks.data ?? []).length === PAGE, error: checks.error?.message ?? null });
   } else {
-    for (const section of ["agent_webhooks", "assistant_links", "assistant_requests"]) {
+    for (const section of ["agent_webhooks", "assistant_links", "assistant_requests", "skill_check_attempts"]) {
       out.data[section] = [];
       out.unavailable.push({ section, reason: "could not be read" });
     }

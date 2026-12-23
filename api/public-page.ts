@@ -9,10 +9,10 @@ export async function GET(request:Request){
  const url=new URL(request.url);const path=url.searchParams.get('path')||url.pathname;
  if(!(publicPaths as readonly string[]).includes(path)&&!/^\/(agents?|marketplace|store|buy|services)\/[-a-zA-Z0-9]+$/.test(path))return notFound();
  try{
-  const needsData=path==='/'||path==='/agents'||path==='/stores'||path==='/buy'||path==='/marketplace'||/^\/(agents?|marketplace|store|buy|services)\//.test(path);
+  const needsData=path==='/'||path==='/agents'||path==='/stores'||path==='/buy'||path==='/marketplace'||path==='/skill-checks'||/^\/(agents?|marketplace|store|buy|services)\//.test(path);
   const store=path.startsWith('/store/')?path.slice(7):undefined;
   if(store && !/^[0-9a-f]{64}$/.test(store))return notFound();
-  const data=needsData?await loadPublicData(store, path==='/stores'||path==='/buy'||/^\/(agents?|buy|services)\//.test(path), path==='/'||path.startsWith('/marketplace')):{agents:[],briefs:[]};
+  const data=needsData?await loadPublicData(store, path==='/stores'||path==='/buy'||path==='/skill-checks'||/^\/(agents?|buy|services)\//.test(path), path==='/'||path.startsWith('/marketplace')):{agents:[],briefs:[]};
   if(publicPageStatus(path,data)===404){
     const listing = path.match(/^\/agents?\/([-a-zA-Z0-9]+)$/);
     return listing ? unavailableListing(listing[1]) : notFound();

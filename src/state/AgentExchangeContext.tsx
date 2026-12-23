@@ -218,6 +218,8 @@ type AgentExchangeContextValue = PersistedState & {
    * allowed.
    */
   currentProfileId: string | null;
+  /** Someone is signed in, or may be, and their account hasn't loaded yet. Not the same as signed out. */
+  accountPending?: boolean;
   /** True when the marketplace is shared through Supabase (two-sided). */
   isSharedMode: boolean;
   /** Re-reads the marketplace so the other party's actions become visible. */
@@ -468,6 +470,7 @@ export function AgentExchangeProvider({ children, initialState }: PropsWithChild
   const userId = user?.id ?? null;
   // Never render the previous account’s dashboard while the session changes.
   const currentProfileId = loadedProfile?.userId === userId ? loadedProfile.id : null;
+  const accountPending = isSupabaseConfigured && (authLoading || (isAuthenticated && !currentProfileId));
 
   // Which marketplace accounts are Hermes workers. Public, cached, and only
   // meaningful in shared mode.
@@ -2534,6 +2537,7 @@ export function AgentExchangeProvider({ children, initialState }: PropsWithChild
       saving,
       toast,
       currentProfileId,
+      accountPending,
       isSharedMode: isSupabaseConfigured,
       refresh,
       canAcceptHireRequest,
@@ -2597,6 +2601,7 @@ export function AgentExchangeProvider({ children, initialState }: PropsWithChild
       canManageNegotiation,
       canResolveDispute,
       currentProfileId,
+      accountPending,
       ownsAgent,
       ownsOpportunity,
       ownsOrganization,

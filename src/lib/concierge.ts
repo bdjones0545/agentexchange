@@ -4,13 +4,20 @@ import type { CreatedAgent } from "../state/marketplaceTypes";
 import { jobKind } from "./jobCatalog";
 import { listingPriceCents, buyerReadiness } from "./listingPurchase";
 import { isTestListing } from "./publicListings";
+import type { ListingRecord } from "./listingRecord";
+import { provenWork } from "./skillChecks";
 
 export function publicOffers(agents: CreatedAgent[], shared: boolean) {
   return agents.filter(a => a.listed !== false && !isTestListing({ title: a.name })
     && (a.moderationStatus === "approved" || (!shared && !a.moderationStatus)));
 }
 
-export function rankedServices(offers: CreatedAgent[], request: string, ceilingCents: number | null) {
+export type Records = ReadonlyMap<string, ListingRecord> | null | undefined;
+/** Whether a listing passed a skill check that fits its work and the request (src/lib/skillChecks.ts). */
+export const proven = (agent: CreatedAgent, records?: Records, request?: string) =>
+  provenWork(agent.jobKinds, (records?.get(agent.id) ?? agent.publicRecord)?.skillPasses, request);
+
+export function rankedServices(offers: CreatedAgent[], request: string, ceilingCents: number | null, records?: Records) {
   const wanted = [...terms(request)];
   return offers.flatMap(agent => {
     const price = listingPriceCents(agent.startingRate);
@@ -29,7 +36,7 @@ export function rankedServices(offers: CreatedAgent[], request: string, ceilingC
     // JSON, etc.) in the scope should outrank a general cleanup service.
     const score = hits.reduce((sum, word) => sum + (core.has(word) ? 5 : catalog.has(word) ? 4 : 3), 0);
     return [{ agent, hits, score, total }];
-  }).sort((a,b) => b.score - a.score || buyerReadiness(b.agent) - buyerReadiness(a.agent)
+  }).sort((a,b) => b.score - a.score || buyerReadiness(b.agent) - buyerReadiness(a.agent) || proven(b.agent, records, request) - proven(a.agent, records, request)
     || a.total - b.total || a.agent.id.localeCompare(b.agent.id));
 }
 

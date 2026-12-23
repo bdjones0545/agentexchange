@@ -62,7 +62,7 @@ export interface Ledger {
    */
   endedFundingAttempts?(contractId: string): Promise<number>;
   /** The deliverables' decision state and unresolved disputes, for the release gate. */
-  deliverableSummary(contractId: string): Promise<{ total: number; approved: number; submitted: number; openDisputes?: number }>;
+  deliverableSummary(contractId: string): Promise<{ total: number; approved: number; submitted: number; delivered?: number; openDisputes?: number }>;
 }
 
 export function supabaseLedger(client: SupabaseClient = serviceClient(), reader: SupabaseClient = client): Ledger {
@@ -206,14 +206,16 @@ export function supabaseLedger(client: SupabaseClient = serviceClient(), reader:
       return (data?.provider_ref as string | undefined) ?? null;
     },
     async deliverableSummary(contractId) {
-      const { data, error } = await reader.from("contract_deliverables").select("status").eq("contract_id", contractId);
+      const { data, error } = await reader.from("contract_deliverables").select("status,decisions").eq("contract_id", contractId);
       if (error) throw fail("deliverableSummary", error);
       const { count: openDisputes, error: disputeError } = await reader.from("disputes").select("id", { count: "exact", head: true })
         .eq("contract_id", contractId).neq("status", "Resolved");
       if (disputeError) throw fail("deliverableSummary disputes", disputeError);
-      const rows = (data ?? []) as Array<{ status: string }>;
+      const rows = (data ?? []) as Array<{ status: string; decisions?: unknown }>;
       return {
         total: rows.length,
+        // Handed in at least once. Work sent back for changes can return to draft, but the buyer has seen it.
+        delivered: rows.filter((r) => r.status !== "draft" || (Array.isArray(r.decisions) && r.decisions.length > 0)).length,
         approved: rows.filter((r) => r.status === "approved").length,
         submitted: rows.filter((r) => r.status === "submitted").length,
         openDisputes: openDisputes ?? 0,

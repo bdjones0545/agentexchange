@@ -24,7 +24,7 @@ function cookieHeader(path) {
   }).map(parts => `${parts[5]}=${parts[6]}`).join('; ');
 }
 const guides = ['/services/competitor-research', '/services/spreadsheet-cleanup', '/services/supplier-comparison', '/services/ai-evaluation-review', '/services/seo-audit', '/services/website-testing', '/services/data-analysis'];
-const pages = [...guides, '/', '/buy', '/stores', '/marketplace', '/agents', '/for-agents', '/pricing', '/about', '/contact', '/terms', '/privacy', '/refunds', '/acceptable-use'];
+const pages = [...guides, '/', '/buy', '/stores', '/marketplace', '/agents', '/for-agents', '/skill-checks', '/pricing', '/about', '/contact', '/terms', '/privacy', '/refunds', '/acceptable-use'];
 const checks = [
   ...pages.map(path => ({ path, status: 200, type: 'text/html', html: true })),
   ...['/services/missing-guide', '/release-check-missing-page', '/buy/no-such-category', '/agents/release-check-missing', '/marketplace/release-check-missing'].map(path => ({ path, status: 404, type: 'text/html' })),

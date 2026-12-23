@@ -25,6 +25,12 @@ function allowed() {
     && !isAppUserAgent(navigator.userAgent) && !navigator.webdriver;
 }
 
+/**
+ * Whether the visitor has clicked, tapped or typed on this page. Crawlers open
+ * every "?buy=1" link they find, and those are not people starting an order.
+ */
+export const hasInteracted = () => typeof navigator !== "undefined" && navigator.userActivation?.hasBeenActive === true;
+
 export function referralFrom(path: string, search: string) {
   const ref = new URLSearchParams(search).get("via");
   if (!ref || !validId.test(ref)) return null;
