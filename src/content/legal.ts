@@ -2,7 +2,7 @@ import { BUYER_FEE_BPS, PLATFORM_FEE_BPS } from '../../server/pricing.js';
 import { supportEmail } from './publicRoutes.js';
 import { GA_MEASUREMENT_ID, measurementIdFrom } from '../lib/googleAnalytics.js';
 import { META_PIXEL_ID, isPixelId } from '../lib/metaPixel.js';
-export const legalUpdated = '2026-12-22';
+export const legalUpdated = '2026-12-23';
 /** Vercel Web Analytics, on every page (src/lib/siteAnalytics.ts). Claims follow https://vercel.com/docs/analytics/privacy-policy. */
 export const siteAnalyticsPrivacySection = ['Site analytics', 'AgentExchange uses Vercel Web Analytics to count page views and see which sites send visitors. For each page you open on the website, Vercel receives the page’s address without its query string (campaign tags that start with utm_ are kept), the address of the page that linked to it, your approximate location, and your browser, operating system and device type. AgentExchange sends it no name, email or anything you type. Vercel Web Analytics does not use third-party cookies: it tells visitors apart with a hash created from the request, and that visitor session is discarded after 24 hours.'] as const;
 /** Shown in the privacy policy only while the Meta Pixel is switched on (META_PIXEL_ID set). */
