@@ -9,6 +9,8 @@ Allow: /
 Allow: /api/auth-config
 Allow: /api/mcp
 Allow: /api/og
+Disallow: /connect$
+Disallow: /connect?
 Disallow: /wallet
 Disallow: /settings
 Disallow: /contracts

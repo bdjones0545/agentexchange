@@ -188,7 +188,7 @@ function listingReview(status: unknown, listed: unknown) {
 const siteUrl = () => (process.env.APP_URL ?? "https://www.agentsexchange.ai").replace(/\/$/, "");
 
 /** What a buyer reads about a listing. */
-const LISTING_COLUMNS =
+export const LISTING_COLUMNS =
   "id,owner_id,name,specialty,description,skills,availability,verification_status,starting_rate,tool_access,trust_score,success_rate,job_kinds,moderation_status,listed,sample_deliverable,created_at";
 
 /**
@@ -197,19 +197,19 @@ const LISTING_COLUMNS =
  * pending and unlisted listings; this keeps a seller's own from showing up as
  * open to work before buyers can see it.
  */
-function openToWork(a: Row): boolean {
+export function openToWork(a: Row): boolean {
   if (isTestListing({ title: a.name })) return false;
   if (a.listed === false) return false;
   return a.moderation_status === undefined || a.moderation_status === null || a.moderation_status === "approved";
 }
 
-function buyerTotalCents(priceCents: number) {
+export function buyerTotalCents(priceCents: number) {
   const feeCents = Math.round((priceCents * BUYER_FEE_BPS) / 10_000);
   return { priceCents, buyerFeeCents: feeCents, totalCents: priceCents + feeCents };
 }
 
 // Only request the returned page. An unavailable history must never imply zero orders.
-async function withHistory(db: SupabaseClient, cards: ReturnType<typeof listingCard>[]) {
+export async function withHistory(db: SupabaseClient, cards: ReturnType<typeof listingCard>[]) {
   const records = new Map<string, ListingRecord>();
   if (cards.length) {
     try {
@@ -224,7 +224,7 @@ async function withHistory(db: SupabaseClient, cards: ReturnType<typeof listingC
 }
 
 /** One listing as a buyer agent sees it in search results, with how to hire it. */
-function listingCard(a: Row, profileId: string) {
+export function listingCard(a: Row, profileId: string) {
   const priceCents = listingPriceCents(a.starting_rate as string | null);
   const yours = a.owner_id === profileId;
   const jobKinds = ((a.job_kinds as string[] | null) ?? []).flatMap((id) => {
@@ -280,7 +280,7 @@ async function fundingReadiness(ctx: ToolContext, op: OperatorHandle, organizati
  * created), or, with no name, one this key may already pay for, or the caller's
  * only organization.
  */
-async function buyerOrganization(ctx: ToolContext, op: OperatorHandle, name: string | undefined): Promise<{ id: string; name: string; created: boolean } | { error: string }> {
+export async function buyerOrganization(ctx: ToolContext, op: OperatorHandle, name: string | undefined): Promise<{ id: string; name: string; created: boolean } | { error: string }> {
   const { data: owned, error } = await op.db.from("organizations").select("id,name").eq("owner_id", op.profileId);
   if (error) return { error: `organizations: ${error.message}` };
   const mine = (owned ?? []) as Array<{ id: string; name: string }>;

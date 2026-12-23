@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { createCardSetup, createFunding, type FundingDeps } from "../server/funding";
 import { hireRequestReceivedSweep } from "../server/hireRequestEmails";
 import type { ContractMoneyRow, Ledger, PaymentStatus } from "../server/ledger";
+import { MoneyOperationError } from "../server/moneyOperations";
 import { contractAcceptedEmail, resendSender } from "../server/notifications";
 import {
   acceptanceHandler,
@@ -238,6 +239,18 @@ describe("the hold when the seller accepts", () => {
     expect(w.tables.payments).toMatchObject([{ provider_ref: `fund:${CONTRACT}:buyer`, status: "failed", metadata: { refused: "gave_up" } }]);
     await createFunding(w.funding, { contractId: CONTRACT, callerProfileId: BUYER });
     expect(w.log).toContain(`checkout fund:${CONTRACT}:1`);
+  });
+
+  it("doesn't give up while its own last try is still running, or end a payment the buyer started another way", async () => {
+    const w = world();
+    w.consent().attempts = MAX_HOLD_ATTEMPTS;
+    const begin = vi.spyOn(w.funding.operations, "begin").mockResolvedValue({ state: "busy" });
+    expect(await placePurchaseHold(w.deps, CONTRACT, NOW)).toMatchObject({ status: "retry" });
+    begin.mockRejectedValue(new MoneyOperationError(409, "operation conflict: original request must be reused"));
+    expect(await placePurchaseHold(w.deps, CONTRACT, NOW)).toMatchObject({ status: "failed" });
+    // A failed payment row would let the order be paid a second time.
+    expect(w.tables.payments).toEqual([]);
+    expect(w.holds).toHaveLength(0);
   });
 
   it("places no hold outside what the buyer agreed to", async () => {

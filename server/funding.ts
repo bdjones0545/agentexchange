@@ -10,7 +10,7 @@ import {selectAgentPaymentMethod} from './agentCards.js';
 //                    forward on Stripe's word, idempotent per event id.
 //   releaseFunds   — the organization releases (captures) after approving all
 //                    deliverables, or cancels an uncaptured hold.
-import { runMoneyOperation, type OperationStore } from "./moneyOperations.js";
+import { MoneyOperationError, runMoneyOperation, type OperationStore } from "./moneyOperations.js";
 import type { Ledger, PaymentStatus } from "./ledger.js";
 import { quoteContract, type Quote } from "./pricing.js";
 import type { StripeGateway } from "./stripe.js";
@@ -414,7 +414,7 @@ export async function fundingAttemptKey(ledger: Ledger, contractId: string): Pro
   return ended === 0 ? `fund:${contractId}` : `fund:${contractId}:${ended}`;
 }
 
-async function fundingOperation<T>(deps: FundingDeps, input: {contractId: string; callerProfileId: string; agentKeyId?:string; selectedPaymentMethod?:string}, kind: string, run: (attemptKey: string) => Promise<T>): Promise<T> {
+async function fundingOperation<T>(deps: FundingDeps, input: {contractId: string; callerProfileId: string; agentKeyId?:string; selectedPaymentMethod?:string; resume?: BuyerHoldResume; onlyKey?: string}, kind: string, run: (attemptKey: string) => Promise<T>): Promise<T> {
   const contract = await requireOrgSide(deps.ledger, input.contractId, input.callerProfileId);
   await refuseSameOwner(deps.ledger, contract);
   let quote: Quote;
@@ -427,8 +427,10 @@ async function fundingOperation<T>(deps: FundingDeps, input: {contractId: string
   // hold can never be doubled.
   // A retry of the live attempt maps to the same key and gets its stored result.
   const key = await fundingAttemptKey(deps.ledger, contract.id);
+  // A retry of one attempt never starts the next: that attempt may have been refused a moment ago.
+  if (input.onlyKey && input.onlyKey !== key) throw new MoneyOperationError(409, 'Payment attempt already ended');
   return runMoneyOperation(deps.operations, { key, kind, profileId: input.callerProfileId,
-    contractId: contract.id, amountCents: quote.totalCents, request: {contractId: contract.id, quote, ...(input.agentKeyId ? {agentKeyId:input.agentKeyId,selectedPaymentMethod:input.selectedPaymentMethod} : {})} }, () => run(key));
+    contractId: contract.id, amountCents: quote.totalCents, request: {contractId: contract.id, quote, ...(input.agentKeyId ? {agentKeyId:input.agentKeyId,selectedPaymentMethod:input.selectedPaymentMethod} : {}), ...(input.resume ? {resume:input.resume} : {})} }, () => run(key));
 }
 export async function createFunding(deps: FundingDeps, input: {contractId: string; callerProfileId: string; customerEmail?: string}) {
   return fundingOperation(deps, input, 'fund_human', (key) => createFundingCore(deps, input, key));
@@ -551,6 +553,14 @@ async function buyerHoldCore(
     authorizedBy: "human",
   });
   await deps.ledger.setPaymentStatus(contract.id, "authorized");
+  // The contract may have been cancelled while the bank was answering. Cancelling
+  // only touches an unfunded contract, so either it saw this hold or this sees it.
+  if ((await deps.ledger.getContract(contract.id))?.status === "Cancelled") {
+    await deps.stripe.cancelPaymentIntent(hold.id);
+    await deps.ledger.updatePayment(hold.id, { status: "failed" });
+    await deps.ledger.setPaymentStatus(contract.id, "unfunded");
+    throw new FundingError(409, "contract was cancelled while it was being paid, so the hold was released");
+  }
   try {
     await deps.notify?.({ event: "contract_funded", contractId: contract.id });
   } catch {
@@ -560,13 +570,21 @@ async function buyerHoldCore(
 }
 
 /**
+ * What the 5-minute job needs to finish a hold that stopped halfway: the card,
+ * and the assistant connection the buyer let pay. One-step Buy leaves it out,
+ * because its own consent row (server/purchases.ts) already says.
+ */
+export interface BuyerHoldResume { paymentMethodId: string; hireRequestId: string; linkId: string }
+
+/**
  * Place the hold the buyer agreed to at Buy, on the card they chose. The same
  * funding operation key as Checkout and agent holds, so this can never become
  * a second hold on one contract, and a retry replays the first attempt. No
  * agent caps apply: the buyer consented to this exact amount. The caller
  * (server/purchases.ts) checks the consent against the contract first.
  */
-export async function placeBuyerHold(deps: FundingDeps, input: { contractId: string; buyerProfileId: string; paymentMethodId: string; hireRequestId: string }) {
-  return fundingOperation(deps, { contractId: input.contractId, callerProfileId: input.buyerProfileId }, "fund_buyer", (key) => buyerHoldCore(deps, input, key));
+export async function placeBuyerHold(deps: FundingDeps, input: { contractId: string; buyerProfileId: string; paymentMethodId: string; hireRequestId: string; linkId?: string; onlyKey?: string }) {
+  const resume = input.linkId ? { paymentMethodId: input.paymentMethodId, hireRequestId: input.hireRequestId, linkId: input.linkId } : undefined;
+  return fundingOperation(deps, { contractId: input.contractId, callerProfileId: input.buyerProfileId, resume, onlyKey: input.onlyKey }, "fund_buyer", (key) => buyerHoldCore(deps, input, key));
 }
 

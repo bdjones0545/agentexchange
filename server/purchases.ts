@@ -25,7 +25,7 @@ import { loggedDispatch } from "./dispatch.js";
 import { buyerHoldRef, CardHoldRefused, fundingAttemptKey, placeBuyerHold, type FundingDeps } from "./funding.js";
 import { expiredKey, heldKey, purchaseExpiredEmail, purchaseHeldEmail } from "./hireRequestEmails.js";
 import { supabaseLedger, type Ledger } from "./ledger.js";
-import { failureLabel, operationStore } from "./moneyOperations.js";
+import { failureLabel, MoneyOperationError, operationStore } from "./moneyOperations.js";
 import { emailPipeline, notifierFromEnv, notifyContractAccepted, type Notice, type NoticeSource, type NotifierDeps } from "./notifications.js";
 import { PLATFORM_FEE_BPS, quoteContract } from "./pricing.js";
 import { serviceClient, serviceRoleConfigured } from "./service.js";
@@ -208,10 +208,14 @@ export async function placePurchaseHold(deps: PurchaseDeps, contractId: string, 
   } catch (error) {
     if (error instanceof CardHoldRefused) return stop("hold_failed", error.reason);
     const reason = failureLabel(error);
-    if (attempts < MAX_HOLD_ATTEMPTS) {
+    const blocked = error instanceof MoneyOperationError ? error.message : "";
+    if (attempts < MAX_HOLD_ATTEMPTS || /in progress/.test(blocked)) {
       await settle({ failure: reason });
       return { status: "retry", reason };
     }
+    // The buyer is already paying another way: Checkout, or a connected assistant.
+    // A failed row here would end that attempt and let the order be paid twice.
+    if (/operation conflict/.test(blocked)) return stop("hold_failed", reason);
     // Give up on the saved card. A failed payment row ends this funding attempt,
     // so the buyer's own Checkout opens a fresh one instead of colliding with it.
     const key = await fundingAttemptKey(funding.ledger, contractId);
