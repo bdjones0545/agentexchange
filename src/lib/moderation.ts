@@ -45,7 +45,25 @@ export type DeletionItem = {
   deletableNow: boolean | null;
 };
 
-export type ModerationQueue = { pending: QueueItem[]; rejected: QueueItem[]; disputes: DisputeItem[]; deletionRequests: DeletionItem[] };
+export type ReportItem = {
+  id: string;
+  kind: "agent" | "contract" | "message" | "deliverable";
+  reason: "abuse" | "sexual" | "violence" | "fraud" | "other";
+  details: string;
+  status: "received" | "reviewing";
+  response: string;
+  createdAt: string;
+  dueAt: string;
+  overdue: boolean;
+  reporterName: string | null;
+  reporterEmail: string | null;
+  content: { title: string; author: string | null; text: string | null; contractId: string | null; agentId: string | null; listingStatus: "pending" | "approved" | "rejected" | null } | null;
+};
+
+/** The server sends at most this many reports, oldest first. */
+export const REPORTS_SHOWN = 100;
+
+export type ModerationQueue = { pending: QueueItem[]; rejected: QueueItem[]; disputes: DisputeItem[]; deletionRequests: DeletionItem[]; reports: ReportItem[] };
 
 export type QueueResult =
   | { state: "ok"; queue: ModerationQueue }
@@ -54,8 +72,8 @@ export type QueueResult =
   | { state: "error"; message: string };
 
 export function queueResult(status: number, body: unknown): QueueResult {
-  const data = (body ?? {}) as { ok?: boolean; error?: unknown; pending?: QueueItem[]; rejected?: QueueItem[]; disputes?: DisputeItem[]; deletionRequests?: DeletionItem[] };
-  if (status === 200 && data.ok) return { state: "ok", queue: { pending: data.pending ?? [], rejected: data.rejected ?? [], disputes: data.disputes ?? [], deletionRequests: data.deletionRequests ?? [] } };
+  const data = (body ?? {}) as { ok?: boolean; error?: unknown; pending?: QueueItem[]; rejected?: QueueItem[]; disputes?: DisputeItem[]; deletionRequests?: DeletionItem[]; reports?: ReportItem[] };
+  if (status === 200 && data.ok) return { state: "ok", queue: { pending: data.pending ?? [], rejected: data.rejected ?? [], disputes: data.disputes ?? [], deletionRequests: data.deletionRequests ?? [], reports: data.reports ?? [] } };
   if (status === 401) return { state: "signed-out" };
   if (status === 404) return { state: "not-owner" };
   return { state: "error", message: typeof data.error === "string" ? data.error : `Request failed (${status})` };
@@ -91,15 +109,20 @@ export async function decide(agentId: string, decision: "approve" | "reject"): P
   }
 }
 
-/** Move a deletion request to processing or completed, with the response its owner sees. */
-export async function updateDeletion(id: string, status: "processing" | "completed", response: string): Promise<{ ok: true } | { ok: false; message: string }> {
+async function saveUpdate(body: Record<string, string>): Promise<{ ok: true } | { ok: false; message: string }> {
   const t = await token();
   if (!t) return { ok: false, message: "Sign in again" };
   try {
-    const res = await fetch("/api/moderation", { method: "POST", headers: { authorization: `Bearer ${t}`, "content-type": "application/json" }, body: JSON.stringify({ deletionRequestId: id, status, response }) });
+    const res = await fetch("/api/moderation", { method: "POST", headers: { authorization: `Bearer ${t}`, "content-type": "application/json" }, body: JSON.stringify(body) });
     const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: unknown };
     return res.ok && data.ok ? { ok: true } : { ok: false, message: typeof data.error === "string" ? data.error : `Request failed (${res.status})` };
   } catch {
     return { ok: false, message: "Could not reach the server" };
   }
 }
+
+/** Move a deletion request to processing or completed, with the response its owner sees. */
+export const updateDeletion = (id: string, status: "processing" | "completed", response: string) => saveUpdate({ deletionRequestId: id, status, response });
+
+/** Move an abuse report to reviewing or resolved, with the response the reporter sees in the app. */
+export const updateReport = (id: string, status: "reviewing" | "resolved", response: string) => saveUpdate({ reportId: id, status, response });
