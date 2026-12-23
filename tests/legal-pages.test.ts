@@ -5,14 +5,22 @@ import { LegalPage } from '../src/routes/LegalPage';
 import { googleAnalyticsPrivacySection, legalPages, legalUpdated, metaPixelPrivacySection, type LegalSlug } from '../src/content/legal';
 import { GA_MEASUREMENT_ID, measurementIdFrom } from '../src/lib/googleAnalytics';
 import { META_PIXEL_ID, isPixelId } from '../src/lib/metaPixel';
+import { publicPaths } from '../src/content/publicRoutes';
+import vercel from '../vercel.json';
 describe('legal routes',()=>{
  it.each(Object.keys(legalPages) as LegalSlug[])('%s has distinct content and draft status',slug=>{
   const html=renderToStaticMarkup(createElement(LegalPage,{slug}));
   expect(html).toContain(legalPages[slug].title.replace('&','&amp;'));
-  expect(html).toContain('Draft, pending legal review'); expect(html).toContain(legalUpdated); expect(html).not.toContain('TODO');
+  const native=slug.startsWith('ios-');
+  expect(html.includes('Draft, pending legal review')).toBe(!native); expect(html).toContain(native ? '2026-10-10' : legalUpdated); expect(html).not.toContain('TODO');
  });
  it.each(['terms','privacy'] as LegalSlug[])('%s links the support address',slug=>{
   expect(renderToStaticMarkup(createElement(LegalPage,{slug}))).toContain('href="mailto:support@agentsexchange.ai"');
+ });
+ // The iPhone and iPad app links to /ios-privacy and /ios-terms; without a rewrite Vercel answers 404.
+ it.each(Object.keys(legalPages) as LegalSlug[])('serves /%s as a public page',slug=>{
+  expect(publicPaths).toContain(`/${slug}`);
+  expect(vercel.rewrites).toContainEqual({source:`/${slug}`,destination:`/api/public-page?path=/${slug}`});
  });
 });
 describe('privacy policy and connected assistants',()=>{
