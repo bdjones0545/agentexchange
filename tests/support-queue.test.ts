@@ -81,7 +81,7 @@ describe("deletion requests", () => {
 });
 
 describe("owner notice", () => {
-  const empty = { pending: [], rejected: [], disputes: [], deletionRequests: [] };
+  const empty = { pending: [], rejected: [], disputes: [], deletionRequests: [], reports: [] };
   it("says nothing when nothing waits", () => {
     expect(reviewNoticeLines(empty, NOW)).toEqual([]);
   });
