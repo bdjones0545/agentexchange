@@ -10,7 +10,7 @@ import {selectAgentPaymentMethod} from './agentCards.js';
 //                    forward on Stripe's word, idempotent per event id.
 //   releaseFunds   — the organization releases (captures) after approving all
 //                    deliverables, or cancels an uncaptured hold.
-import { runMoneyOperation, type OperationStore } from "./moneyOperations.js";
+import { MoneyOperationError, runMoneyOperation, type OperationStore } from "./moneyOperations.js";
 import type { Ledger, PaymentStatus } from "./ledger.js";
 import { quoteContract, type Quote } from "./pricing.js";
 import type { StripeGateway } from "./stripe.js";
@@ -35,18 +35,17 @@ async function requireOrgSide(ledger: Ledger, contractId: string, callerProfileI
   if (!contract) throw new FundingError(404, "contract not found");
   const owner = await ledger.organizationOwner(contract.organization_id);
   if (!owner || owner !== callerProfileId) throw new FundingError(403, "only the organization side may do this");
-  const workerOwner = await ledger.operatorProfileForAgent(contract.agent_id);
-  if (!workerOwner) throw new FundingError(409, "Worker ownership could not be verified");
-  if (workerOwner === callerProfileId) throw new FundingError(403, "Self-dealing payments are not permitted");
   return contract;
 }
 
 async function createFundingCore(
   deps: FundingDeps,
   input: { contractId: string; callerProfileId: string; customerEmail?: string },
+  attemptKey: string,
 ): Promise<{ url: string; quote: Quote; sessionId: string }> {
   const contract = await requireOrgSide(deps.ledger, input.contractId, input.callerProfileId);
   if (contract.payment_status !== "unfunded") throw new FundingError(409, `contract is already ${contract.payment_status}`);
+  if (contract.status === "Cancelled") throw new FundingError(409, "contract was cancelled and can't be funded");
   if (!contract.amount_cents) throw new FundingError(409, "contract has no agreed price");
   let quote: Quote;
   try {
@@ -55,7 +54,9 @@ async function createFundingCore(
     throw new FundingError(409, e instanceof Error ? e.message : "invalid price");
   }
   const session = await deps.stripe.createCheckoutSession({
-    idempotencyKey: `fund:${contract.id}`,
+    // The attempt's key, so a new attempt after an ended one gets a new session
+    // instead of Stripe replaying the old, expired one.
+    idempotencyKey: attemptKey,
     contractId: contract.id,
     title: contract.title,
     currency: quote.currency,
@@ -81,8 +82,16 @@ async function createFundingCore(
 
 // ── Saved card: the human step (once) and the agent step (many) ─────────────
 
+/**
+ * Where a card setup started from a listing's Buy window returns: that listing,
+ * with the Buy window reopened. Only a listing path qualifies, so the setup can
+ * never send the buyer off-site.
+ */
+export const LISTING_RETURN_PATH = /^\/agents\/[0-9a-f-]{36}$/i;
+
 /** A Stripe-hosted page where the operator saves a card to their Customer. */
-export async function createCardSetup(deps: FundingDeps, input: { profileId: string; email?: string; agentKeyId?:string; setupToken?:string }): Promise<{ url: string }> {
+export async function createCardSetup(deps: FundingDeps, input: { profileId: string; email?: string; agentKeyId?:string; setupToken?:string; returnPath?: string }): Promise<{ url: string }> {
+  if (input.returnPath !== undefined && (input.agentKeyId || !LISTING_RETURN_PATH.test(input.returnPath))) throw new FundingError(400, "invalid return path");
   let account = await deps.ledger.getBillingAccount(input.profileId);
   if (!account?.stripe_customer_id) {
     const customer = await deps.stripe.createCustomer({ email: input.email, profileId: input.profileId });
@@ -93,8 +102,8 @@ export async function createCardSetup(deps: FundingDeps, input: { profileId: str
     customerId: account!.stripe_customer_id!,
     profileId: input.profileId,
     agentKeyId:input.agentKeyId, setupToken:input.setupToken,
-    successUrl: `${deps.appUrl}/account?card=saved${input.agentKeyId ? `&agentSetup=${encodeURIComponent(input.agentKeyId)}` : ""}`,
-    cancelUrl: `${deps.appUrl}/account?card=cancelled${input.agentKeyId ? `&agentSetup=${encodeURIComponent(input.agentKeyId)}` : ""}`,
+    successUrl: input.returnPath ? `${deps.appUrl}${input.returnPath}?buy=1&card=saved` : `${deps.appUrl}/account?card=saved${input.agentKeyId ? `&agentSetup=${encodeURIComponent(input.agentKeyId)}` : ""}`,
+    cancelUrl: input.returnPath ? `${deps.appUrl}${input.returnPath}?buy=1&card=cancelled` : `${deps.appUrl}/account?card=cancelled${input.agentKeyId ? `&agentSetup=${encodeURIComponent(input.agentKeyId)}` : ""}`,
   });
   if (!session.url) throw new FundingError(502, "Stripe returned no setup URL");
   return { url: session.url };
@@ -108,6 +117,7 @@ export async function createCardSetup(deps: FundingDeps, input: { profileId: str
 async function fundWithSavedCardCore(
   deps: FundingDeps,
   input: { contractId: string; callerProfileId: string; selectedPaymentMethod?:string },
+  attemptKey: string,
 ): Promise<{ paymentStatus: PaymentStatus; quote: Quote; paymentIntentId: string }> {
   const contract = await requireOrgSide(deps.ledger, input.contractId, input.callerProfileId);
   if (contract.payment_status === 'authorized' || contract.payment_status === 'captured') {
@@ -116,6 +126,7 @@ async function fundWithSavedCardCore(
     return {paymentStatus:contract.payment_status,quote:quoteContract(contract.amount_cents ?? 0,contract.platform_fee_bps,contract.currency),paymentIntentId:id};
   }
   if (contract.payment_status !== "unfunded") throw new FundingError(409, `contract is already ${contract.payment_status}`);
+  if (contract.status === "Cancelled") throw new FundingError(409, "contract was cancelled and can't be funded");
   if (!contract.amount_cents) throw new FundingError(409, "contract has no agreed price");
   const account = await deps.ledger.getBillingAccount(input.callerProfileId);
   if (!account?.stripe_customer_id || !(input.selectedPaymentMethod ?? account.default_payment_method_id)) {
@@ -128,7 +139,9 @@ async function fundWithSavedCardCore(
     throw new FundingError(409, e instanceof Error ? e.message : "invalid price");
   }
   const hold = await deps.stripe.createOffSessionHold({
-    idempotencyKey: `fund:${contract.id}`,
+    // The attempt's key: after a cancelled or lapsed hold, Stripe must place a new
+    // hold rather than replay the cancelled PaymentIntent for 24 hours.
+    idempotencyKey: attemptKey,
     contractId: contract.id,
     customerId: account.stripe_customer_id,
     paymentMethodId: input.selectedPaymentMethod ?? account.default_payment_method_id!,
@@ -158,6 +171,56 @@ async function fundWithSavedCardCore(
   return { paymentStatus: "authorized", quote, paymentIntentId: hold.id };
 }
 
+/**
+ * A paid Checkout session becomes the contract's hold. The webhook calls this,
+ * and so does reconcile for a session whose completion webhook never arrived,
+ * so it is safe to run more than once for one session.
+ */
+export async function applyCheckoutCompletion(deps: FundingDeps, input: { sessionId: string; paymentIntentId: string; contractId: string }): Promise<string> {
+  const { sessionId, paymentIntentId, contractId } = input;
+  const contract = await deps.ledger.getContract(contractId);
+  if (!contract) return "ignored: contract not found";
+  const snapshot = await deps.stripe.retrievePaymentIntent(paymentIntentId);
+  const quote = quoteContract(contract.amount_cents ?? 0, contract.platform_fee_bps, contract.currency);
+  if (snapshot.contractId !== contract.id || snapshot.amount !== quote.totalCents || snapshot.currency !== quote.currency) throw new FundingError(409, 'Checkout payment does not match contract');
+  // The pending row is keyed by the session until it becomes the hold, then by the PaymentIntent.
+  const bySession = await deps.ledger.findPaymentByRef(sessionId);
+  const prior = bySession ?? await deps.ledger.findPaymentByRef(paymentIntentId);
+  if (!prior || prior.contract_id !== contract.id) throw new FundingError(409,'Checkout ledger is not ready; retry event');
+  const ref = bySession ? sessionId : paymentIntentId;
+  if (snapshot.status === 'canceled') {
+    await deps.ledger.updatePayment(ref,{status:'failed'});
+    await deps.ledger.setPaymentStatus(contractId,'unfunded');
+    return 'hold released';
+  }
+  if (!['requires_capture','succeeded'].includes(snapshot.status)) throw new FundingError(409, `Checkout is not authorized: ${snapshot.status}`);
+  if (contract.status === "Cancelled") {
+    // The contract was cancelled while its Checkout page was open. Session
+    // creation refuses a cancelled contract, but completion is the only check
+    // that runs after the buyer pays, so the hold is released here.
+    if (snapshot.status === "succeeded") throw new FundingError(409, "Captured Checkout payment on a cancelled contract needs review");
+    await deps.stripe.cancelPaymentIntent(paymentIntentId);
+    await deps.ledger.updatePayment(ref, { status: "failed", providerRef: paymentIntentId, metadata: { checkoutSessionId: sessionId, releasedBecause: "contract cancelled" } });
+    return "hold released: contract cancelled";
+  }
+  // The session's pending payment becomes the authorized hold, keyed by the PaymentIntent.
+  await deps.ledger.updatePayment(ref, { status: snapshot.status === "succeeded" ? "captured" : "authorized", providerRef: paymentIntentId, metadata: { checkoutSessionId: sessionId, captureBefore: snapshot.captureBefore } });
+  const newlyFunded = contract.payment_status === "unfunded";
+  if (newlyFunded) {
+    await deps.ledger.setPaymentStatus(contractId, snapshot.status === "succeeded" ? "captured" : "authorized");
+  }
+  if (snapshot.status === "succeeded") await ensurePayout(deps,contract,paymentIntentId);
+  // Tell the worker once: a second run for the same session finds the contract already funded.
+  if (newlyFunded) {
+    try {
+      await deps.notify?.({ event: "contract_funded", contractId });
+    } catch {
+      // best-effort
+    }
+  }
+  return "authorized";
+}
+
 type StripeLikeEvent = {
   id: string;
   type: string;
@@ -168,11 +231,23 @@ function str(v: unknown): string | null {
   return typeof v === "string" ? v : null;
 }
 
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * A contract id carried by an event, or null. The Stripe account is shared
+ * with TrainChat, whose Checkout sessions can carry their own
+ * client_reference_id; anything that is not a UUID cannot be one of ours.
+ */
+function contractIdFrom(v: unknown): string | null {
+  const s = str(v);
+  return s && UUID.test(s) ? s : null;
+}
+
 /** Apply one Stripe event. Returns what happened, for the response body and the log. */
 async function handleStripeEventCore(deps: FundingDeps, event: StripeLikeEvent): Promise<{ outcome: string; contractId?: string }> {
   const obj = event.data.object;
   const metadata = (obj.metadata ?? {}) as Record<string, unknown>;
-  const contractIdHint = str(metadata.contractId) ?? str(obj.client_reference_id);
+  const contractIdHint = contractIdFrom(metadata.contractId) ?? contractIdFrom(obj.client_reference_id);
   await deps.ledger.claimEvent(event.id, event.type, contractIdHint);
 
   const finish = async (outcome: string, contractId?: string) => {
@@ -216,31 +291,7 @@ async function handleStripeEventCore(deps: FundingDeps, event: StripeLikeEvent):
       const paymentIntentId = str(obj.payment_intent);
       const contractId = contractIdHint;
       if (!sessionId || !paymentIntentId || !contractId) return finish("ignored: missing ids");
-      const contract = await deps.ledger.getContract(contractId);
-      if (!contract) return finish("ignored: contract not found", contractId);
-      const snapshot = await deps.stripe.retrievePaymentIntent(paymentIntentId);
-      const quote = quoteContract(contract.amount_cents ?? 0, contract.platform_fee_bps, contract.currency);
-      if (snapshot.contractId !== contract.id || snapshot.amount !== quote.totalCents || snapshot.currency !== quote.currency) throw new FundingError(409, 'Checkout payment does not match contract');
-      const prior = await deps.ledger.findPaymentByRef(sessionId) ?? await deps.ledger.findPaymentByRef(paymentIntentId);
-      if (!prior || prior.contract_id !== contract.id) throw new FundingError(409,'Checkout ledger is not ready; retry event');
-      if (snapshot.status === 'canceled') {
-        await deps.ledger.updatePayment(sessionId,{status:'failed'});
-        await deps.ledger.setPaymentStatus(contractId,'unfunded');
-        return finish('hold released',contractId);
-      }
-      if (!['requires_capture','succeeded'].includes(snapshot.status)) throw new FundingError(409, `Checkout is not authorized: ${snapshot.status}`);
-      // The session's pending payment becomes the authorized hold, keyed by the PaymentIntent.
-      await deps.ledger.updatePayment(sessionId, { status: snapshot.status === "succeeded" ? "captured" : "authorized", providerRef: paymentIntentId, metadata: { checkoutSessionId: sessionId, captureBefore: snapshot.captureBefore } });
-      if (contract.payment_status === "unfunded") {
-        await deps.ledger.setPaymentStatus(contractId, snapshot.status === "succeeded" ? "captured" : "authorized");
-      }
-      if (snapshot.status === "succeeded") await ensurePayout(deps,contract,paymentIntentId);
-      try {
-        await deps.notify?.({ event: "contract_funded", contractId });
-      } catch {
-        // best-effort
-      }
-      return finish("authorized", contractId);
+      return finish(await applyCheckoutCompletion(deps, { sessionId, paymentIntentId, contractId }), contractId);
     }
     case "checkout.session.expired": {
       const sessionId = str(obj.id);
@@ -272,7 +323,8 @@ async function handleStripeEventCore(deps: FundingDeps, event: StripeLikeEvent):
       }
       await deps.ledger.updatePayment(piId, { status: "failed" });
       const contract = await deps.ledger.getContract(payment.contract_id);
-      if (contract && contract.payment_status === "authorized") await deps.ledger.setPaymentStatus(payment.contract_id, "unfunded");
+      // This event can arrive after the contract was paid again. Only the hold that pays for it now decides.
+      if (contract && contract.payment_status === "authorized" && !(await deps.ledger.authorizedPaymentRef(contract.id))) await deps.ledger.setPaymentStatus(payment.contract_id, "unfunded");
       return finish("hold released", payment.contract_id);
     }
     case "charge.refunded": {
@@ -315,11 +367,12 @@ async function releaseFundsCore(
 
   // Release only when every deliverable has been approved: the same condition
   // the product uses to call a contract Completed.
-  if (await deps.ledger.hasOpenDisputes(contract.id)) throw new FundingError(409, "Open marketplace dispute blocks payment release");
   const summary = await deps.ledger.deliverableSummary(contract.id);
   if (summary.total === 0 || summary.approved !== summary.total) {
     throw new FundingError(409, `release requires every deliverable approved (${summary.approved} of ${summary.total})`);
   }
+  // The published rule: an unresolved dispute on the contract blocks release.
+  if ((summary.openDisputes ?? 0) > 0) throw new FundingError(409, "release is blocked while a dispute is open");
   const quote = quoteContract(contract.amount_cents ?? 0, contract.platform_fee_bps, contract.currency);
   const snapshot = await deps.stripe.retrievePaymentIntent(paymentIntentId);
   if (snapshot.contractId !== contract.id || snapshot.amount !== quote.totalCents || snapshot.currency !== quote.currency || snapshot.refunded || snapshot.disputed) throw new FundingError(409, 'Payment requires review');
@@ -339,22 +392,51 @@ async function ensurePayout(deps: FundingDeps, contract: Awaited<ReturnType<Ledg
     grossCents: quote.amountCents, feeCents: quote.platformFeeCents, currency: quote.currency, paymentIntentId });
 }
 
-async function fundingOperation<T>(deps: FundingDeps, input: {contractId: string; callerProfileId: string; agentKeyId?:string; executionId?:string; selectedPaymentMethod?:string}, kind: string, run: () => Promise<T>): Promise<T> {
+/**
+ * Only an organization owner who does not also own the agent may decide the
+ * work, so a hold on a contract with one owner on both sides could never be
+ * released. Refused before any card is touched; cancelling an existing hold is
+ * unaffected.
+ */
+async function refuseSameOwner(ledger: Ledger, contract: { organization_id: string | null; agent_id: string | null }) {
+  const [organizationOwner, agentOwner] = await Promise.all([
+    ledger.organizationOwner(contract.organization_id),
+    ledger.operatorProfileForAgent(contract.agent_id),
+  ]);
+  if (organizationOwner && organizationOwner === agentOwner) {
+    throw new FundingError(409, "The organization and the agent on this contract have the same owner. Work must be approved by an independent organization, so a card hold here could never be released. No hold was placed.");
+  }
+}
+
+/** The current funding attempt's operation key (see fundingOperation). */
+export async function fundingAttemptKey(ledger: Ledger, contractId: string): Promise<string> {
+  const ended = (await ledger.endedFundingAttempts?.(contractId)) ?? 0;
+  return ended === 0 ? `fund:${contractId}` : `fund:${contractId}:${ended}`;
+}
+
+async function fundingOperation<T>(deps: FundingDeps, input: {contractId: string; callerProfileId: string; agentKeyId?:string; selectedPaymentMethod?:string; resume?: BuyerHoldResume; onlyKey?: string}, kind: string, run: (attemptKey: string) => Promise<T>): Promise<T> {
   const contract = await requireOrgSide(deps.ledger, input.contractId, input.callerProfileId);
+  await refuseSameOwner(deps.ledger, contract);
   let quote: Quote;
   try { quote = quoteContract(contract.amount_cents ?? 0, contract.platform_fee_bps, contract.currency); }
   catch { throw new FundingError(409, 'Contract has no valid agreed price'); }
   if (quote.currency !== 'USD') throw new FundingError(409, 'Payment launch supports USD contracts only');
-  return runMoneyOperation(deps.operations, { key: `fund:${contract.id}`, kind, profileId: input.callerProfileId,
-    contractId: contract.id, amountCents: quote.totalCents, request: {contractId: contract.id, quote, ...(input.executionId ? {executionId:input.executionId} : {}), ...(input.agentKeyId ? {agentKeyId:input.agentKeyId,selectedPaymentMethod:input.selectedPaymentMethod} : {})} }, run);
+  // One operation key per funding attempt. The first attempt keeps the original
+  // key; a new one opens only after every earlier hold ended without a capture,
+  // so a lapsed, cancelled or abandoned hold can be funded again while a live
+  // hold can never be doubled.
+  // A retry of the live attempt maps to the same key and gets its stored result.
+  const key = await fundingAttemptKey(deps.ledger, contract.id);
+  // A retry of one attempt never starts the next: that attempt may have been refused a moment ago.
+  if (input.onlyKey && input.onlyKey !== key) throw new MoneyOperationError(409, 'Payment attempt already ended');
+  return runMoneyOperation(deps.operations, { key, kind, profileId: input.callerProfileId,
+    contractId: contract.id, amountCents: quote.totalCents, request: {contractId: contract.id, quote, ...(input.agentKeyId ? {agentKeyId:input.agentKeyId,selectedPaymentMethod:input.selectedPaymentMethod} : {}), ...(input.resume ? {resume:input.resume} : {})} }, () => run(key));
 }
 export async function createFunding(deps: FundingDeps, input: {contractId: string; callerProfileId: string; customerEmail?: string}) {
-  return fundingOperation(deps, input, 'fund_human', () => createFundingCore(deps, input));
+  return fundingOperation(deps, input, 'fund_human', (key) => createFundingCore(deps, input, key));
 }
-export async function fundWithSavedCard(deps: FundingDeps, input: {contractId: string; callerProfileId: string; agentKeyId?:string; executionId?:string; selectedPaymentMethod?:string}) {
+export async function fundWithSavedCard(deps: FundingDeps, input: {contractId: string; callerProfileId: string; agentKeyId?:string; selectedPaymentMethod?:string}) {
   if(input.agentKeyId) {
-    if(!deps.ledger.authorizeAgentPayment) throw new FundingError(503,'Agent authority storage unavailable');
-    await deps.ledger.authorizeAgentPayment(input.callerProfileId,input.agentKeyId,input.contractId,'fund_contract');
     if(!deps.ledger.getAgentCard) throw new FundingError(503,'Agent card storage unavailable');
     const card=await deps.ledger.getAgentCard(input.callerProfileId,input.agentKeyId);
     const account=await deps.ledger.getBillingAccount(input.callerProfileId);
@@ -363,26 +445,146 @@ export async function fundWithSavedCard(deps: FundingDeps, input: {contractId: s
     if(input.selectedPaymentMethod && input.selectedPaymentMethod!==selected) throw new FundingError(409,'Card changed during funding; operator reconciliation required');
     input={...input,selectedPaymentMethod:selected};
   }
-  const result = await fundingOperation(deps, input, 'fund_agent', () => fundWithSavedCardCore(deps, input));
+  const result = await fundingOperation(deps, input, 'fund_agent', (key) => fundWithSavedCardCore(deps, input, key));
   const current = await requireOrgSide(deps.ledger,input.contractId,input.callerProfileId);
   if (!['authorized','captured'].includes(current.payment_status)) throw new FundingError(409, 'Previous funding is no longer active; operator reconciliation required');
   return {...result,paymentStatus:current.payment_status};
 }
-export async function releaseFunds(deps: FundingDeps, input: {contractId: string; callerProfileId: string; agentKeyId?:string; executionId?:string; action: 'capture' | 'cancel'}) {
-  if(input.agentKeyId) {
-    if(!deps.ledger.authorizeAgentPayment) throw new FundingError(503,'Agent authority storage unavailable');
-    await deps.ledger.authorizeAgentPayment(input.callerProfileId,input.agentKeyId,input.contractId,'release_payment');
-  }
+export async function releaseFunds(deps: FundingDeps, input: {contractId: string; callerProfileId: string; action: 'capture' | 'cancel'}) {
   const contract = await requireOrgSide(deps.ledger, input.contractId, input.callerProfileId);
   if (!['authorized','captured'].includes(contract.payment_status)) throw new FundingError(409, 'Contract is not funded');
   if (input.action === 'capture') {
-    if (await deps.ledger.hasOpenDisputes(contract.id)) throw new FundingError(409, "Open marketplace dispute blocks payment release");
     const summary = await deps.ledger.deliverableSummary(contract.id);
     if (summary.total === 0 || summary.approved !== summary.total) throw new FundingError(409, 'Release requires every deliverable approved');
+    if ((summary.openDisputes ?? 0) > 0) throw new FundingError(409, 'Release is blocked while a dispute is open');
   }
-  return runMoneyOperation(deps.operations, {key: `release:${input.contractId}`, kind: input.action,
+  // One operation for each hold. The first keeps the original key. A contract
+  // paid again after a hold ended needs its own, or that hold's finished release
+  // would answer for this one and the money could never be captured or freed.
+  const held = await deps.ledger.authorizedPaymentRef(contract.id);
+  if (!held) throw new FundingError(409, 'no authorized payment on record');
+  const ended = (await deps.ledger.endedFundingAttempts?.(contract.id)) ?? 0;
+  return runMoneyOperation(deps.operations, {key: ended === 0 ? `release:${contract.id}` : `release:${contract.id}:${held}`, kind: input.action,
     profileId: input.callerProfileId, contractId: input.contractId, request: input}, () => releaseFundsCore(deps, input));
 }
 export async function handleStripeEvent(deps: FundingDeps, event: StripeLikeEvent) {
   return runMoneyOperation(deps.operations, {key: `event:${event.id}`, kind: 'webhook', request: {event}}, () => handleStripeEventCore(deps, event));
 }
+
+// ── One-step Buy: the buyer's hold, placed when the seller accepts ──────────
+
+/**
+ * The card refused an off-session hold (declined, or the bank wants the buyer
+ * present for 3-D Secure). A failed payment row is on record, so the buyer's
+ * pay link opens a fresh funding attempt through Checkout.
+ */
+export class CardHoldRefused extends FundingError {
+  constructor(readonly reason: string) {
+    super(402, `card hold refused: ${reason}`);
+  }
+}
+
+/** The Stripe idempotency key of the buyer's hold within a funding attempt. */
+export const buyerHoldRef = (attemptKey: string) => `${attemptKey}:buyer`;
+
+function cardErrorCode(error: unknown): string | null {
+  const e = error as { type?: unknown; rawType?: unknown; code?: unknown } | null;
+  if (!e || (e.type !== "StripeCardError" && e.rawType !== "card_error")) return null;
+  return typeof e.code === "string" && /^[\w-]{1,60}$/.test(e.code) ? e.code : "card_error";
+}
+
+async function buyerHoldCore(
+  deps: FundingDeps,
+  input: { contractId: string; buyerProfileId: string; paymentMethodId: string; hireRequestId: string },
+  attemptKey: string,
+): Promise<{ paymentStatus: PaymentStatus; quote: Quote; paymentIntentId: string }> {
+  const contract = await requireOrgSide(deps.ledger, input.contractId, input.buyerProfileId);
+  if (contract.payment_status !== "unfunded") throw new FundingError(409, `contract is already ${contract.payment_status}`);
+  if (contract.status === "Cancelled") throw new FundingError(409, "contract was cancelled and can't be funded");
+  const account = await deps.ledger.getBillingAccount(input.buyerProfileId);
+  if (!account?.stripe_customer_id) throw new FundingError(409, "the buyer has no Stripe customer");
+  const quote = quoteContract(contract.amount_cents ?? 0, contract.platform_fee_bps, contract.currency);
+  const ref = buyerHoldRef(attemptKey);
+  const failed = (providerRef: string, reason: string) =>
+    deps.ledger.recordPayment({
+      contractId: contract.id, providerRef, kind: "charge", amountCents: quote.totalCents, currency: quote.currency, status: "failed",
+      metadata: { quote, offSession: true, purchase: input.hireRequestId, refused: reason }, authorizedBy: "human",
+    });
+  let hold: { id: string; status: string };
+  try {
+    hold = await deps.stripe.createOffSessionHold({
+      // Its own key: the attempt key may already name a Checkout session, and
+      // Stripe refuses one key on two endpoints.
+      idempotencyKey: ref,
+      contractId: contract.id,
+      customerId: account.stripe_customer_id,
+      paymentMethodId: input.paymentMethodId,
+      currency: quote.currency,
+      amountCents: quote.totalCents,
+      description: `AgentExchange order ${contract.title}`,
+      authorizedBy: "buyer",
+    });
+  } catch (error) {
+    const code = cardErrorCode(error);
+    // Anything but a card refusal may be passing; the caller retries under the same key.
+    if (!code) throw error;
+    await failed(ref, code);
+    throw new CardHoldRefused(code);
+  }
+  if (hold.status !== "requires_capture") {
+    // requires_action: the bank wants the buyer present. Release the intent and
+    // leave the contract to the buyer's own Checkout.
+    await deps.stripe.cancelPaymentIntent(hold.id).catch(() => undefined);
+    await failed(hold.id, hold.status);
+    throw new CardHoldRefused(hold.status);
+  }
+  const snapshot = await deps.stripe.retrievePaymentIntent(hold.id);
+  if (snapshot.status !== "requires_capture" || snapshot.contractId !== contract.id || snapshot.amount !== quote.totalCents || snapshot.currency !== quote.currency) {
+    throw new FundingError(409, "Payment does not match this contract");
+  }
+  await deps.ledger.recordPayment({
+    contractId: contract.id,
+    providerRef: hold.id,
+    kind: "charge",
+    amountCents: quote.totalCents,
+    currency: quote.currency,
+    status: "authorized",
+    metadata: { quote, offSession: true, purchase: input.hireRequestId, captureBefore: snapshot.captureBefore },
+    authorizedBy: "human",
+  });
+  await deps.ledger.setPaymentStatus(contract.id, "authorized");
+  // The contract may have been cancelled while the bank was answering. Cancelling
+  // only touches an unfunded contract, so either it saw this hold or this sees it.
+  if ((await deps.ledger.getContract(contract.id))?.status === "Cancelled") {
+    await deps.stripe.cancelPaymentIntent(hold.id);
+    await deps.ledger.updatePayment(hold.id, { status: "failed" });
+    await deps.ledger.setPaymentStatus(contract.id, "unfunded");
+    throw new FundingError(409, "contract was cancelled while it was being paid, so the hold was released");
+  }
+  try {
+    await deps.notify?.({ event: "contract_funded", contractId: contract.id });
+  } catch {
+    // best-effort
+  }
+  return { paymentStatus: "authorized", quote, paymentIntentId: hold.id };
+}
+
+/**
+ * What the 5-minute job needs to finish a hold that stopped halfway: the card,
+ * and the assistant connection the buyer let pay. One-step Buy leaves it out,
+ * because its own consent row (server/purchases.ts) already says.
+ */
+export interface BuyerHoldResume { paymentMethodId: string; hireRequestId: string; linkId: string }
+
+/**
+ * Place the hold the buyer agreed to at Buy, on the card they chose. The same
+ * funding operation key as Checkout and agent holds, so this can never become
+ * a second hold on one contract, and a retry replays the first attempt. No
+ * agent caps apply: the buyer consented to this exact amount. The caller
+ * (server/purchases.ts) checks the consent against the contract first.
+ */
+export async function placeBuyerHold(deps: FundingDeps, input: { contractId: string; buyerProfileId: string; paymentMethodId: string; hireRequestId: string; linkId?: string; onlyKey?: string }) {
+  const resume = input.linkId ? { paymentMethodId: input.paymentMethodId, hireRequestId: input.hireRequestId, linkId: input.linkId } : undefined;
+  return fundingOperation(deps, { contractId: input.contractId, callerProfileId: input.buyerProfileId, resume, onlyKey: input.onlyKey }, "fund_buyer", (key) => buyerHoldCore(deps, input, key));
+}
+

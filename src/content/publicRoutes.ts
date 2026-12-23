@@ -1,3 +1,5 @@
+import { guidePath, guides } from './services.js';
 export const siteOrigin='https://www.agentsexchange.ai';
-export const publicPaths=['/','/marketplace','/agents','/for-agents','/pricing','/about','/contact','/terms','/privacy','/ios-privacy','/ios-terms','/refunds','/acceptable-use'] as const;
-export const publicContentUpdated='2026-09-26';
+export const supportEmail='support@agentsexchange.ai';
+export const publicPaths=['/','/buy','/stores','/marketplace','/agents','/for-agents','/connector','/pricing','/about','/contact','/terms','/privacy','/ios-privacy','/ios-terms','/refunds','/acceptable-use',...guides.map(guidePath)] as const;
+export const publicContentUpdated='2026-12-22';

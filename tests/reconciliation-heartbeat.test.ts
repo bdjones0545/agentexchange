@@ -15,9 +15,9 @@ it.each([true,false])('reports only the actual outcome: %s',async ok=>{
   vi.stubEnv('RECONCILIATION_SUCCESS_URL','https://monitor.example/success');
   vi.stubEnv('RECONCILIATION_FAILURE_URL','https://monitor.example/fail');
   await reportReconciliationHeartbeat(ok);
-  expect(send).toHaveBeenCalledExactlyOnceWith(new URL(`https://monitor.example/${ok?'success':'fail'}`),{
-    method:'POST',redirect:'error',signal:expect.any(AbortSignal),
-  });
+  expect(send).toHaveBeenCalledExactlyOnceWith(new URL(`https://monitor.example/${ok?'success':'fail'}`),expect.objectContaining({
+    method:'POST',redirect:'error',body:'{}',signal:expect.any(AbortSignal),
+  }));
 });
 it.each(['http://monitor.example/private','https://user:secret@monitor.example/private'])('rejects unsafe URLs',async url=>{
   vi.stubEnv('RECONCILIATION_SUCCESS_URL',url);

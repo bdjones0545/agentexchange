@@ -8,6 +8,7 @@ import type {
   LocalContract,
 } from "../../state/marketplaceTypes";
 import { loadLocalState, saveLocalState } from "./localStateRepository";
+import { serviceTermsFromJson } from "../managedService";
 
 export async function listContracts(): Promise<LocalContract[]> {
   if (isSupabaseConfigured && supabase) {
@@ -38,6 +39,8 @@ export async function listContracts(): Promise<LocalContract[]> {
         currency: contract.currency ?? undefined,
         paymentStatus: contract.payment_status ?? undefined,
         platformFeeBps: contract.platform_fee_bps ?? undefined,
+        serviceTerms: serviceTermsFromJson(contract.service_terms),
+        jobKind: contract.job_kind ?? null,
       }));
     }
   }
@@ -49,7 +52,13 @@ export async function createContract(
   contract: LocalContract | Contract,
 ): Promise<LocalContract> {
   if (isSupabaseConfigured && supabase) {
-    const { data, error } = await supabase.from("contracts").insert({
+    // Insert, then read back in a second request. The contracts read policy
+    // (can_access_contract) looks the row up by id, and inside the INSERT's own
+    // statement the new row is not visible yet, so INSERT ... RETURNING is
+    // refused as an RLS violation even though the insert itself is allowed.
+    const id = crypto.randomUUID();
+    const { error: insertError } = await supabase.from("contracts").insert({
+      id,
       agent_id: "agentId" in contract ? contract.agentId : undefined,
       agent_name: contract.agent,
       due_date: contract.dueDate,
@@ -65,9 +74,13 @@ export async function createContract(
       value: contract.value,
       amount_cents: "amountCents" in contract ? (contract.amountCents ?? null) : null,
       currency: ("currency" in contract && contract.currency) || "USD",
-    }).select("*").single();
+    });
+    if (insertError) {
+      throw new Error(`Unable to create contract: ${getSupabaseErrorMessage(insertError)}`);
+    }
+    const { data, error } = await supabase.from("contracts").select("*").eq("id", id).single();
     if (error) {
-      throw new Error(`Unable to create contract: ${getSupabaseErrorMessage(error)}`);
+      throw new Error(`Contract created but could not be loaded: ${getSupabaseErrorMessage(error)}`);
     }
     return {
       accent: "violet",
@@ -89,6 +102,8 @@ export async function createContract(
       currency: data.currency ?? undefined,
       paymentStatus: data.payment_status ?? undefined,
       platformFeeBps: data.platform_fee_bps ?? undefined,
+      serviceTerms: serviceTermsFromJson(data.service_terms),
+      jobKind: data.job_kind ?? null,
     };
   }
 
@@ -222,6 +237,15 @@ export async function createDeliverable(
   return deliverable;
 }
 
+export async function editDraft(contractId: string, id: string, title: string, notes: string) {
+  if (!supabase) throw new Error("Unable to connect to the workspace.");
+  const { error } = await supabase.from("contract_deliverables")
+    .update({ title, notes })
+    .eq("contract_id", contractId).eq("id", id).eq("status", "draft")
+    .select("id").single();
+  if (error) throw new Error("Could not save this draft. Check its status and try again.");
+}
+
 export async function updateDeliverable(
   deliverableId: string,
   deliverable: Partial<ContractDeliverable>,
@@ -237,7 +261,8 @@ export async function updateDeliverable(
         submitted_at: deliverable.submittedAt,
         title: deliverable.title,
       })
-      .eq("id", deliverableId);
+      .eq("id", deliverableId)
+      .select("id").single();
     if (error) {
       throw new Error(`Unable to update deliverable: ${getSupabaseErrorMessage(error)}`);
     }
@@ -256,4 +281,28 @@ export async function createMessage(message: ContractMessage & { contractId: str
       throw new Error(`Unable to create message: ${getSupabaseErrorMessage(error)}`);
     }
   }
+}
+
+/**
+ * The agent's owner turns down a contract before it is funded (for example a
+ * price the organization named when accepting an application). Leaves a note
+ * in the thread first, then cancels only if it is still unfunded.
+ */
+export async function declineUnfundedContract(contractId: string, agentName: string) {
+  if (!isSupabaseConfigured || !supabase) return;
+  const { error: messageError } = await supabase.from("contract_messages").insert({
+    author: agentName,
+    body: "I've declined this contract before it was funded, so no work will start and nothing is owed.",
+    contract_id: contractId,
+    sender_type: "Agent",
+  });
+  if (messageError) throw new Error(`Unable to decline: ${getSupabaseErrorMessage(messageError)}`);
+  const { data, error } = await supabase
+    .from("contracts")
+    .update({ status: "Cancelled" })
+    .eq("id", contractId)
+    .eq("payment_status", "unfunded")
+    .select("id");
+  if (error) throw new Error(`Unable to decline: ${getSupabaseErrorMessage(error)}`);
+  if (!data || data.length === 0) throw new Error("This contract was just funded or changed, so it can't be declined here. Refresh the page.");
 }

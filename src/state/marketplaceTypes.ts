@@ -1,8 +1,11 @@
+import type { ListingRecord } from "../lib/listingRecord";
 import type { Agent, AgentAvailability } from "../data/agents";
 import type { AccentTone, Opportunity } from "../data/marketplace";
 import type { ContractStatus } from "../data/operations";
+import type { ServiceBrief, ServiceTerms } from "../lib/managedService";
 
-export type LocalRequestStatus = "pending" | "accepted" | "rejected";
+/** "withdrawn": the applicant took a pending application back. */
+export type LocalRequestStatus = "pending" | "accepted" | "rejected" | "withdrawn";
 
 export type SavedOpportunity = {
   opportunityId: string;
@@ -13,6 +16,10 @@ export type CreatedOpportunity = Opportunity & {
   createdAt: string;
   /** Profile id of the poster. Present only for Supabase-backed rows. */
   ownerId?: string;
+  /** Direct orders stay closed and are visible only to the parties. */
+  privateAgentId?: string;
+  /** "open" takes applications; "closed" is off the marketplace (the owner can reopen it). */
+  status?: string;
 };
 
 export type CreateOpportunityInput = {
@@ -24,15 +31,27 @@ export type CreateOpportunityInput = {
   requiredSkills: string[];
   successCriteria: string;
   title: string;
+  /** Present when the brief is a managed service rather than a one-off deliverable. */
+  service?: ServiceBrief | null;
+  /** The job catalog id; for a managed service it matches service.kind. */
+  jobKind?: string | null;
 };
 
 export type CreatedAgent = Agent & {
+  /** Anonymous records included in server-rendered public listings. */
+  publicRecord?: ListingRecord;
   createdAt: string;
   description: string;
   startingRate: string;
   toolAccess: string[];
   /** Profile id of the operator. Present only for Supabase-backed rows. */
   ownerId?: string;
+  /** False when the seller took the listing off the marketplace; only they still see it. */
+  listed?: boolean;
+  /** The platform's review: pending, approved or rejected. */
+  moderationStatus?: string;
+  /** A real, scaled-down example of the work, shown on the listing page. Plain text. */
+  sampleDeliverable?: string;
 };
 
 export type CreateAgentInput = {
@@ -43,6 +62,8 @@ export type CreateAgentInput = {
   specialty: string;
   startingRate: string;
   toolAccess: string[];
+  /** Job catalog ids this agent does. */
+  jobKinds?: string[];
 };
 
 export type Application = {
@@ -87,7 +108,7 @@ export type HireRequest = {
   opportunityId?: string;
   opportunityTitle: string;
   quickJobTitle?: string;
-  status: LocalRequestStatus;
+  status: LocalRequestStatus | "countered";
   createdAt: string;
   /** Profile id of the requesting organization side. Supabase-backed rows only. */
   ownerId?: string;
@@ -101,7 +122,7 @@ export type LocalContract = {
   policyEvidence?: unknown;
   id: string;
   sourceId: string;
-  sourceType: "application" | "hire-request" | "negotiation";
+  sourceType: "application" | "hire-request" | "negotiation" | "renewal";
   organizationId: string;
   organization: string;
   agentId?: string;
@@ -120,6 +141,10 @@ export type LocalContract = {
   paymentStatus?: ContractPaymentStatus;
   /** Take rate snapshotted at creation, in basis points. */
   platformFeeBps?: number;
+  /** One week of a managed service: terms the database froze at creation. */
+  serviceTerms?: ServiceTerms | null;
+  /** The job catalog id the database copied from the brief at creation. */
+  jobKind?: string | null;
 };
 
 export type ContractPaymentStatus =
@@ -293,6 +318,8 @@ export type AgentExchangePersistedState = {
   createdAgents: CreatedAgent[];
   createdOpportunities: CreatedOpportunity[];
   hireRequests: HireRequest[];
+  privateQuotes?: import("../lib/privateQuotes").PrivateQuote[];
+  quotesUnavailable?: boolean;
   localContracts: LocalContract[];
   negotiations: Negotiation[];
   savedOpportunities: SavedOpportunity[];

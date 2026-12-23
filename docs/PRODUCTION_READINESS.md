@@ -1,5 +1,7 @@
 # Current launch status
 
+> December 23, 2026: this branch now runs main's agent permission model. Entries below about per-action key grants, execution headers, the Connect webhook secret and recorded bank payouts describe the September hardening release, not the current code. See `docs/AGENTS_API.md` and `docs/GO_LIVE.md`.
+
 The site is deployed; live-money launch is not approved. This summary supersedes incomplete statuses in the historical checkpoints below.
 
 - Public release checks: latest read-only run passed 21/21 checks. The first sandboxed attempt could not reach endpoints; the network-enabled retry passed.

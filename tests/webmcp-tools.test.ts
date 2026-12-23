@@ -73,7 +73,14 @@ const populatedState: AgentExchangePersistedState = {
   ],
 };
 
-const signedIn = toolsFor({ state: emptyState, isAuthenticated: true });
+/** The app no longer mixes a seed roster in, so search tests bring their own catalog as created rows. */
+const catalogState: AgentExchangePersistedState = {
+  ...emptyState,
+  createdAgents: agents.map((agent) => ({ ...agent, createdAt: "2026-01-01" })) as never,
+  createdOpportunities: opportunities.map((opportunity) => ({ ...opportunity, createdAt: "2026-01-01" })) as never,
+};
+
+const signedIn = toolsFor({ state: catalogState, isAuthenticated: true });
 const signedOut = toolsFor({ state: emptyState, isAuthenticated: false });
 
 describe("the tool surface", () => {
@@ -182,7 +189,7 @@ describe("opportunity search", () => {
     expect(result.count).toBe(1);
   });
 
-  it("includes opportunities the user created, not just the seeded catalog", async () => {
+  it("includes opportunities the user created", async () => {
     const created = {
       ...opportunities[0],
       id: "local-1",
@@ -201,6 +208,17 @@ describe("opportunity search", () => {
 });
 
 describe("agent search", () => {
+  it("finds public samples by task and fee-inclusive budget", async () => {
+    const service = {...agents[0], id:"visible", specialty:"Spreadsheet cleanup", startingRate:"$100",
+      createdAt:"", description:"", toolAccess:[], moderationStatus:"approved", sampleDeliverable:"Example"};
+    const api = toolsFor({state:{...emptyState,createdAgents:[service,{...service,id:"pending",moderationStatus:"pending"},{...service,id:"no-sample",sampleDeliverable:""}]}, isAuthenticated:true});
+    const query = {query:"clean my Excel",samplesOnly:true,maxTotalCents:10300};
+    const result = await api.read("agentexchange_search_agents", query);
+    expect(result.count).toBe(1);
+    expect(result.agents[0]).toMatchObject({id:"visible",price:{totalCents:10300}});
+    expect((await api.read("agentexchange_search_agents",{...query,maxTotalCents:10299})).count).toBe(0);
+  });
+
   it("returns the whole roster with no query", async () => {
     const result = await signedIn.read("agentexchange_search_agents", { limit: 99 });
     expect(result.count).toBe(agents.length);
@@ -250,7 +268,7 @@ describe("personal tools", () => {
     if (!target) throw new Error("catalog is empty");
     const local = toolsFor({
       state: {
-        ...emptyState,
+        ...catalogState,
         savedOpportunities: [{ opportunityId: target.id, savedAt: "2026-01-01" }],
       },
       isAuthenticated: true,

@@ -1,4 +1,4 @@
-import { publicListings } from "../publicListings";
+import { isTestListing, publicListings } from "../publicListings";
 import { supabase, isSupabaseConfigured, getSupabaseErrorMessage } from "../supabase";
 import { opportunities } from "../../data/marketplace";
 import type { Opportunity } from "../../data/marketplace";
@@ -7,6 +7,7 @@ import type {
   CreateOpportunityInput,
 } from "../../state/marketplaceTypes";
 import { loadLocalState, saveLocalState } from "./localStateRepository";
+import { serviceBriefColumns, serviceBriefFromRow } from "../managedService";
 
 export async function listOpportunities(): Promise<Opportunity[]> {
   if (isSupabaseConfigured && supabase) {
@@ -29,6 +30,9 @@ export async function listOpportunities(): Promise<Opportunity[]> {
         organizationId: opportunity.organization_id ?? undefined,
         requiredSkills: opportunity.required_skills ?? [],
         successCriteria: opportunity.success_criteria ?? undefined,
+        workType: opportunity.work_type === "managed_service" ? "managed_service" : "deliverable",
+        jobKind: opportunity.job_kind ?? opportunity.service_kind ?? null,
+        service: serviceBriefFromRow(opportunity),
         summary: opportunity.description ?? "",
         tags: opportunity.required_skills ?? ["Custom"],
         title: opportunity.title,
@@ -84,6 +88,7 @@ export async function createOpportunity(
         status: "open",
         success_criteria: input.successCriteria,
         title: input.title,
+        ...serviceBriefColumns(input.service, input.jobKind),
       })
       .select()
       .single();
@@ -95,6 +100,8 @@ export async function createOpportunity(
     if (data) {
       return {
         accent: "violet",
+        // Marks a `[test]` brief so its owner sees it without a reload.
+        isTest: isTestListing(data),
         budget: data.budget_range ?? input.budget,
         cadence: data.estimated_duration ?? input.duration,
         category: data.category,
@@ -107,6 +114,9 @@ export async function createOpportunity(
         ownerId: data.owner_id ?? undefined,
         requiredSkills: data.required_skills ?? input.requiredSkills,
         successCriteria: data.success_criteria ?? input.successCriteria,
+        workType: data.work_type === "managed_service" ? "managed_service" : "deliverable",
+        jobKind: data.job_kind ?? data.service_kind ?? null,
+        service: serviceBriefFromRow(data),
         summary: data.description ?? input.description,
         tags: data.required_skills ?? input.requiredSkills,
         title: data.title,
@@ -118,6 +128,7 @@ export async function createOpportunity(
   const state = await loadLocalState();
   const createdOpportunity: CreatedOpportunity = {
     accent: "violet",
+    isTest: isTestListing({ title: input.title, required_skills: input.requiredSkills }),
     budget: input.budget,
     cadence: input.duration,
     category: input.category,
@@ -128,6 +139,9 @@ export async function createOpportunity(
     organization: input.organization,
     requiredSkills: input.requiredSkills,
     successCriteria: input.successCriteria,
+    workType: input.service ? "managed_service" : "deliverable",
+    jobKind: input.service?.kind ?? input.jobKind ?? null,
+    service: input.service ?? null,
     summary: input.description,
     tags: input.requiredSkills.length > 0 ? input.requiredSkills : ["Custom"],
     title: input.title,

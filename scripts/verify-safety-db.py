@@ -38,7 +38,7 @@ alter default privileges in schema public grant all on sequences to anon,authent
         sql((ROOT/'supabase/schema.sql').read_text())
         for pattern in ['*_payment_infrastructure.sql','*_bounded_marketplace_authority.sql','*_agent_readonly_authority.sql','*_account_self_deletion.sql']:
             sql(next((ROOT/'supabase/migrations').glob(pattern)).read_text())
-        sql(next((ROOT/'supabase/migrations').glob('*_native_safety_and_deletion_requests.sql')).read_text())
+        # schema.sql already holds the safety and deletion-request migration, which is not re-runnable.
         users=['10000000-0000-4000-8000-000000000001','10000000-0000-4000-8000-000000000002','10000000-0000-4000-8000-000000000003']
         for i,u in enumerate(users): sql(f"insert into auth.users(id,email) values('{u}','safety{i}@example.invalid')")
         profiles=[sql(f"select id from profiles where user_id='{u}'") for u in users]

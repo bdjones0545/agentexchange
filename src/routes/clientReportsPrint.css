@@ -1,0 +1,9 @@
+@media print {
+  body:has(.client-paper) *:not(:has(.client-paper), .client-paper, .client-paper *) { display:none !important }
+  body:has(.client-paper), body :has(.client-paper) {
+    display:block !important; background:white !important; overflow:visible !important;
+    height:auto !important; min-height:0 !important; max-width:none !important;
+    padding:0 !important; margin:0 !important; border:0 !important; box-shadow:none !important;
+    animation:none !important;
+  }
+}

@@ -4,7 +4,7 @@
 
 The reconciliation cron runs every five minutes. The launch-readiness handler returns 200 only when `failed=0` and `needsReview=0`; otherwise 503. Unexpected runner errors return 500. All responses are uncached. Inspect the structured `payment_reconciliation` event in Vercel runtime logs. Logs contain counters and a generic failure category, never card details, journal requests or credentials.
 
-Configure the production alert to detect non-2xx responses on `/api/reconcile-payments` and missed scheduled executions. Route it to an owner-confirmed monitored destination and test delivery. This repository does not claim an external alert is configured.
+Each run pings an external monitor when `RECONCILIATION_SUCCESS_URL` and `RECONCILIATION_FAILURE_URL` are set (setup: `docs/GO_LIVE.md`, section 7). A failure ping, or no ping for longer than the grace period, alerts the owner. A run fails when `failed`, `needsReview` or `attention` is above zero; `attention` counts delivered work within 24 hours of losing its card hold that the platform may not release automatically (quality check not passed, dispute open, or delivered too late). Open the contract and decide it before the hold lapses. Until the monitor URLs are set, nothing is sent.
 
 ## Investigate without moving money
 
@@ -22,7 +22,7 @@ Configure the production alert to detect non-2xx responses on `/api/reconcile-pa
 - Ambiguous operation older than 23 hours: inspect Stripe before any further attempt. Do not delete the operation or invent a new key; the provider's idempotency retention may expire.
 - Expired/canceled authorization or authentication-required card: the current pilot has no automatic reauthorization or hosted recovery. Escalate to the operator; do not promise unattended completion or mark the contract funded.
 - Seller awaiting verification: complete hosted requirements, then allow reconciliation to recheck capability state and transfer eligibility.
-- Refund/dispute: resolve through an authorized operator in Stripe according to approved policy. Verify the cumulative refund and corresponding seller reversal. Failed reversals need manual follow-up; a won dispute does not trigger automatic retransfer.
+- Refund/dispute: resolve through an authorized operator in Stripe according to approved policy. Verify the cumulative refund and corresponding seller reversal. After a win, check for a restoration in `restore_ref` before taking any action. Reconciliation can restore the remaining seller share once. Investigate failed reversals and any change to the original destination.
 - Possible duplicate charge or unauthorized access: pause affected processing through the existing operational controls, preserve evidence and involve the account owner. Never repair this by deleting financial records.
 
 ## Acceptance evidence still needed

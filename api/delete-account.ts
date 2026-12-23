@@ -1,3 +1,6 @@
+// POST /api/delete-account {confirmation: 'DELETE', requestVersion: 2}
+// The iPhone and iPad app's account deletion. The website uses DELETE /api/account.
+import { lookup } from '../server/agencyBilling.js';
 import { bearerToken, callerProfile } from '../server/caller.js';
 import { readServerEnv } from '../server/config.js';
 import { serviceClient } from '../server/service.js';
@@ -17,6 +20,9 @@ export async function POST(request: Request) {
     const signedIn=Date.parse(user.last_sign_in_at ?? '');
     if(!Number.isFinite(signedIn) || Date.now()-signedIn>10*60*1000) return respond('Sign out and sign in again, then retry within 10 minutes.',403);
     const admin=serviceClient();
+    // Same rule as the website: a running plan is closed first, never deleted or queued.
+    const plan=await lookup(admin,'profile_id',caller.profileId);
+    if(plan?.subscription_id || plan?.attempt) return respond('Your account has an Agency plan. Close it on the AgentExchange website, wait for it to end, then delete your account.',409);
     const ready=await admin.rpc('account_deletion_ready',{target:caller.profileId});
     if(ready.error) return respond('Account deletion is temporarily unavailable.',503);
     if(ready.data!==true) {

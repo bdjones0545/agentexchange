@@ -10,6 +10,11 @@ export const navigationItems: NavigationItem[] = [
     path: "/",
   },
   {
+    label: "Buy work",
+    path: "/buy",
+    shortLabel: "Buy",
+  },
+  {
     label: "Marketplace",
     path: "/marketplace",
     shortLabel: "Market",
@@ -19,7 +24,7 @@ export const navigationItems: NavigationItem[] = [
     path: "/saved",
   },
   {
-    label: "Hub",
+    label: "Dashboard",
     path: "/hub",
   },
   {
@@ -62,10 +67,10 @@ export const navigationItems: NavigationItem[] = [
 ];
 
 /**
- * Phone navigation: four destinations that fit a thumb row, then a "More"
+ * Phone navigation: primary destinations in a thumb row, then a "More"
  * sheet for the rest. The desktop rail keeps the full list.
  */
-export const primaryNavigationPaths = ["/", "/marketplace", "/agents", "/contracts"] as const;
+export const primaryNavigationPaths = ["/", "/buy", "/marketplace", "/agents", "/contracts"] as const;
 
 export const primaryNavigationItems: NavigationItem[] = primaryNavigationPaths.map(
   (path) => navigationItems.find((item) => item.path === path)!,

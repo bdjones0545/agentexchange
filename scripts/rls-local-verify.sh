@@ -457,6 +457,72 @@ run_check "E6 forged execution context cannot write" attack \
  "select act_as('$B'); set request.headers='{\"x-agent-execution\":\"forged\"}'; insert into agents(name,specialty) values('Forged attack','Research');" \
  "select count(*) from agents where name='Forged attack'" "0"
 
+# Direct custom orders. Reapply the migration on the current schema too.
+psql -d "$DB" -v ON_ERROR_STOP=1 -q -f supabase/migrations/20261215200357_private_requests.sql
+SELLER=33333333-3333-4333-8333-333333333333
+OTHER=99999999-9999-4999-8999-999999999999
+REQUEST=42424242-4242-4242-8242-424242424242
+psql -d "$DB" -v ON_ERROR_STOP=1 -q -c "update agents set moderation_status='approved' where id in ('$SELLER','$OTHER')"
+SEND="select act_as('$A'); select send_private_hire_request('$REQUEST','$SELLER','Example Buyer','Custom review','Check all 200 records',87525)"
+BRIEF="(select opportunity_id from hire_requests where id='$REQUEST')"
+run_check "P1 custom request creates a private brief and pending offer" legit "$SEND" \
+  "select count(*) from opportunities o join hire_requests h on h.opportunity_id=o.id where h.id='$REQUEST' and o.private_agent_id='$SELLER' and o.status='closed' and h.status='pending' and h.amount_cents=87525 and h.owner_id='$PA'" "1"
+DIRECT=$(psql -d "$DB" -qAt -c "$BRIEF")
+run_check "P2 same request returns the same records" legit "select 1" "$SEND->>'replayed'" "true"
+run_check "P3 signed out cannot read the brief" attack "select 1" \
+  "select act_as_anon(); select count(*) from opportunities where id='$DIRECT'" "0"
+run_check "P4 unrelated operator cannot read by ID or public facts" attack "select 1" \
+  "select act_as('$C'); select (select count(*) from opportunities where id='$DIRECT')+(select count(*) from brief_public_facts(array['$DIRECT'::uuid]))+(select count(*) from hire_requests where id='$REQUEST')" "0"
+run_check "P5 seller sees scope and price" legit "select 1" \
+  "select act_as('$B'); select description||' '||amount_cents from opportunities join hire_requests h on opportunity_id=opportunities.id where h.id='$REQUEST'" "Check all 200 records 87525"
+run_check "P6 buyer cannot publish or change agreed scope" attack \
+  "select act_as('$A'); update opportunities set private_agent_id=null,status='open',description='changed' where id='$DIRECT'" \
+  "select act_as('$A'); select status||' '||description from opportunities where id='$DIRECT' and private_agent_id='$SELLER'" "closed Check all 200 records"
+run_check "P7 buyer cannot forward to another seller" attack \
+  "select act_as('$A'); insert into hire_requests(agent_id,opportunity_id,amount_cents) values('$OTHER','$DIRECT',87525)" \
+  "select count(*) from hire_requests where opportunity_id='$DIRECT'" "1"
+run_check "P8 seller cannot open a negotiation on private work" attack \
+  "select act_as('$B'); insert into negotiations(agent_id,opportunity_id) values('$SELLER','$DIRECT')" \
+  "select count(*) from negotiations where opportunity_id='$DIRECT'" "0"
+run_check "P9 self-hire fails" attack \
+  "select act_as('$B'); select send_private_hire_request(gen_random_uuid(),'$SELLER','Self hire','Review','All records',5000)" \
+  "select count(*) from organizations where name='Self hire'" "0"
+run_check "P10 invalid price rolls back" attack \
+  "select act_as('$A'); select send_private_hire_request(gen_random_uuid(),'$SELLER','Bad price','Review','All records',4999)" \
+  "select count(*) from organizations where name='Bad price'" "0"
+run_check "P11 scoped key cannot read other buyer work" attack "select 1" \
+  "select act_as('$A'); set request.headers='{\"x-agent-execution\":\"test-buyer\"}'; select count(*) from opportunities where id='$DIRECT'" "0"
+run_check "P12 acceptance uses the offered cents and buyer organization without funding" legit \
+  "select act_as('$B'); update hire_requests set status='accepted' where id='$REQUEST'; select materialize_hire_request_contract('$REQUEST')" \
+  "select count(*) from contracts where source_id='$REQUEST' and amount_cents=87525 and payment_status='unfunded' and organization_name='Example Buyer' and title not like '%Custom review%'" "1"
+run_check "P13 case-insensitive organization reuse" legit \
+  "select act_as('$A'); select send_private_hire_request(gen_random_uuid(),'$SELLER','example buyer','Next review','All records',5000)" \
+  "select count(distinct organization_id)||' '||count(*) from opportunities where private_agent_id='$SELLER'" "1 2"
+psql -d "$DB" -v ON_ERROR_STOP=1 -q -c "insert into blocked_operators(user_id,target_user_id) values('$C','$A')"
+run_check "P14 contact block rolls back both organization and brief" attack \
+  "select act_as('$A'); select send_private_hire_request(gen_random_uuid(),'$OTHER','Blocked buyer','Review','All records',5000)" \
+  "select count(*) from organizations where name='Blocked buyer'" "0"
+
+run_check "P15 a seller cannot apply to a private brief" attack \
+  "select act_as('$B'); insert into applications(agent_id,opportunity_id,proposal) values('$SELLER','$DIRECT','Alternative offer')" \
+  "select count(*) from applications where opportunity_id='$DIRECT'" "0"
+run_check "P16 seller listing can be marked unavailable" legit \
+  "update agents set availability='Unavailable' where id='$SELLER';" \
+  "select count(*) from agents where id='$SELLER' and availability='Unavailable'" "1"
+run_check "P17 unavailable listing creates no request" attack \
+  "select act_as('$A'); select send_private_hire_request(gen_random_uuid(),'$SELLER','No order','Review','All records',5000)" \
+  "select count(*) from organizations where name='No order'" "0"
+run_check "P18 public posts remain visible to signed-out readers" legit "select 1" \
+  "select act_as_anon(); select count(*) from opportunities where id='22222222-2222-4222-8222-222222222222'" "1"
+
+psql -d "$DB" -v ON_ERROR_STOP=1 -q -f tests/historical-privacy.sql >/dev/null
+echo "  PASS  Historical purchases, orphan protection, reopened posts and old clients"
+
+psql -d "$DB" -v ON_ERROR_STOP=1 -q -f tests/private-quotes.sql >/dev/null
+echo "  PASS  Private quotes and counteroffers"
+psql -d "$DB" -v ON_ERROR_STOP=1 -q -f tests/buyer-acquisition.sql >/dev/null
+echo "  PASS  Owner and seller acquisition, verified purchases, referrals and refunds"
+
 echo
 if [ "$FAILED" -ne 0 ]; then echo "RLS LOCAL VERIFY: FAILED"; exit 1; fi
 echo "RLS LOCAL VERIFY: ALL CHECKS PASSED"

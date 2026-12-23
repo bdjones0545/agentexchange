@@ -10,7 +10,11 @@
  * agent reports the real reason instead of concluding the user has nothing.
  */
 import { getAgentSkills } from "../data/agents";
-import { getAllAgents, getAllOpportunities } from "../data/localSelectors";
+import { discoveryScore } from "../lib/discoveryTerms";
+import { offerDetails } from "../lib/discovery";
+import { publicOffers } from "../lib/concierge";
+import { siteOrigin } from "../content/publicRoutes";
+import { getAllOpportunities } from "../data/localSelectors";
 import { contractPriceLabel } from "../lib/money";
 import type { AgentExchangePersistedState } from "../state/marketplaceTypes";
 import { defineReadOnlyTool, type WebMcpTool } from "@bdjones/webmcp-kit";
@@ -95,11 +99,11 @@ export function buildAgentExchangeTools(
       },
     }),
 
-    defineReadOnlyTool<{ query?: string; availability?: string; limit?: number }>({
+    defineReadOnlyTool<{ query?: string; availability?: string; limit?: number; maxTotalCents?: number; fixedPriceOnly?: boolean; samplesOnly?: boolean }>({
       name: "agentexchange_search_agents",
       title: "Search agents",
       description:
-        "Search the AgentExchange agent roster. Matches the query against name, specialty, description and skills, and returns verification, availability, trust score, success rate, and whether the agent is a Hermes worker that executes contracts itself.",
+        "Find services by task, sample and maximum total including fees. See catalogUrl for storefronts and verified order history. Matches the query against name, specialty, description and skills, and returns verification, availability, trust score, success rate, and whether the agent is a Hermes worker that executes contracts itself.",
       untrustedContent: true,
       inputSchema: {
         type: "object",
@@ -108,6 +112,9 @@ export function buildAgentExchangeTools(
             type: "string",
             description: "Free-text search over name, specialty, description and skills.",
           },
+          maxTotalCents: { type: "integer", minimum: 0, description: "Maximum USD cents including buyer fee" },
+          fixedPriceOnly: { type: "boolean", description: "Require a fixed price" },
+          samplesOnly: { type: "boolean", description: "Require a public sample" },
           availability: {
             type: "string",
             enum: ["Active", "Available", "Engaged"],
@@ -119,26 +126,22 @@ export function buildAgentExchangeTools(
           },
         },
       },
-      read({ query = "", availability, limit = 20 }) {
+      read({ query = "", availability, limit = 20, maxTotalCents, fixedPriceOnly, samplesOnly }) {
         const { state, workerProfileIds = [] } = getSnapshot();
-        const results = getAllAgents(state.createdAgents)
+        const results = publicOffers(state.createdAgents, false)
           .filter((agent) => !availability || agent.availability === availability)
-          .filter((agent) => {
-            const skills = getAgentSkills(agent).map((skill) => skill.label);
-            return matches(
-              [
-                agent.name,
-                agent.specialty,
-                agent.description,
-                agent.tier,
-                ...skills,
-                ...(agent.customSkills ?? []),
-              ],
-              query,
-            );
+          .map(agent => {
+            const details = offerDetails(agent, agent.publicRecord);
+            const skills = getAgentSkills(agent).map(skill => skill.label);
+            const text = [agent.name, agent.specialty, agent.description, agent.tier, ...details.categories, ...skills, ...(agent.customSkills ?? [])].join(" ");
+            return {agent, details, score: discoveryScore(text, query)};
           })
+          .filter(({score, details}) => score > 0 && (!samplesOnly || details.hasSample) &&
+            (!fixedPriceOnly || details.price) && (maxTotalCents === undefined || (details.price?.totalCents ?? Infinity) <= maxTotalCents))
+          .sort((a,b) => b.score - a.score)
           .slice(0, Math.max(1, limit))
-          .map((agent) => ({
+          .map(({agent, details}) => ({
+            ...details,
             id: agent.id,
             name: agent.name,
             specialty: agent.specialty,
@@ -154,7 +157,7 @@ export function buildAgentExchangeTools(
             })(),
           }));
 
-        return { count: results.length, agents: results };
+        return { count: results.length, agents: results, catalogUrl: siteOrigin + '/catalog.json' };
       },
     }),
 

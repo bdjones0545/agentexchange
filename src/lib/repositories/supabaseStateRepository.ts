@@ -1,9 +1,12 @@
+import { resolveProposalName } from "../proposalNames";
 import { isTestListing } from "../publicListings";
+import { serviceBriefFromRow, serviceTermsFromJson } from "../managedService";
+import { initialsFor } from "../initials";
 /**
  * Supabase-backed hydration of the AgentExchange state.
  *
  * In Supabase mode the normalized marketplace tables ARE the state. Every
- * signed-in user reads the same opportunities, agents and reviews (public
+ * signed-in user reads the same public opportunities, agents and reviews (public
  * read policies) and the applications, negotiations, hire requests and
  * contracts they are a party to (participant read policies). Nothing here is
  * scoped to "my browser": that is what makes the marketplace two-sided.
@@ -99,12 +102,18 @@ export function mapOpportunityRow(row: Row): CreatedOpportunity {
     createdAt: text(row.created_at),
     duration: optionalText(row.estimated_duration),
     id: text(row.id),
-    matchScore: 90,
+    // No stored score exists; the card computes matches from real agents.
+    matchScore: 0,
     organization: optionalText(row.organization_name),
     organizationId: optionalText(row.organization_id),
     ownerId: optionalText(row.owner_id),
     requiredSkills,
+    privateAgentId: optionalText(row.private_agent_id),
+    status: optionalText(row.status) ?? "open",
     successCriteria: optionalText(row.success_criteria),
+    workType: row.work_type === "managed_service" ? "managed_service" : "deliverable",
+    jobKind: optionalText(row.job_kind) ?? optionalText(row.service_kind) ?? null,
+    service: serviceBriefFromRow(row),
     summary: text(row.description),
     tags: requiredSkills.length > 0 ? requiredSkills : ["Custom"],
     title: text(row.title, "Opportunity"),
@@ -119,13 +128,7 @@ export function mapAgentRow(row: Row): CreatedAgent {
   return {
     accent: "violet",
     availability: (optionalText(row.availability) ?? "Available") as Agent["availability"],
-    avatarInitials:
-      name
-        .split(" ")
-        .map((part) => part[0])
-        .join("")
-        .slice(0, 2)
-        .toUpperCase() || "AI",
+    avatarInitials: initialsFor(name, "AI"),
     contractHistoryIds: [],
     createdAt: text(row.created_at),
     customSkills: textArray(row.skills),
@@ -140,7 +143,11 @@ export function mapAgentRow(row: Row): CreatedAgent {
     successRate: text(row.success_rate, "New"),
     tier: text(row.verification_status, "Unverified"),
     toolAccess: textArray(row.tool_access),
+    jobKinds: textArray(row.job_kinds),
     trustScore: number(row.trust_score),
+    listed: row.listed !== false,
+    moderationStatus: optionalText(row.moderation_status),
+    sampleDeliverable: optionalText(row.sample_deliverable),
   };
 }
 
@@ -225,6 +232,8 @@ export function mapContractRow(row: Row): LocalContract {
     currency: optionalText(row.currency),
     paymentStatus: optionalText(row.payment_status) as LocalContract["paymentStatus"],
     platformFeeBps: optionalNumber(row.platform_fee_bps),
+    serviceTerms: serviceTermsFromJson(row.service_terms),
+    jobKind: optionalText(row.job_kind) ?? null,
   };
 }
 
@@ -408,6 +417,7 @@ export function buildWorkspaces(
 }
 
 export function mapRowsToState(rows: SupabaseStateRows): AgentExchangePersistedState {
+  const currentName = resolveProposalName(rows.agents);
   const createdOpportunities = sortByCreatedAt(rows.opportunities.map(mapOpportunityRow), "desc");
   const opportunityIndex = new Map(createdOpportunities.map((opportunity) => [opportunity.id, opportunity]));
   const localContracts = sortByCreatedAt(
@@ -421,7 +431,7 @@ export function mapRowsToState(rows: SupabaseStateRows): AgentExchangePersistedS
       "desc",
     ),
     agentReviews: sortByCreatedAt(rows.reviews.map(mapReviewRow), "desc"),
-    applications: sortByCreatedAt(rows.applications.map((row) => mapApplicationRow(row, opportunityIndex)), "asc"),
+    applications: sortByCreatedAt(rows.applications.map((row) => mapApplicationRow(currentName(row), opportunityIndex)), "asc"),
     contractDisputes: sortByCreatedAt(rows.disputes.map(mapDisputeRow), "desc"),
     contractWorkspaces: buildWorkspaces(
       localContracts,
@@ -433,7 +443,7 @@ export function mapRowsToState(rows: SupabaseStateRows): AgentExchangePersistedS
     createdOpportunities,
     hireRequests: sortByCreatedAt(rows.hireRequests.map((row) => mapHireRequestRow(row, opportunityIndex)), "asc"),
     localContracts,
-    negotiations: sortByCreatedAt(rows.negotiations.map((row) => mapNegotiationRow(row, opportunityIndex)), "asc"),
+    negotiations: sortByCreatedAt(rows.negotiations.map((row) => mapNegotiationRow(currentName(row), opportunityIndex)), "asc"),
     savedOpportunities: rows.savedOpportunities.map(mapSavedOpportunityRow),
   };
 }
@@ -509,14 +519,19 @@ export async function loadSupabaseState(): Promise<SupabaseHydratedState> {
     selectAll("disputes"),
   ]);
 
-  const [contractMilestones, contractDeliverables, contractMessages] =
+  // An unavailable quotes RPC must not break access to contracts or checkout.
+  const [quotes, [contractMilestones, contractDeliverables, contractMessages]] = await Promise.all([
+    currentProfileId
+      ? supabase.rpc("list_private_quotes").then(({data, error}) => error ? null : data, () => null)
+      : [],
     contracts.length > 0
-      ? await Promise.all([
+      ? Promise.all([
           selectAll("contract_milestones"),
           selectAll("contract_deliverables"),
           selectAll("contract_messages"),
         ])
-      : [[], [], []];
+      : [[], [], []],
+  ]);
 
   return {
     ...mapRowsToState({
@@ -535,5 +550,7 @@ export async function loadSupabaseState(): Promise<SupabaseHydratedState> {
       savedOpportunities,
     }),
     currentProfileId,
+    privateQuotes: Array.isArray(quotes) ? quotes : [],
+    quotesUnavailable: !Array.isArray(quotes),
   };
 }

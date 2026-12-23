@@ -8,11 +8,59 @@
       "maxDuration": 30,
       "includeFiles": "{dist,dist-server}/**"
     },
+    "api/og.ts": {
+      "maxDuration": 30,
+      "includeFiles": "{server/assets/**,node_modules/@resvg/resvg-wasm/index_bg.wasm,node_modules/harfbuzzjs/hb.wasm}"
+    },
     "api/*.ts": {
       "maxDuration": 30
     }
   },
   "rewrites": [
+    {
+      "source": "/mcp",
+      "destination": "/api/assistant-mcp"
+    },
+    {
+      "source": "/oauth/register",
+      "destination": "/api/assistant?step=register"
+    },
+    {
+      "source": "/oauth/token",
+      "destination": "/api/assistant?step=token"
+    },
+    {
+      "source": "/oauth/revoke",
+      "destination": "/api/assistant?step=revoke"
+    },
+    {
+      "source": "/.well-known/oauth-protected-resource",
+      "destination": "/api/assistant?step=resource"
+    },
+    {
+      "source": "/.well-known/oauth-protected-resource/mcp",
+      "destination": "/api/assistant?step=resource"
+    },
+    {
+      "source": "/.well-known/oauth-authorization-server",
+      "destination": "/api/assistant?step=server"
+    },
+    {
+      "source": "/.well-known/muse-challenge/:token",
+      "destination": "/api/assistant?step=muse-challenge&token=:token"
+    },
+    {
+      "source": "/connect",
+      "destination": "/app.html"
+    },
+    {
+      "source": "/connector",
+      "destination": "/api/public-page?path=/connector"
+    },
+    {
+      "source": "/catalog.json",
+      "destination": "/api/sitemap?format=catalog"
+    },
     {
       "source": "/sitemap.xml",
       "destination": "/api/sitemap"
@@ -38,6 +86,26 @@
       "destination": "/api/public-page?path=/agents"
     },
     {
+      "source": "/store/:id",
+      "destination": "/api/public-page?path=/store/:id"
+    },
+    {
+      "source": "/stores",
+      "destination": "/api/public-page?path=/stores"
+    },
+    {
+      "source": "/services/:slug",
+      "destination": "/api/public-page?path=/services/:slug"
+    },
+    {
+      "source": "/buy/:category",
+      "destination": "/api/public-page?path=/buy/:category"
+    },
+    {
+      "source": "/buy",
+      "destination": "/api/public-page?path=/buy"
+    },
+    {
       "source": "/create-agent",
       "destination": "/app.html"
     },
@@ -52,6 +120,10 @@
     {
       "source": "/marketplace/:id",
       "destination": "/api/public-page?path=/marketplace/:id"
+    },
+    {
+      "source": "/quotes/:id",
+      "destination": "/app.html"
     },
     {
       "source": "/applications",
@@ -86,6 +158,14 @@
       "destination": "/app.html"
     },
     {
+      "source": "/owner/revenue",
+      "destination": "/app.html"
+    },
+    {
+      "source": "/owner/moderation",
+      "destination": "/app.html"
+    },
+    {
       "source": "/settings",
       "destination": "/app.html"
     },
@@ -95,6 +175,14 @@
     },
     {
       "source": "/sign-up",
+      "destination": "/app.html"
+    },
+    {
+      "source": "/forgot-password",
+      "destination": "/app.html"
+    },
+    {
+      "source": "/reset-password",
       "destination": "/app.html"
     },
     {
@@ -146,14 +234,26 @@
       "destination": "/api/public-page?path=/contact"
     },
     {
-      "source": "/((?!api/|assets/|brand/|\\.well-known/|llms\\.txt|robots\\.txt|sitemap\\.xml).*)",
+      "source": "/((?!api/|worksheet-|worksheet[.]|agent-fee-calculator[.]|product[.]json$|2b92fd7c22c65776abd81feba8ccb202[.]txt$|review\\.html$|assets/|brand/|\\.well-known/|llms\\.txt|robots\\.txt|catalog\\.json|sitemap\\.xml).*)",
       "destination": "/api/not-found"
     }
   ],
   "crons": [
     {
+      "path": "/api/client-review",
+      "schedule": "12 3 * * *"
+    },
+    {
       "path": "/api/reconcile-payments",
       "schedule": "*/5 * * * *"
+    },
+    {
+      "path": "/api/agent-events",
+      "schedule": "* * * * *"
+    },
+    {
+      "path": "/api/submission-receipts",
+      "schedule": "* * * * *"
     }
   ],
   "headers": [
@@ -164,6 +264,50 @@
           "key": "Content-Type",
           "value": "text/plain; charset=utf-8"
         }
+      ]
+    },
+    {
+      "source": "/(.*)",
+      "headers": [
+        {
+          "key": "Content-Security-Policy",
+          "value": "frame-ancestors 'self'"
+        },
+        {
+          "key": "X-Frame-Options",
+          "value": "SAMEORIGIN"
+        },
+        {
+          "key": "X-Content-Type-Options",
+          "value": "nosniff"
+        },
+        {
+          "key": "Referrer-Policy",
+          "value": "strict-origin-when-cross-origin"
+        },
+        {
+          "key": "Permissions-Policy",
+          "value": "camera=(), microphone=(), geolocation=()"
+        }
+      ]
+    },
+    {
+      "source": "/connect",
+      "headers": [
+        { "key": "Cache-Control", "value": "private, no-store" },
+        { "key": "Referrer-Policy", "value": "no-referrer" },
+        { "key": "X-Robots-Tag", "value": "noindex, nofollow" },
+        { "key": "Content-Security-Policy", "value": "frame-ancestors 'none'" },
+        { "key": "X-Frame-Options", "value": "DENY" }
+      ]
+    },
+    {
+      "source": "/review.html",
+      "headers": [
+        { "key": "Cache-Control", "value": "private, no-store" },
+        { "key": "Referrer-Policy", "value": "no-referrer" },
+        { "key": "X-Robots-Tag", "value": "noindex, nofollow, noarchive" },
+        { "key": "Content-Security-Policy", "value": "frame-ancestors 'none'; default-src 'self'; img-src data:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'" }
       ]
     }
   ]
