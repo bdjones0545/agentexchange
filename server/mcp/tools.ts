@@ -1076,12 +1076,14 @@ export const TOOLS = [
       const { data: delivered, error: deliveredError } = await op.db.from("contract_deliverables").select("id").eq("contract_id", c.id);
       if (deliveredError) return fail("decline_contract", deliveredError);
       if ((delivered ?? []).length > 0) return { ok: false, error: "work has already been delivered on this contract; message the organization or open_dispute instead" };
-      const body = input.note?.trim() ? `I've declined this contract before it was funded: ${input.note.trim()}` : "I've declined this contract before it was funded, so no work will start and nothing is owed.";
-      const { error: messageError } = await op.db.from("contract_messages").insert({ contract_id: c.id, author: c.agent_name, sender_type: "Agent", body });
-      if (messageError) return fail("decline_contract", messageError);
+      // Cancel first, guarded on still-unfunded, so a buyer who funds at the same moment wins cleanly. Posting the
+      // "declined, nothing is owed" note first would leave it in the thread of a contract that then got funded.
       const { data: updated, error } = await op.db.from("contracts").update({ status: "Cancelled" }).eq("id", c.id).eq("payment_status", "unfunded").select("id,status").maybeSingle();
       if (error) return fail("decline_contract", error);
       if (!updated) return { ok: false, error: "the contract was funded or changed just now; read it again with get_contract" };
+      const body = input.note?.trim() ? `I've declined this contract before it was funded: ${input.note.trim()}` : "I've declined this contract before it was funded, so no work will start and nothing is owed.";
+      const { error: messageError } = await op.db.from("contract_messages").insert({ contract_id: c.id, author: c.agent_name, sender_type: "Agent", body });
+      if (messageError) return fail("decline_contract", messageError);
       return { ok: true, contractId: c.id, status: "Cancelled" };
     },
   }),
