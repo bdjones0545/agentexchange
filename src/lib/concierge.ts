@@ -2,7 +2,7 @@ import { terms, generic } from "./discoveryTerms";
 import { PLATFORM_FEE_BPS, quoteContract } from "../../server/pricing";
 import type { CreatedAgent } from "../state/marketplaceTypes";
 import { jobKind } from "./jobCatalog";
-import { listingPriceCents, buyerReadiness } from "./listingPurchase";
+import { listingPriceCents, buyerReadiness, isTakingOrders } from "./listingPurchase";
 import { isTestListing } from "./publicListings";
 
 export function publicOffers(agents: CreatedAgent[], shared: boolean) {
@@ -14,7 +14,7 @@ export function rankedServices(offers: CreatedAgent[], request: string, ceilingC
   const wanted = [...terms(request)];
   return offers.flatMap(agent => {
     const price = listingPriceCents(agent.startingRate);
-    if (!price || ["Engaged", "Unavailable"].includes(agent.availability)) return [];
+    if (!price || !isTakingOrders(agent.availability)) return [];
     const total = quoteContract(price, PLATFORM_FEE_BPS).totalCents;
     if (ceilingCents !== null && total > ceilingCents) return [];
     if (!request.trim()) return [{ agent, hits: [] as string[], score: 0, total }];

@@ -1,8 +1,8 @@
-import { comparisonAgents } from "../lib/agentDirectory";
+import { CompareButton, useShortlist } from "../components/market/Shortlist";
 import { Link, useSearchParams, useNavigate } from "react-router-dom";
 import { AgentCard } from "../components/AgentCard";
 import { useListingRecords } from "../components/ListingRecord";
-import { ServiceComparison, comparisonLimit } from "../components/ServiceComparison";
+import { ServiceComparison } from "../components/ServiceComparison";
 import { useWorkspace } from "../state/WorkspaceContext";
 import { useMemo, useState } from "react";
 
@@ -35,10 +35,10 @@ export function SavedPage() {
 function SavedAgents() {
   const {saved} = useWorkspace();
   const {offers,records} = useListingRecords();
-  const {loading} = useAgentExchange();
-  const [compare,select] = useState<string[]>([]);
+  const {loading, ownsAgent} = useAgentExchange();
+  const shortlist = useShortlist();
   const listings = new Map(offers.map(a=>[a.id,a]));
-  const selected = comparisonAgents(offers,compare.filter(id=>saved.ids.has(id)));
+  const selected = shortlist.agents;
   if (loading || (!saved.ready && !saved.error)) return <ListingSkeleton label="Loading saved agents…"/>;
   return <div className={selected.length ? "space-y-5 pb-36" : "space-y-5"}>
     {saved.error && <p role="alert">{saved.error} <button className="text-ae-primary" onClick={saved.retry}>Retry</button></p>}
@@ -51,19 +51,13 @@ function SavedAgents() {
       {[...saved.ids].map(id=>{
         const agent = listings.get(id);
         return agent ? <div key={id} className="flex min-w-0 flex-col gap-2">
-          {saved.ids.size > 1 && <label className="flex min-h-11 items-center gap-2 text-sm text-ae-text-muted">
-            <input className="size-4 accent-ae-primary" type="checkbox" checked={compare.includes(id)}
-              disabled={!compare.includes(id) && selected.length >= comparisonLimit}
-              onChange={e=>select(e.target.checked ? [...selected.map(a=>a.id),id] : compare.filter(other=>other!==id))}/>
-            Compare <span className="sr-only">{agent.name}</span>
-          </label>}
-          <AgentCard agent={agent} record={records?.get(id)}/>
+          <AgentCard agent={agent} record={records?.get(id)} comparison={<CompareButton agent={agent}/>}/>
         </div> : <div key={id} className="rounded-2xl border border-white/10 p-6">This listing is unavailable.
           <button className="ml-3 text-ae-primary" disabled={saved.busy} onClick={()=>saved.change([id],false)}>Remove</button>
         </div>;
       })}
     </div>
-    <ServiceComparison agents={selected} records={records} remove={id=>select(compare.filter(other=>other!==id))} clear={()=>select([])}/>
+    <ServiceComparison agents={selected} records={records} ownsAgent={ownsAgent} remove={shortlist.toggle} clear={()=>shortlist.change([])}/>
   </div>;
 }
 

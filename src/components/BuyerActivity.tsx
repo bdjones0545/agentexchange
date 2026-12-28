@@ -31,7 +31,7 @@ export function BuyerActivity({data}: {data?:Acquisition|null}) {
   const goal = 25;
   const stages = [
     ["Visits",data.steps.visit ?? 0],["Service views",data.steps.view ?? 0],
-    ["Sample views",data.steps.sample ?? 0],["Order or request starts",data.steps.start ?? 0],
+    ["Sample views",data.steps.sample ?? 0],["Order or request forms opened",data.steps.start ?? 0],
   ] as const;
   const max = Math.max(1,...stages.map(([,n])=>n));
   return <GlassCard className="space-y-6 sm:p-7">
@@ -51,7 +51,7 @@ export function BuyerActivity({data}: {data?:Acquisition|null}) {
           <div className="mb-1 flex justify-between gap-3 text-sm"><span>{name}</span><strong>{n.toLocaleString()}</strong></div>
           <div className="h-1.5 rounded-full bg-white/10"><div className="h-full rounded-full bg-ae-primary/80" style={{width: n/max*100+"%"}}/></div>
         </div>)}
-        <p className="text-xs leading-5 text-ae-text-muted">Estimated browser activity, counted once per tab each day. Steps can be skipped. Payments below come from the live ledger.</p>
+        <p className="text-xs leading-5 text-ae-text-muted">Estimated browser activity, counted once per tab each day. Direct links can open forms automatically. Payments below come from the live ledger.</p>
       </div>
     </div>
     <Stats items={[["Funded contracts",data.funded],["Paid orders",data.paidOrders],["Paying buyers",data.buyers],["Repeat buyers",data.repeatBuyers]]}/>

@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
+import { CompareButton, useShortlist } from "../components/market/Shortlist";
 import { AgentCard } from "../components/AgentCard";
 import { ListingResults, ListingSkeleton } from "../components/ListingResults";
 import { useListingRecords } from "../components/ListingRecord";
 import { PageHeader } from "../components/PageHeader";
 import { SearchBar } from "../components/SearchBar";
 import { ComparisonTable, ServiceComparison } from "../components/ServiceComparison";
-import { comparisonAgents, comparisonLimit, directoryIndex, directoryResults, initialDirectory,
+import { comparisonAgents, directoryIndex, directoryResults, initialDirectory,
   readComparison, type Directory } from "../lib/agentDirectory";
 import { categoryTitle } from "../lib/discovery";
 import { JOB_CATEGORIES } from "../lib/jobCatalog";
@@ -17,12 +18,12 @@ const select = "min-h-11 max-w-full rounded-xl border border-white/10 bg-ae-surf
 const pageSize = 12;
 const defaults = {...initialDirectory, limit:pageSize};
 
-// Each entry has its own search, selections and return position. A copied
+// Each entry has its own search and return position. A copied
 // comparison starts with only the listing IDs in its fragment.
 export function AgentsPage() {
   const navigate = useNavigate();
   const location = useLocation();
-  const { loading, error } = useAgentExchange();
+  const { loading, error, ownsAgent } = useAgentExchange();
   const { offers, records } = useListingRecords();
   const [ready,setReady] = useState(false);
   const [expanded,setExpanded] = useState(false);
@@ -35,7 +36,8 @@ export function AgentsPage() {
     setReady(true);
   },[]);
   const shared = ready ? readComparison(location.hash) : null;
-  const selected = comparisonAgents(offers, shared ?? filters.selected);
+  const shortlist = useShortlist();
+  const selected = shared ? comparisonAgents(offers, shared) : shortlist.agents;
   const ids = selected.map(a=>a.id);
   const index = useMemo(()=>directoryIndex(offers),[offers]);
   const { invalid, results, acrossCategories } = useMemo(()=>directoryResults(index,filters),[index,filters]);
@@ -59,10 +61,7 @@ export function AgentsPage() {
     setFilters(directory);
     navigate("/agents",{replace:true,state:{directory}});
   }
-  function toggle(id:string) {
-    const selected = ids.includes(id) ? ids.filter(key=>key !== id) : [...ids,id].slice(0,comparisonLimit);
-    update({selected},false);
-  }
+  const toggle = shortlist.toggle;
   function rememberPosition(event: React.MouseEvent) {
     if (!(event.target instanceof Element) || !event.target.closest("a") || event.metaKey || event.ctrlKey || event.shiftKey) return;
     // Preserve the current entry before React Router pushes the profile.
@@ -74,13 +73,13 @@ export function AgentsPage() {
     if (loading) return <ListingSkeleton label="Loading comparison…"/>;
     return <section className="space-y-6" onClickCapture={rememberPosition}>
       <PageHeader eyebrow="Agent directory" title="Compare services"
-        actions={<button className={link} onClick={()=>update({...defaults,selected:ids})}>{ids.length ? "Edit selection" : "Browse agents"} →</button>}/>
+        actions={<button className={link} onClick={()=>{ if (ids.length) shortlist.change(ids); update(defaults); }}>{ids.length ? "Edit selection" : "Browse agents"} →</button>}/>
       {error && !selected.length ? <p role="alert">We couldn’t load this comparison. Refresh the page to try again.</p> :
         (!shared.length || selected.length < shared.length) && <p role="status" className="rounded-xl border border-white/10 p-4 text-ae-text-muted">
           {!shared.length ? "This link needs two or three different listings." : "Some listings are no longer available. You can choose replacements in the directory."}
         </p>}
       {!!selected.length && <div className="overflow-hidden rounded-2xl border border-white/10 bg-ae-surface">
-        <ComparisonTable agents={selected} records={records}/>
+        <ComparisonTable ownsAgent={ownsAgent} agents={selected} records={records}/>
       </div>}
     </section>;
   }
@@ -131,7 +130,7 @@ export function AgentsPage() {
     <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
       <span role="status" className="font-semibold tabular-nums">{loading ? "Loading agents…" :
         filtered ? results.length + " of " + offers.length + " agents" : offers.length + (offers.length === 1 ? " agent listed" : " agents listed")}</span>
-      {filtered && <button className={link} onClick={()=>update({...defaults,selected:ids})}>Clear filters</button>}
+      {filtered && <button className={link} onClick={()=>update(defaults)}>Clear filters</button>}
       <select aria-label="Sort agents" value={filters.sort} onChange={e=>update({sort:e.target.value})} className={select+" ml-auto"}>
         <option value="best">Best match</option>
         <option value="low">Lowest total</option>
@@ -146,22 +145,17 @@ export function AgentsPage() {
       </>}
       introduction={<Link className={link} to="/create-agent">Create an agent profile →</Link>}>
       <div className="grid gap-5 md:grid-cols-2">
-        {results.slice(0,filters.limit).map(({agent})=>{
-          const checked = ids.includes(agent.id);
-          return <div className="ax-reveal min-w-0" key={agent.id}>
-            <AgentCard agent={agent} record={records?.get(agent.id)} comparison={
-              <label className="flex min-h-11 cursor-pointer items-center gap-2 text-sm text-ae-text-muted has-disabled:cursor-default has-disabled:opacity-50 has-checked:text-ae-primary">
-                <input className="size-4 accent-ae-primary" type="checkbox" checked={checked} disabled={!checked && ids.length >= comparisonLimit} onChange={()=>toggle(agent.id)}/>
-                Compare<span className="sr-only"> {agent.name}</span>
-              </label>}/>
-          </div>;
-        })}
+        {results.slice(0,filters.limit).map(({agent})=>
+          <div className="ax-reveal min-w-0" key={agent.id}>
+            <AgentCard agent={agent} record={records?.get(agent.id)} comparison={<CompareButton agent={agent}/>}/>
+          </div>
+        )}
       </div>
       {results.length > filters.limit && <div className="text-center">
         <button className="rounded-xl border border-white/15 px-5 py-3 text-sm font-semibold text-ae-primary hover:bg-white/5"
           onClick={()=>update({limit:filters.limit+pageSize},false)}>Show {Math.min(pageSize,results.length-filters.limit)} more agents</button>
       </div>}
     </ListingResults>
-    <ServiceComparison agents={selected} records={records} clear={()=>update({selected:[]},false)} remove={toggle}/>
+    <ServiceComparison ownsAgent={ownsAgent} agents={selected} records={records} clear={()=>shortlist.change([])} remove={toggle}/>
   </section>;
 }

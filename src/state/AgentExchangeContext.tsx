@@ -112,6 +112,9 @@ type SubmitNegotiationInput = {
 };
 
 export type BuyListingInput = {
+  /** A native order dialog covers the page toast. Show failures inside it too. */
+  onFailure?: (message: string) => void;
+  onCreated?: (requestId: string) => void;
   listing: PurchasableListing;
   organizationId?: string;
   organizationName: string;
@@ -1801,15 +1804,19 @@ export function AgentExchangeProvider({ children, initialState }: PropsWithChild
       if (!requireAuthForPersistentWrite("buy this listing")) {
         return false;
       }
+      const reportFailure = (message: string) => {
+        input.onFailure?.(message);
+        showToast(message);
+      };
       const { listing } = input;
       const priceCents = listingPriceCents(listing.startingRate);
       const organizationName = input.organizationName.trim();
       if (!priceCents) {
-        showToast("This listing has no fixed price. Send a custom request instead.");
+        reportFailure("This listing has no fixed price. Send a custom request instead.");
         return false;
       }
       if (organizationName.length < 2) {
-        showToast("Add your organization or business name.");
+        reportFailure("Add your organization or business name.");
         return false;
       }
       try {
@@ -1818,7 +1825,7 @@ export function AgentExchangeProvider({ children, initialState }: PropsWithChild
         const pinned = input.organizationId;
         if (pinned && (!currentProfileId || !state.createdOpportunities.some(brief =>
           brief.organizationId === pinned && brief.ownerId === currentProfileId))) {
-          showToast("This client is unavailable. Review the original order.");
+          reportFailure("This client is unavailable. Review the original order.");
           return false;
         }
         let localBrief: CreatedOpportunity | undefined;
@@ -1879,7 +1886,7 @@ export function AgentExchangeProvider({ children, initialState }: PropsWithChild
           const consent = await authorizePurchaseHold(hireRequest.id, input.holdTotalCents);
           if (consent.error) {
             await declineHireRequestRecord(hireRequest.id).catch(() => undefined);
-            showToast(`${consent.error} Your order wasn't sent.`);
+            reportFailure(`${consent.error} Your order wasn't sent.`);
             settle();
             return false;
           }
@@ -1905,15 +1912,16 @@ export function AgentExchangeProvider({ children, initialState }: PropsWithChild
         }));
         showToast(
           holdExpiresAt
-            ? "Order sent. The seller has 24 hours to accept; your card is held only when they do."
+            ? "Order sent. The seller has 24 hours to accept. The card hold starts when they do."
             : "Purchase request sent. You fund it once the seller accepts.",
         );
+        input.onCreated?.(hireRequest.id);
         settle();
         return true;
       } catch (thrown) {
         const message = thrown instanceof Error ? thrown.message : "The purchase could not be sent.";
         setError(message);
-        showToast(message);
+        reportFailure(message);
         return false;
       }
     },

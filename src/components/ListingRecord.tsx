@@ -24,7 +24,7 @@ export function useListingRecords(only?: string) {
       const entries = only ? offers.filter(a => a.id === only) : offers;
       if (!supabase) {
         for (const a of entries) {
-          records.set(a.id, { listing_id: a.id, store_key: "local-" + (a.ownerId ?? "operator"),
+          records.set(a.id, a.publicRecord ?? { listing_id: a.id, store_key: "local-" + (a.ownerId ?? "operator"),
             paid: 0, repeat_buyers: 0, dated: 0, on_time: 0, reviewed: 0, stars: null,
             disputed: 0, seller_usd_cents: null });
         }

@@ -100,7 +100,7 @@ export function RunAgain({ contract, hasDispute }: { contract: LocalContract; ha
           listing={listing}
           repeatDraft={client === "same" ? { organization, organizationId: contract.organizationId, note } : { organization: "", note: "" }}
           onClose={() => setClient(null)}
-          onBought={() => navigate("/applications")}
+          onBought={id => navigate("/applications#request-" + encodeURIComponent(id))}
         />
       )}
     </section>

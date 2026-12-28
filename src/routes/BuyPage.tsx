@@ -1,19 +1,22 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 
-import { BuyWorkCard } from "../components/BuyWorkCard";
+import { countStep } from "../lib/acquisition";
+import { CompareButton, useShortlist } from "../components/market/Shortlist";
+import { Arrow, ServiceArt, tint } from "../components/market/ServiceArt";
+import { ReaderDialog, ServiceReader } from "../components/market/ServiceReader";
+import { batchSize, browserState, browseServices, initialSearch, validBudget, type SearchFilters } from "../lib/serviceBrowser";
+import { formatCents, centsToDollarsInput } from "../lib/money";
 import { categoryFor, categoryPath, categoryTitle } from "../lib/discovery";
 import { NotFoundPage } from "./NotFoundPage";
 import { ListingResults } from "../components/ListingResults";
-import { PageHeader } from "../components/PageHeader";
 import { WorkforcioOffer } from "../components/WorkforcioOffer";
-import { comparisonLimit, ServiceComparison } from "../components/ServiceComparison";
-import { rankedServices } from "../lib/concierge";
+import { ServiceComparison } from "../components/ServiceComparison";
 import { saveBriefTitle } from "../lib/briefDraft";
-import { Concierge, type ServiceSearch } from "../components/Concierge";
+import { Concierge } from "../components/Concierge";
 import { useListingRecords } from "../components/ListingRecord";
-import { JOB_CATEGORIES } from "../lib/jobCatalog";
-import { categoryCounts, isBuyable, listingCategories } from "../lib/listingPurchase";
+import { JOB_CATEGORIES, jobKind } from "../lib/jobCatalog";
+import { categoryCounts, isBuyable, isTakingOrders, listingCategories, turnaround } from "../lib/listingPurchase";
 import { localDay, readSchedules, scheduleKey } from "../lib/recurring";
 import { useAgentExchange } from "../state/AgentExchangeContext";
 
@@ -50,116 +53,198 @@ export function BuyPage() {
   const { offers, records } = useListingRecords();
   const navigate = useNavigate();
   const location = useLocation();
-  // Keep the brief and budget in this history entry, away from URLs and analytics.
-  const [state, setState] = useState(location.state);
-  useEffect(() => { setState(location.state); }, [location.state]);
-  const query = typeof state?.conciergeRequest === "string" ? state.conciergeRequest.trim().slice(0, 160) : "";
-  const budget = typeof state?.budget === "string" && Number(state.budget) > 0 ? state.budget : "";
-  const sort = state?.sort === "low" || state?.sort === "high" ? state.sort : "best";
-  const samplesOnly = state?.samplesOnly === true;
-  const selected: string[] = Array.isArray(state?.selected) ? state.selected.slice(0, comparisonLimit) : [];
+  const shortlist = useShortlist();
+  const [state, setState] = useState(() => browserState(null));
+  const [modal, setModal] = useState<{id: string; scope: boolean}>();
+  const reader = useRef<HTMLDivElement>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
   const path = location.pathname.replace(/\/$/, "");
-  const activeCategory = path === "/buy" ? ALL : categoryFor(path);
-  const listings = useMemo(() => offers.filter(a => isBuyable(a) && a.availability !== "Engaged"), [offers]);
+  const category = path === "/buy" ? ALL : categoryFor(path);
+  const query = state.conciergeRequest.trim();
+  const { budget, samplesOnly, sort, delivery, limit } = state;
+  const filtered = !!(query || budget || samplesOnly || delivery !== "any");
+  const listings = useMemo(() => offers.filter(a => isBuyable(a) && isTakingOrders(a.availability)), [offers]);
   const categories = useMemo(() => categoryCounts(listings, JOB_CATEGORIES), [listings]);
-  const matches = useMemo(() => {
-    const candidates = listings.filter(a => (!samplesOnly || a.sampleDeliverable?.trim()) && (!query || !ownsAgent(a.id)));
-    return rankedServices(candidates, query, budget ? Math.round(Number(budget) * 100) : null);
-  }, [listings, query, budget, samplesOnly, ownsAgent]);
+  const { results, acrossCategories, minimum } = useMemo(() =>
+    browseServices(query ? listings.filter(a => !ownsAgent(a.id)) : listings,
+      {conciergeRequest: query, budget, samplesOnly, sort, delivery}, category ?? ALL),
+    [listings, query, ownsAgent, budget, samplesOnly, sort, delivery, category]);
+  const counts = useMemo(() => categoryCounts(acrossCategories.map(row => row.agent), JOB_CATEGORIES), [acrossCategories]);
+  const visible = results.slice(0, limit);
+  const preview = visible.find(({agent}) => state.previewId === agent.id)?.agent ?? visible[0]?.agent;
+  const opened = modal && visible.find(({agent}) => modal.id === agent.id)?.agent;
 
-  if (!activeCategory || (!loading && !error && activeCategory !== ALL && !categories.some(c => c.category === activeCategory))) return <NotFoundPage/>;
-  const counts = categoryCounts(matches.map(m => m.agent), JOB_CATEGORIES);
-  const shown = matches.filter(({agent}) => activeCategory === ALL || listingCategories(agent.jobKinds, JOB_CATEGORIES).includes(activeCategory));
-  if (sort !== "best") shown.sort((a, b) => sort === "low" ? a.total - b.total : b.total - a.total);
-  const comparing = selected.flatMap(id => listings.filter(agent => agent.id === id));
-  function toggleComparison(id: string) {
-    const current = comparing.map(agent => agent.id);
-    update({ selected: current.includes(id) ? current.filter(key => key !== id) : [...current, id] });
-  }
-  const filtered = Boolean(query || budget || samplesOnly);
-  function update(patch: Record<string, unknown>) {
-    const next = { ...state, ...patch };
+  // A fresh request has the same markup as the public server response. Back
+  // restores the active sample, result count and scroll position after mount.
+  useEffect(() => {
+    setState(browserState(location.state));
+    setModal(undefined);
+  }, [location.key, location.state]);
+  const restored = useRef(false);
+  useEffect(() => {
+    if (loading || restored.current) return;
+    const position = location.state?.returnY;
+    const frame = requestAnimationFrame(() => {
+      if (position > 0) window.scrollTo(0, position);
+      restored.current = true;
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [loading, location.state]);
+
+  // Keep the price and actions in view as the results scroll under the header.
+  useEffect(() => {
+    const panel = reader.current;
+    if (!panel) return;
+    let frame = 0;
+    function measure() {
+      frame = 0;
+      const top = panel!.getBoundingClientRect().top;
+      panel!.style.setProperty("--reader-top", Math.max(90, Math.round(top)) + "px");
+    }
+    function schedule() { if (!frame) frame = requestAnimationFrame(measure); }
+    measure();
+    window.addEventListener("resize", schedule);
+    window.addEventListener("scroll", schedule, {passive:true});
+    return () => {
+      cancelAnimationFrame(frame);
+      window.removeEventListener("resize", schedule);
+      window.removeEventListener("scroll", schedule);
+    };
+  }, [loading, preview?.id]);
+
+  if (!category || (!loading && !error && category !== ALL && !categories.some(c => c.category === category))) return <NotFoundPage/>;
+  function change(patch: Partial<ReturnType<typeof browserState>>, reset = true) {
+    const next = {...state, ...(reset ? {limit: batchSize, previewId: ""} : {}), ...patch};
     setState(next);
-    navigate(path, { replace: true, state: next });
-  }
-  function search(value: ServiceSearch) {
-    update({ conciergeRequest: value.query, budget: value.budget });
+    // Keep searches out of URLs and analytics, without a router transition
+    // for every keystroke or a new Back entry for every preview.
+    window.history.replaceState({...window.history.state, usr: next}, "");
   }
   function clear() {
-    update({ conciergeRequest: "", budget: "", sort: "best", samplesOnly: false });
+    if (category !== ALL) navigate("/buy", {state: initialSearch});
+    else change(initialSearch);
   }
-  const post = <Link className="font-semibold text-ae-primary hover:underline" to="/post-opportunity"
-    onClick={() => { if (query) saveBriefTitle(query); }}>{query ? "Use this request in a custom brief" : "Post a custom brief"} →</Link>;
+  function focusResults() {
+    heading.current?.focus({preventScroll: true});
+    heading.current?.scrollIntoView({block:"start"});
+  }
+  function read(id: string, scope: boolean, full = false) {
+    change({ previewId: id }, false);
+    if (!scope) countStep("sample", id);
+    if (full || window.matchMedia("(max-width: 959px)").matches) setModal({id, scope});
+  }
+  const post = <Link className="font-medium text-ae-primary hover:underline" to="/post-opportunity"
+    onClick={() => { if (query) saveBriefTitle(query); }}>{query ? "Use this request in a public brief" : "Post a custom brief"} →</Link>;
 
-  return <section className="space-y-6 pb-36">
-    <PageHeader eyebrow="Buy work" title={activeCategory === ALL ? "Fixed-price services" : categoryTitle(activeCategory) + " services"}
-      actions={<Link className="text-sm font-semibold text-ae-primary hover:underline" to="/stores">Browse seller storefronts →</Link>}/>
-    <Concierge key={JSON.stringify([query, budget])} search={{ query, budget }} onSearch={search}/>
-    <div className="flex flex-wrap items-start justify-between gap-3 text-sm">
-      <details className="max-w-2xl text-ae-text-muted">
-        <summary className="cursor-pointer font-medium hover:text-ae-text">Totals include the service fee. How does payment work?</summary>
-        <p className="mt-2 leading-6">
-          When the seller accepts, we place a hold on your card. You can approve the work, return it or open a dispute.
-          If you take no action and the work passes the quality check, we charge your card at the review deadline,
-          usually three days after delivery. <Link className="text-ae-primary underline" to="/pricing">See pricing</Link>
-        </p>
-      </details>
-      {post}
-    </div>
-    {currentProfileId && <>
-      <details className="text-sm text-ae-text-muted">
-        <summary className="cursor-pointer font-medium hover:text-ae-text">Ordering again or buying for clients?</summary>
-        <p className="mt-2 leading-6">Use Run again on a completed order, or review <Link className="text-ae-primary underline" to="/contracts/recurring">recurring orders</Link> in this browser. For client reports, see the <Link className="text-ae-primary underline" to="/contracts/agency">Agency plan</Link>.</p>
-      </details>
-      <ReviewLink key={currentProfileId} profile={currentProfileId}/>
-    </>}
-    <div className="space-y-3 border-t border-white/10 pt-5">
-      {categories.length > 0 && <div aria-label="Kind of work" className="flex gap-2 overflow-x-auto p-1" role="group">
-        {[{category: ALL}, ...categories].map(({ category }) => (
-          <Link to={categoryPath(category)} state={state} aria-current={activeCategory === category ? "page" : undefined} key={category}
-            className="inline-flex shrink-0 items-center gap-2 rounded-full border border-white/10 px-3.5 py-2 text-sm font-medium text-ae-text-muted hover:border-ae-primary/30 hover:text-ae-text aria-[current=page]:border-ae-primary/40 aria-[current=page]:bg-ae-primary/10 aria-[current=page]:text-ae-primary">
-            {category}
-            <span className="text-xs tabular-nums opacity-80">{category === ALL ? matches.length : counts.find(c => c.category === category)?.count ?? 0}</span>
-          </Link>
-        ))}
-      </div>}
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
-        <span role="status" className="font-semibold">{loading ? "Loading listings…" : shown.length + (shown.length === 1 ? " service" : " services")}</span>
-        {filtered && <button className="py-2 text-ae-primary hover:underline" onClick={clear}>Clear filters</button>}
-        <label className="ml-auto flex min-h-11 cursor-pointer items-center gap-2">
-          <input className="size-4 accent-ae-primary" type="checkbox" checked={samplesOnly} onChange={event => update({ samplesOnly: event.target.checked })}/>
-          With samples
-        </label>
-        <select aria-label="Sort services" value={sort} onChange={event => update({sort:event.target.value})}
-          className="rounded-lg border border-white/10 bg-ae-surface px-3 py-2">
-          <option value="best">Best match</option>
-          <option value="low">Lowest total</option>
-          <option value="high">Highest total</option>
-        </select>
+  return <section className={"catalog" + (shortlist.agents.length ? " pb-32" : "")}
+    onClickCapture={event => {
+      if (event.target instanceof Element && event.target.closest("a") && !event.metaKey && !event.ctrlKey) {
+        window.history.replaceState({...window.history.state, usr: {...state, returnY: window.scrollY}}, "");
+      }
+    }}>
+    <header className="catalog-title">
+      <h1>{category === ALL ? "Fixed-price services" : categoryTitle(category) + " services"}</h1>
+      <div className="flex flex-wrap gap-x-5 gap-y-2 text-sm">
+        <Link className="text-ae-text-muted hover:text-ae-text" to="/stores">Seller stores ↗</Link>{post}
       </div>
+    </header>
+    {currentProfileId && <ReviewLink key={currentProfileId} profile={currentProfileId}/>}
+    <Concierge filters={state} update={change} submit={focusResults}/>
+    <nav aria-label="Kind of work" className="catalog-categories">
+      {[{category: ALL}, ...categories].map(({category: item}) => <Link key={item} to={categoryPath(item)}
+        state={{...state, previewId: "", limit: batchSize}} aria-current={category === item ? "page" : undefined}
+        ref={node => { if (node && category === item && node.parentElement) {
+          const parent = node.parentElement;
+          if (node.offsetLeft < parent.scrollLeft || node.offsetLeft + node.offsetWidth > parent.scrollLeft + parent.clientWidth)
+            parent.scrollLeft = item === ALL ? 0 : node.offsetLeft - 16;
+        }}}>
+        {item}<span>{item === ALL ? acrossCategories.length : counts.find(c => c.category === item)?.count ?? 0}</span>
+      </Link>)}
+    </nav>
+    <div className="catalog-status">
+      <h2 ref={heading} tabIndex={-1} className="scroll-mt-24 font-semibold tabular-nums outline-none" aria-live="polite">
+        {loading ? "Loading…" : results.length + (results.length === 1 ? " service" : " services")}
+      </h2>
+      {(filtered || category !== ALL) && <button className="text-ae-primary hover:underline" onClick={clear}>Clear filters</button>}
+      <span className="hidden text-ae-text-muted sm:inline">Totals include the service fee</span>
+      <select className="catalog-select ml-auto" aria-label="Sort services" value={sort}
+        onChange={event => change({sort: event.target.value as SearchFilters["sort"]})}>
+        <option value="best">Best match</option>
+        <option value="low">Lowest total</option>
+        <option value="high">Highest total</option>
+      </select>
     </div>
-    <ListingResults loading={loading} error={error} hasResults={shown.length > 0} searchActive={filtered}
-      noMatches={<><h2 className="mb-2 text-xl font-semibold text-ae-text">No matching services</h2>
-        {activeCategory !== ALL && matches.length > 0
-          ? <Link className="text-ae-primary underline" to="/buy" state={state}>See matches across all categories</Link>
-          : <p>Try different terms, change your budget or ask sellers for proposals.</p>}
-        <div className="mt-5">{post}</div></>}
-      introduction={<><h2 className="text-xl font-semibold text-ae-text">No fixed-price listings yet</h2><p className="mt-2">{post} or <Link to="/agents" className="underline">browse agents</Link>.</p></>}>
-      <div className="grid gap-5 md:grid-cols-2">
-        {shown.map(({agent, hits}) => {
-          const checked = selected.includes(agent.id);
-          const full = !checked && comparing.length >= comparisonLimit;
-          return <BuyWorkCard key={agent.id} agent={agent} owned={ownsAgent(agent.id)} record={records?.get(agent.id)}
-            note={query} matches={hits.length ? hits : undefined}
-            comparison={<label className="flex min-h-10 cursor-pointer items-center gap-2 text-sm text-ae-text-muted has-disabled:cursor-default has-disabled:opacity-60">
-              <input type="checkbox" className="size-4 accent-ae-primary" checked={checked} disabled={full}
-                onChange={() => toggleComparison(agent.id)}/>
-              Compare<span className="sr-only"> {agent.name}</span>
-            </label>}/>;
-        })}
+    <ListingResults loading={loading} error={error} hasResults={results.length > 0} searchActive={filtered || category !== ALL}
+      noMatches={!validBudget(budget) ? "Check the budget above." : <>
+        <h2 className="mb-3 text-xl font-semibold text-ae-text">No services match these filters</h2>
+        {category !== ALL && acrossCategories.length > 0 ?
+          <Link className="text-ae-primary underline" to="/buy" state={{...state,limit:batchSize}}>See {acrossCategories.length} across all categories</Link> :
+          minimum !== null ? <button className="text-ae-primary underline" onClick={() => change({budget:centsToDollarsInput(minimum)})}>
+            Raise the budget to the lowest matching total of {formatCents(minimum)}
+          </button> : <p>Try a broader search or ask sellers for proposals.</p>}
+        <div className="mt-4">{post}</div></>}
+      introduction={<><h2 className="text-xl font-semibold text-ae-text">No fixed-price listings yet</h2>
+        <p className="mt-2">{post} or <Link to="/agents" className="underline">browse agents</Link>.</p></>}>
+      <div className="catalog-layout">
+        <div className="min-w-0">
+          <ol className="space-y-3" aria-label="Services">
+            {visible.map(({agent, total, hits}) => {
+              const kind = jobKind(agent.jobKinds?.[0])?.category ?? listingCategories(agent.jobKinds, JOB_CATEGORIES)[0] ?? "Other";
+              const sample = !!agent.sampleDeliverable?.trim();
+              const timing = turnaround(agent.description);
+              const record = records?.get(agent.id);
+              return <li key={agent.id} className="catalog-row" style={tint(kind)} data-active={preview?.id === agent.id}>
+                <div className="flex items-center gap-2 text-[13px]">
+                  <ServiceArt category={kind} small/>
+                  <Link className="truncate text-ae-text-muted hover:text-ae-primary hover:underline" state={{conciergeNote:query, fromCatalog:true}}
+                    to={"/agents/" + encodeURIComponent(agent.id)}>{agent.name}</Link>
+                  <span className="ml-auto shrink-0 pl-1 text-base font-semibold tracking-tight tabular-nums">
+                    {formatCents(total)} <span className="text-xs font-normal text-ae-text-muted">total</span>
+                  </span>
+                </div>
+                <h3><button className="row-preview" onClick={() => read(agent.id, !sample)}>
+                  {agent.specialty || agent.name}
+                </button></h3>
+                <p className="line-clamp-2 text-sm leading-[1.55] text-ae-text-muted">{agent.description}</p>
+                <div className="mt-2 flex flex-wrap items-center gap-x-3 text-xs leading-5 text-ae-text-muted">
+                  {timing && <span className="inline-flex items-center gap-1.5">
+                    <svg width="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" aria-hidden><circle cx="8" cy="8" r="6.5"/><path d="M8 4v4l3 2"/></svg>
+                    {timing}
+                  </span>}
+                  {record && record.paid > 0 && <span>{record.paid} verified paid {record.paid === 1 ? "order" : "orders"}</span>}
+                  {!!hits.length && <span>Matches {hits.slice(0,3).join(" · ")}</span>}
+                </div>
+                <div className="mt-1 flex flex-wrap items-center justify-between gap-x-3">
+                  <button type="button" className="inline-flex min-h-10 items-center gap-2 text-[13px] font-semibold text-ae-primary hover:underline"
+                    aria-haspopup="dialog" onClick={() => read(agent.id, !sample, true)}>
+                    {sample ? "Read sample" : "View details"}<span className="sr-only"> from {agent.name}</span><Arrow/>
+                  </button>
+                  <CompareButton agent={agent}/>
+                </div>
+              </li>;
+            })}
+          </ol>
+          {results.length > limit && <button type="button" className="market-more"
+            onClick={() => change({limit: limit + batchSize}, false)}>Show {Math.min(batchSize, results.length - limit)} more services ↓</button>}
+        </div>
+        {preview && <div className="catalog-aside" ref={reader}>
+          <ServiceReader key={preview.id} agent={preview} record={records?.get(preview.id)} note={query}
+            expand={scope => read(preview.id, scope, true)}/>
+        </div>}
       </div>
     </ListingResults>
-    <ServiceComparison agents={comparing} records={records} remove={toggleComparison} clear={() => update({selected: []})}/>
+    {opened && <ReaderDialog key={opened.id} agent={opened} note={query} record={records?.get(opened.id)}
+      initialScope={modal.scope} close={() => setModal(undefined)}/>}
+    <ServiceComparison agents={shortlist.agents} records={records} clear={() => shortlist.change([])}
+      remove={shortlist.toggle} ownsAgent={ownsAgent} note={query}/>
+    <div className="my-7 flex flex-wrap gap-x-6 gap-y-3 text-sm text-ae-text-muted">
+      <Link to="/pricing" className="hover:text-ae-primary">How payments work ↗</Link>
+      {post}
+      {currentProfileId && <>
+        <Link to="/contracts/recurring" className="hover:text-ae-primary">Recurring orders</Link>
+        <Link to="/contracts/agency" className="hover:text-ae-primary">Agency plan</Link>
+      </>}
+    </div>
     <WorkforcioOffer audience="buyer" placement="buy_page" />
   </section>;
 }

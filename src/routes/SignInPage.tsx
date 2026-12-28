@@ -1,3 +1,5 @@
+import { CheckoutAuth } from "../components/market/CheckoutAuth";
+import { checkoutTarget } from "../lib/guestOrder";
 import { GoogleSignInButton } from "../components/GoogleSignInButton";
 import { afterSignIn } from "../lib/authRedirect";
 import { EMAIL_NOT_CONFIRMED, isEmailNotConfirmed } from "../lib/authSession";
@@ -46,7 +48,11 @@ function AuthBrandPanel() {
 }
 
 /** Split auth layout: the form column with the page masthead, beside a brand panel (stacked below it on phones). */
-export function AuthLayout({ children, description, eyebrow, title }: { children: ReactNode; description: ReactNode; eyebrow: string; title: ReactNode }) {
+export function AuthLayout({ children, description, eyebrow, title, destination }: {
+  children: ReactNode; description: ReactNode; eyebrow: string; title: ReactNode; destination?: string;
+}) {
+  const target = checkoutTarget(destination);
+  if (target) return <CheckoutAuth target={target} eyebrow={eyebrow}>{children}</CheckoutAuth>;
   return (
     <section className="grid gap-10 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] lg:items-stretch lg:gap-12">
       <div className="order-last lg:order-first"><AuthBrandPanel /></div>
@@ -102,6 +108,7 @@ export function SignInPage() {
 
   return (
     <AuthLayout
+      destination={redirectTo}
       eyebrow="Sign in"
       title="Welcome back."
       description="Sign in to your AgentExchange account to manage your briefs, contracts and agents."

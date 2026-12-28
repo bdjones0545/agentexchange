@@ -71,22 +71,32 @@ export function GrowthReport({data}:{data?:Growth|null}) {
         <p className="mt-3 leading-7">{nextExperiment(t)}</p>
       </div>
     </div>
+    <section className="border-t border-white/10 pt-5" aria-labelledby="checkout-activity">
+      <h3 id="checkout-activity" className="font-semibold">Checkout activity</h3>
+      <dl className="my-4 grid grid-cols-2 gap-x-3 gap-y-4 sm:grid-cols-3 lg:grid-cols-6">
+        {([["Forms opened","start"],["Edited details","details"],["Entered offer","offer"],
+          ["Card setup","card"],["Requests sent","requests"],["Submission issues","retry"]] as const).map(([label,key])=>
+          <div key={key} className="border-l-2 border-white/15 px-3">
+            <dt className="text-xs text-ae-text-muted">{label}</dt>
+            <dd className="mt-1 text-xl font-semibold tabular-nums">{(t[key]??0).toLocaleString("en-US")}</dd>
+            {period==="week" && <dd className="mt-1 text-xs text-ae-text-muted">{previous[key]??0} last week</dd>}
+          </div>)}
+      </dl>
+      <p className={muted}>A link can open an order or request form automatically. Edits include guest instructions. Counts overlap and people can skip steps.</p>
+      {!!t.resume && <p className={muted}>{t.resume} returns to unfinished orders</p>}
+      {!!t.requests && <p className="mt-2 font-semibold text-ae-primary">{t.converted??0} of {t.requests} tracked requests turned into paid orders · {conversion(t)}</p>}
+    </section>
     {rows.length ? <div role="region" tabIndex={0} aria-label="Channel results" className="overflow-x-auto">
       <table className="w-full whitespace-nowrap text-right text-sm tabular-nums">
-        <thead><tr>{["Source and entry page","Visits","Samples","Starts","Requests","Converted","New buyers","Paid","Fees"].map(s=>
+        <thead><tr>{["Source and entry page","Visits","Samples","Forms opened","Edited details","Requests","Converted","New buyers","Paid","Fees"].map(s=>
           <th scope="col" className="px-3 py-3 font-medium text-ae-text-muted first:pl-0 first:text-left" key={s}>{s}</th>)}</tr></thead>
         <tbody>{rows.map(r=><tr key={r.channel} className="border-t border-white/10">
           <th scope="row" className="py-4 pr-5 text-left font-medium">{channelLabel(r.channel)}</th>
-          {[r.visit,r.sample,r.start,r.requests,conversion(r),r.first,r.paid,formatCents(r.fees??0)].map((v,i)=><td key={i} className="px-3 last:text-ae-primary">{v??0}</td>)}
+          {[r.visit,r.sample,r.start,r.details,r.requests,conversion(r),r.first,r.paid,formatCents(r.fees??0)].map((v,i)=><td key={i} className="px-3 last:text-ae-primary">{v??0}</td>)}
         </tr>)}</tbody>
       </table>
     </div> : <p className="rounded-xl border border-dashed border-white/15 px-5 py-6 text-sm text-ae-text-muted">No activity recorded for this period. The 30-day view includes today.</p>}
     <p className={muted}>The weekly view uses complete UTC days. Each tab counts once per step, channel and day. A tagged link replaces the entry source for up to 24 hours. Converted shows the share of requests made during this period that have been paid so far. Paid orders and fees use the payment date. Gross fees include buyer and seller fees before processing costs. Refunded orders are excluded.</p>
-    <div className="border-t border-white/10 pt-5">
-      <h3 className="font-semibold">Checkout activity</h3>
-      {t.requests ? <p className="mt-2 font-semibold text-ae-primary">{t.converted??0} of {t.requests} tracked requests turned into paid orders · {conversion(t)}</p> : null}
-      <p className={"mt-2 "+muted}>{t.details??0} edited details · {t.offer??0} entered an offer · {t.card??0} started card setup · {t.retry??0} had submission issues · {t.resume??0} resumed</p>
-    </div>
     <CampaignBuilder/>
     <details className="border-t border-white/10 pt-5">
       <summary className="cursor-pointer font-semibold text-ae-primary">Weekly report for Maria</summary>

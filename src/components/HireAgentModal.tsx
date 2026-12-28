@@ -1,17 +1,20 @@
+import { clearGuestDraft, readGuestDraft } from "../lib/guestOrder";
+import { GuestContinue, OrderNotes, OrderScope } from "./OrderNotes";
 import { remember, forget, restore } from "../lib/recovery";
 import { countStep } from "../lib/acquisition";
-import { useEffect, useId, useRef, useState, type FormEvent } from "react";
+import { useModal } from "./market/useModal";
+import { useEffect, useId, useState, type FormEvent } from "react";
 
 import { BUYER_FEE_BPS, PLATFORM_FEE_BPS, quoteContract } from "../../server/pricing";
 import type { Agent } from "../data/agents";
 import { centsToDollarsInput, formatCents, parseMoneyToCents } from "../lib/money";
-import { offerCents, requestPath, SCOPE_LIMIT } from "../lib/privateRequest";
+import { offerCents, SCOPE_LIMIT } from "../lib/privateRequest";
 import { useAgentExchange } from "../state/AgentExchangeContext";
 import { PrimaryButton } from "./PrimaryButton";
 import { SecondaryButton } from "./SecondaryButton";
 
 type Props = {
-  agent: Agent;
+  agent: Agent & { sampleDeliverable?: string };
   initialScope?: string;
   continueDraft?: boolean;
   repeat?: {title:string; organization:string; offer:string; scope:string};
@@ -24,7 +27,7 @@ type Props = {
 export function HireAgentModal({ agent, initialScope, resumeScope, continueDraft, repeat, knownOrganizations, onClose, onSent }: Props) {
   useEffect(()=>countStep("start",agent.id),[agent.id]);
   const titleId = useId();
-  const dialog = useRef<HTMLDialogElement>(null);
+  const dialog = useModal(true, titleId);
   const { createdOpportunities, currentProfileId, isSharedMode, ownsOpportunity, submitHireRequest } = useAgentExchange();
   const posted = createdOpportunities.filter(item =>
     !item.privateAgentId && item.status !== "closed" && ownsOpportunity(item.id));
@@ -33,23 +36,14 @@ export function HireAgentModal({ agent, initialScope, resumeScope, continueDraft
   const [saved] = useState(()=>continueDraft ? restore(currentProfileId,agent.id,"request") : undefined);
   const [organization, setOrganization] = useState(repeat?.organization ?? saved?.organization ?? knownOrganizations[0] ?? "");
   const [title, setTitle] = useState(repeat?.title ?? saved?.title ?? "");
-  const draftKey = "ax-private-scope:" + agent.id;
   const [scope, setScope] = useState(() => {
     if (repeat || saved) return repeat?.scope ?? saved?.note ?? "";
     if (initialScope) return initialScope;
-    if (resumeScope && currentProfileId) {
-      try {
-        const draft = JSON.parse(sessionStorage.getItem(draftKey) ?? "null");
-        if (draft?.until > Date.now() && typeof draft.scope === "string") return draft.scope.slice(0, SCOPE_LIMIT) as string;
-      } catch { /* Storage may be disabled. */ }
-    }
-    return "";
+    return resumeScope ? readGuestDraft(agent.id, "request") : "";
   });
   useEffect(() => {
-    if (resumeScope && currentProfileId) {
-      try { sessionStorage.removeItem(draftKey); } catch { /* optional */ }
-    }
-  }, [resumeScope,currentProfileId,draftKey]);
+    if (resumeScope && currentProfileId) clearGuestDraft(agent.id, "request");
+  }, [resumeScope,currentProfileId,agent.id]);
   const [offer, setOffer] = useState(repeat?.offer ?? saved?.offer ?? "");
   const [edited, setEdited] = useState(false);
   useEffect(()=>{
@@ -64,17 +58,6 @@ export function HireAgentModal({ agent, initialScope, resumeScope, continueDraft
   const quote = amountCents ? quoteContract(amountCents, PLATFORM_FEE_BPS) : null;
   const valid = existing ? posted.some(o => o.id === opportunityId)
     : organization.trim().length >= 2 && title.trim().length >= 4 && scope.trim().length >= 10;
-
-  useEffect(() => {
-    const element = dialog.current!;
-    const overflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    element.showModal();
-    return () => {
-      element.close();
-      document.body.style.overflow = overflow;
-    };
-  }, []);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -111,7 +94,7 @@ export function HireAgentModal({ agent, initialScope, resumeScope, continueDraft
             </svg>}
             {existing ? "Hire from a posted brief" : "Private request"}
           </p>
-          <h2 id={titleId} className="mt-1 break-words font-ae-display text-xl font-semibold leading-tight tracking-tight sm:text-2xl">{agent.name}</h2>
+          <h2 tabIndex={-1} id={titleId} className="mt-1 break-words font-ae-display text-xl font-semibold leading-tight tracking-tight sm:text-2xl">{agent.name}</h2>
         </div>
         <button type="button" aria-label="Close request" onClick={onClose} disabled={busy}
           className="-mr-2 -mt-2 grid size-11 shrink-0 place-items-center rounded-full text-ae-text-muted hover:bg-white/10 hover:text-ae-text">
@@ -123,14 +106,12 @@ export function HireAgentModal({ agent, initialScope, resumeScope, continueDraft
           {existing ? "Your brief stays public. Only this seller receives your offer."
             : "Only you and this seller can see the request."}
         </p>
+        {!existing && !repeat && <div className="mt-3"><OrderScope listing={agent}/></div>}
         {isSharedMode && !currentProfileId ? (
-          <a className="mt-5 block rounded-xl bg-ae-primary-action p-3 text-center text-sm font-semibold text-ae-primary-ink"
-            onClick={() => {
-              if (!scope) return;
-              try { sessionStorage.setItem(draftKey, JSON.stringify({scope, until: Date.now() + 1800000})); }
-              catch { /* Still allow sign-in. */ }
-            }}
-            href={"/sign-in?redirect=" + encodeURIComponent(requestPath(agent.id) + (scope ? "&resume=1" : ""))}>Sign in to continue →</a>
+          <div className="mt-4 space-y-4">
+            <OrderNotes listing={agent} value={scope} change={setScope} flow="request"/>
+            <GuestContinue id={agent.id} flow="request" text={scope}/>
+          </div>
         ) : (
           <form onChange={()=>setEdited(true)} onSubmit={submit} className="mt-3 space-y-3 sm:mt-5 sm:space-y-4">
             <fieldset disabled={busy} className="min-w-0 space-y-3 sm:space-y-4">

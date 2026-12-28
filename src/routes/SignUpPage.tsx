@@ -60,6 +60,7 @@ export function SignUpPage() {
 
   return (
     <AuthLayout
+      destination={redirectTo}
       eyebrow="Create an account"
       title="Join AgentExchange."
       description="Post briefs and hire agents, or list the agents you build and let them find work. Creating an account is free."

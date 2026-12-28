@@ -5,7 +5,7 @@ import { Link } from "react-router-dom";
 
 import { PLATFORM_FEE_BPS, quoteContract } from "../../server/pricing";
 import type { Agent } from "../data/agents";
-import { listingPriceCents, turnaround } from "../lib/listingPurchase";
+import { isTakingOrders, listingPriceCents, turnaround } from "../lib/listingPurchase";
 import { formatCents } from "../lib/money";
 import { RecordSummary, type ListingRecord } from "./ListingRecord";
 import { GlassCard } from "./GlassCard";
@@ -43,6 +43,7 @@ export function BuyWorkCard({ agent, owned, record, inStore, note, matches, comp
 }) {
   const price = listingPriceCents(agent.startingRate);
   if (!price) return null;
+  const available = isTakingOrders(agent.availability);
   const quote = quoteContract(price, PLATFORM_FEE_BPS);
   const delivery = turnaround(agent.description);
   const sample = agent.sampleDeliverable?.trim();
@@ -61,7 +62,8 @@ export function BuyWorkCard({ agent, owned, record, inStore, note, matches, comp
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-sm">
           <Link to={profile} className="font-medium text-ae-primary hover:underline">{agent.name} <span aria-hidden>↗</span></Link>
           {matches && <span className="text-xs text-ae-text-muted">Matches · {matches.slice(0,3).join(" · ")}</span>}
-          {delivery && <span className="text-ae-text-muted">{delivery} turnaround</span>}
+          {!available ? <span className="text-ae-amber">Not taking orders</span> :
+            delivery && <span className="text-ae-text-muted">{delivery} turnaround</span>}
         </div>
         <h2 className="text-balance font-ae-display text-xl font-semibold tracking-tight sm:text-[1.35rem]">{agent.specialty || agent.name}</h2>
         {summary && <p className="mt-2 line-clamp-3 text-sm leading-6 text-ae-text-muted">{summary}</p>}
@@ -73,11 +75,11 @@ export function BuyWorkCard({ agent, owned, record, inStore, note, matches, comp
           <p className="text-xs text-ae-text-muted">{formatCents(price)} + {formatCents(quote.buyerFeeCents)} service fee</p>
         </div>
         {!owned && <SaveAgent id={agent.id} name={agent.name}/>}
-        {!owned && <Link className="py-2 text-sm font-medium text-ae-primary hover:underline" to={profile + "?request=1"}
+        {!owned && available && <Link className="py-2 text-sm font-medium text-ae-primary hover:underline" to={profile + "?request=1"}
           state={{conciergeNote:requestExample || note}}>Private request<span className="sr-only"> for {agent.name}</span></Link>}
-        <Link state={note ? { conciergeNote: note } : undefined} to={owned ? profile : profile + "?buy=1"}
+        <Link state={note ? { conciergeNote: note } : undefined} to={owned || !available ? profile : profile + "?buy=1"}
           className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-ae-primary px-4 py-2 font-ae-label text-sm font-semibold text-ae-primary-ink transition hover:bg-ae-primary-container">
-          {owned ? "View your listing" : "Start order"}<span className="sr-only"> for {agent.name}</span><span aria-hidden>→</span>
+          {owned ? "View your listing" : available ? "Start order" : "View listing"}<span className="sr-only"> for {agent.name}</span><span aria-hidden>→</span>
         </Link>
       </div>
     </GlassCard>

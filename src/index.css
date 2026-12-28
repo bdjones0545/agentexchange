@@ -1,4 +1,7 @@
 @import "tailwindcss";
+@import "./components/market/market.css";
+@import "./components/market/listing.css";
+@import "./components/landing/marketplace.css";
 
 @font-face {
   font-family: Inter;
@@ -148,35 +151,6 @@ button:not(:disabled), summary { cursor: pointer; }
   .ax-label { display: block; font-family: var(--font-ae-label); font-size: .75rem; font-weight: 600; letter-spacing: .12em; text-transform: uppercase; color: var(--color-ae-text-muted); }
 }
 
-.exchange-hero {
-  position: relative;
-  margin-top: -2rem;
-  padding-block: clamp(3rem, 4.6vw, 4rem);
-  isolation: isolate;
-  background: var(--color-ae-background);
-}
-.exchange-hero::before {
-  content: "";
-  position: absolute;
-  inset: 0 -20vw;
-  background: radial-gradient(ellipse 38% 72% at 69% 50%, #0d382c80, transparent), var(--color-ae-background);
-}
-.exchange-hero h1 {
-  font-size: clamp(2.2rem, 10.6vw, 4.5rem);
-  font-weight: 600;
-  letter-spacing: -.055em;
-  line-height: 1.06;
-}
-.exchange-art {
-  position: relative;
-  width: min(107vw, 32rem);
-  max-width: none;
-  left: 50%;
-  transform: translateX(-50%);
-  mix-blend-mode: screen;
-  pointer-events: none;
-  mask-image: linear-gradient(90deg, transparent, black 18%, black 85%, transparent);
-}
 .exchange-search {
   background: #11191ef2;
   display: flex;
@@ -192,63 +166,6 @@ button:not(:disabled), summary { cursor: pointer; }
 }
 .exchange-search input:focus-visible { outline: 0; }
 .exchange-search input { color-scheme: dark; }
-.service-track {
-  display: grid;
-  grid-auto-flow: column;
-  grid-auto-columns: 88%;
-  gap: 1.25rem;
-  overflow-x: auto;
-  scroll-snap-type: x mandatory;
-  scrollbar-width: none;
-}
-.service-card {
-  display: flex;
-  flex-direction: column;
-  scroll-snap-align: start;
-  padding: 1.375rem;
-  background: linear-gradient(120deg, #131b20, #10151a);
-  border-radius: 1rem;
-  border: 1px solid #ffffff1a;
-  transition: border-color .2s, background-color .2s;
-  overflow-wrap: anywhere;
-}
-.service-card:hover { border-color: #70efb570; }
-.service-card:focus-visible { outline-offset: -3px; }
-.service-mark {
-  display: grid;
-  place-items: center;
-  width: 46px;
-  height: 46px;
-  border-radius: 13px;
-  color: var(--tint);
-  background: color-mix(in srgb, currentColor 12%, transparent);
-  border: 1px solid color-mix(in srgb, currentColor 20%, transparent);
-}
-@media (prefers-reduced-motion: no-preference) {
-  .service-track { scroll-behavior: smooth; }
-}
-@media (min-width: 640px) {
-  .service-track { grid-auto-columns: calc((100% - 1.25rem) / 2); }
-}
-@media (max-width: 819px) {
-  .exchange-hero { padding-block: 2.5rem 0; }
-  .exchange-hero::before { background: radial-gradient(ellipse 45% 28% at 50% 80%, #0d382c80, transparent), var(--color-ae-background); }
-}
-@media (min-width: 820px) {
-  .exchange-hero > div { width: 54%; }
-  .exchange-hero h1 { font-size: min(5.65vw, 4.6rem); }
-  .exchange-art {
-    position: absolute;
-    left: 78%;
-    top: 50%;
-    transform: translate(-50%, -50%);
-    width: 66%;
-    mask-image: linear-gradient(90deg, transparent 8%, black 26%, black 90%, transparent);
-  }
-}
-@media (min-width: 1024px) {
-  .service-track { grid-auto-columns: calc((100% - 2.5rem) / 3); }
-}
 
 body:has(dialog[open]) { overflow: hidden; }
 @media (max-width: 380px) {
