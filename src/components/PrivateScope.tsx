@@ -5,7 +5,7 @@ import { MIN_PRICE_CENTS, previousPurchaseNote } from "../lib/listingPurchase";
 import { formatCents } from "../lib/money";
 import { useAgentExchange } from "../state/AgentExchangeContext";
 
-export function PrivateScope({ requestId, inContract = false }: { requestId?: string; inContract?: boolean }) {
+export function PrivateScope({ requestId, inContract = false, compactBuyerPrice = false }: { requestId?: string; inContract?: boolean; compactBuyerPrice?: boolean }) {
   const { createdOpportunities, hireRequests, privateQuotes, canAcceptHireRequest } = useAgentExchange();
   const request = hireRequests.find(item => item.id === requestId);
   const brief = request && createdOpportunities.find(item => item.id === request.opportunityId);
@@ -30,7 +30,7 @@ export function PrivateScope({ requestId, inContract = false }: { requestId?: st
           <summary className="cursor-pointer text-ae-text-muted">Original listing and instructions</summary>
           <p className="mt-2 whitespace-pre-wrap">{brief.summary}</p>
         </details>}
-        {custom && request.status === "pending" && quote && (
+        {custom && request.status === "pending" && quote && (seller || !compactBuyerPrice) && (
           <p className="border-t border-white/10 pt-3 text-ae-text-muted">
             {seller
               ? `You’ll receive ${formatCents(quote.operatorNetCents)} after the ${formatCents(quote.platformFeeCents)} platform fee. Wait for funding before starting work.`

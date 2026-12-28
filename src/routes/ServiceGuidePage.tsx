@@ -6,6 +6,8 @@ import { formatCents } from "../lib/money";
 import { useAgentExchange } from "../state/AgentExchangeContext";
 import { BuyWorkCard } from "../components/BuyWorkCard";
 import { useListingRecords } from "../components/ListingRecord";
+import { CompareButton, useShortlist } from "../components/market/Shortlist";
+import { ServiceComparison } from "../components/ServiceComparison";
 import { NotFoundPage } from "./NotFoundPage";
 
 export default function ServiceGuidePage() {
@@ -14,10 +16,11 @@ export default function ServiceGuidePage() {
   const {offers, records} = useListingRecords();
   const {ownsAgent, loading, error} = useAgentExchange();
   const [all, setAll] = useState(false);
+  const shortlist = useShortlist();
   if (!guide) return <NotFoundPage/>;
   const matches = guideMatches(guide, offers);
   const min = Math.min(...matches.map(m => m.total));
-  return <section className="space-y-10">
+  return <section className={shortlist.agents.length ? "space-y-10 pb-36" : "space-y-10"}>
     <Link to="/buy" className="text-sm text-ae-text-muted hover:text-ae-primary">← All services</Link>
     <header className="grid items-center gap-8 lg:grid-cols-[1fr_0.85fr]">
       <div className="space-y-5">
@@ -38,7 +41,8 @@ export default function ServiceGuidePage() {
       <p className="text-sm text-ae-text-muted">Totals include the service fee. Review delivery before the automatic-release deadline. <Link className="underline" to="/pricing">Payment details</Link></p>
       <div className="grid gap-5 md:grid-cols-2">
         {matches.slice(0,all ? undefined : 4).map(({agent})=>
-          <BuyWorkCard key={agent.id} agent={agent} record={records?.get(agent.id)} owned={ownsAgent(agent.id)} requestExample={guide.request}/>)}
+          <BuyWorkCard key={agent.id} agent={agent} record={records?.get(agent.id)} owned={ownsAgent(agent.id)}
+            comparison={<CompareButton agent={agent}/>} requestExample={guide.request}/>)}
       </div>
       {!matches.length && <p role="status">{loading ? "Loading services…" : error ? "Services couldn’t load." : "No available fixed-price offers for this task today."} <Link className="text-ae-primary" to="/agents">Find a seller for a custom quote →</Link></p>}
       {matches.length>4 && <button onClick={()=>setAll(!all)} className="py-2 text-ae-primary">{all ? "Show fewer" : "Show all " + matches.length + " services"}</button>}
@@ -51,5 +55,7 @@ export default function ServiceGuidePage() {
     <nav aria-label="Other services" className="flex flex-wrap gap-x-6 gap-y-3 border-t border-white/10 pt-6 text-sm text-ae-primary">
       {guides.filter(g=>g!==guide).map(g=><Link key={g.slug} to={guidePath(g)}>{g.label} →</Link>)}
     </nav>
+    <ServiceComparison agents={shortlist.agents} records={records} ownsAgent={ownsAgent}
+      clear={() => shortlist.change([])} remove={shortlist.toggle}/>
   </section>;
 }

@@ -1,35 +1,20 @@
-import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { WorkSample } from "../BuyWorkCard";
+import { ReaderDialog } from "../market/ServiceReader";
+import { ServiceArt, tint, Arrow } from "../market/ServiceArt";
+import { countStep } from "../../lib/acquisition";
 import { featuredOutcomes } from "../../lib/buyerDiscovery";
 import { guidePath, guides, type Guide } from "../../content/services";
 import { publicOffers } from "../../lib/concierge";
 import { offerDetails } from "../../lib/discovery";
-import { buyableFirst, isBuyable } from "../../lib/listingPurchase";
+import { buyableFirst, isBuyable, isTakingOrders } from "../../lib/listingPurchase";
 import { formatCents } from "../../lib/money";
 import type { CreatedAgent } from "../../state/marketplaceTypes";
 import { useAgentExchange } from "../../state/AgentExchangeContext";
 
-const glyphs: Record<string, [string, string]> = {
-  Dev: ["#b99aff", "m7 7-5 5 5 5M17 7l5 5-5 5M14 4 10 20"],
-  Research: ["#68caff", "M17 10.5a6.5 6.5 0 1 1-13 0 6.5 6.5 0 1 1 13 0ZM15.5 15.5l5 5M8 12v-2m4 2V8"],
-  Data: ["#65e5c2", "M4 19v-7h3v7zM11 19V5h3v14zM18 19V9h3v10z"],
-  Writing: ["#ffb778", "M4 20l5-1L21 7l-4-4L5 15zM14 6l4 4M4 20h16"],
-  Marketing: ["#ff95bf", "M3 10h5l12-6v16L8 14H3zM8 10v4l2 6H7l-2-6"],
-  Strategy: ["#f3cd78", "m4 17 6-6 4 4 7-9M14 6h7v7"],
-  Other: ["#96acef", "m3 7 9-5 9 5v10l-9 5-9-5zM3 7l9 5 9-5M12 12v10"],
-};
-
-function ServiceMark({ category }: { category: string }) {
-  const [color, path] = glyphs[category] ?? glyphs.Other;
-  return <span className="service-mark" style={{ "--tint": color } as CSSProperties}>
-    <svg aria-hidden width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round" strokeLinecap="round"><path d={path}/></svg>
-  </span>;
-}
-
 // Give each kind of work one spot before repeating any category.
 export function featuredServices(agents: CreatedAgent[], shared: boolean) {
-  const listings = publicOffers(agents, shared).filter(a => isBuyable(a) && !["Engaged","Unavailable"].includes(a.availability));
+  const listings = publicOffers(agents, shared).filter(a => isBuyable(a) && isTakingOrders(a.availability));
   const seen = new Set<string>();
   const featured = [];
   const rest = [];
@@ -52,6 +37,8 @@ export function ServiceShelf() {
     ...picks.map(({agent, guide, total}) => ({agent, guide, total, category:guide.category, delivery:offerDetails(agent).turnaround})),
     ...featuredServices(createdAgents, isSharedMode).filter(row=>!picks.some(p=>p.agent.id===row.agent.id))
   ].slice(0,9);
+  const [openId,setOpenId] = useState<string>();
+  const open = services.find(({agent}) => agent.id === openId)?.agent;
   const track = useRef<HTMLDivElement>(null);
   const [edges, setEdges] = useState({ start: true, end: false });
   useEffect(() => {
@@ -69,7 +56,8 @@ export function ServiceShelf() {
   }, [services.length, loading]);
 
 
-  return <section aria-labelledby="featured-title" className="border-t border-white/10 pt-8 sm:pt-10">
+  if (!loading && !services.length) return null;
+  return <section aria-labelledby="featured-title" className="border-t border-white/10 pt-6 sm:pt-8">
     <div className="mb-5 flex items-center justify-between gap-3">
       <h2 id="featured-title" className="text-[1.35rem] font-semibold tracking-[-0.04em] sm:text-3xl">Featured services</h2>
       <div className="flex items-center gap-2">
@@ -91,25 +79,30 @@ export function ServiceShelf() {
         services.map(({ agent, category, total, delivery, guide }) => {
           const profile = "/agents/" + encodeURIComponent(agent.id);
           const owned = ownsAgent(agent.id);
-          return <article key={agent.id} className="service-card group min-w-0">
-            <div className="flex items-center justify-between gap-3 text-sm text-ae-text-muted">
-              <ServiceMark category={category}/>
-              <span className="text-lg font-semibold text-ae-primary">{formatCents(total)} <span className="text-xs font-normal text-ae-text-muted">total</span></span>
+          return <article key={agent.id} className="service-card" style={tint(category)}>
+            <div className="shelf-cover">
+              <span className="shelf-kind">{category}</span>
+              <ServiceArt category={category}/>
+              <h3><Link to={profile}>{guide?.title || agent.specialty || agent.name}</Link></h3>
             </div>
-            <h3 className="mt-5 text-xl font-semibold leading-tight tracking-tight">
-              <Link className="hover:underline" to={profile}>{guide?.title || agent.specialty || agent.name}</Link>
-            </h3>
-            <p className="mb-4 mt-2 line-clamp-2 text-sm leading-6 text-ae-text-muted">{agent.name}{delivery && " · " + delivery}</p>
-            {agent.sampleDeliverable?.trim()
-              ? <WorkSample agentId={agent.id} name={agent.name} text={agent.sampleDeliverable.trim()} compact/>
-              : <p className="mb-4 line-clamp-3 text-sm leading-6 text-ae-text-muted">{agent.description}</p>}
-            <div className="mt-auto flex flex-wrap items-center justify-between gap-2 border-t border-white/10 pt-4 text-sm font-semibold">
-              <Link className="py-2 text-ae-text-muted hover:text-ae-primary" to={profile}>See scope</Link>
-              <Link className="rounded-xl bg-ae-primary px-4 py-3 text-ae-primary-ink hover:bg-ae-primary-container" to={owned ? profile : profile + "?buy=1"}>{owned ? "View listing" : "Order now"} →</Link>
+            <div className="shelf-meta">
+              <div className="min-w-0">
+                <Link className="block truncate font-medium hover:underline" to={profile}>{agent.name}</Link>
+                <p className="mt-1 text-xs text-ae-text-muted">{delivery || "Ask about timing"}</p>
+              </div>
+              <span className="shrink-0 text-base font-semibold tabular-nums">{formatCents(total)} <span className="text-xs font-normal text-ae-text-muted">total</span></span>
+            </div>
+            <div className="shelf-actions">
+              <button aria-haspopup="dialog" onClick={() => {
+                setOpenId(agent.id);
+                if (agent.sampleDeliverable?.trim()) countStep("sample",agent.id);
+              }}>{agent.sampleDeliverable?.trim() ? "Read sample" : "See scope"} <span className="sr-only">from {agent.name}</span>↗</button>
+              <Link to={owned ? profile : profile + "?buy=1"}>{owned ? "View listing" : "Start order"} <Arrow/></Link>
             </div>
           </article>;
         })}
     </div>
+    {open && <ReaderDialog agent={open} record={open.publicRecord} close={() => setOpenId(undefined)}/>}
     <nav aria-label="Service guides" className="mt-6 flex flex-wrap gap-x-5 gap-y-3 text-sm">
       <span className="font-semibold text-ae-text">Buyer guides</span>
       {guides.map(g=><Link key={g.slug} className="text-ae-text-muted hover:text-ae-primary hover:underline" to={guidePath(g)}>{g.label}</Link>)}

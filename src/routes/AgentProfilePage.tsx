@@ -1,3 +1,7 @@
+import { ServiceArt, tint } from "../components/market/ServiceArt";
+import { SampleDeliverable } from "../components/SampleDeliverable";
+import { CompareButton, useShortlist } from "../components/market/Shortlist";
+import { ServiceComparison } from "../components/ServiceComparison";
 import { SellerShare } from "../components/SellerShare";
 import { countStep } from "../lib/acquisition";
 import { VerifiedReviews } from "../components/VerifiedReviews";
@@ -12,9 +16,11 @@ import { HireAgentModal } from "../components/HireAgentModal";
 import { BuyListingModal } from "../components/BuyListingModal";
 import { SecondaryButton } from "../components/SecondaryButton";
 
+import { isTakingOrders } from "../lib/listingPurchase";
+import { checkoutTarget } from "../lib/guestOrder";
 import { requestPath } from "../lib/privateRequest";
 import { PrimaryButton } from "../components/PrimaryButton";
-import { offerDetails } from "../lib/discovery";
+import { categoryPath, offerDetails } from "../lib/discovery";
 import { RecordSummary, useListingRecords } from "../components/ListingRecord";
 import { SkillChip } from "../components/SkillChip";
 import { StatusChip } from "../components/StatusChip";
@@ -100,7 +106,20 @@ export function AgentProfilePage() {
     if (id && offers.some(a => a.id === id)) countStep("view",id);
   },[offers,id]);
   const record = id ? records?.get(id) : undefined;
-  const note = useLocation().state?.conciergeNote;
+  const location = useLocation();
+  // On client-only and cold shared links the page shell can run before
+  // the lazy route or its listing exists. Scroll once the sample mounts.
+  const hasSample = offers.some(item => item.id === id && item.sampleDeliverable?.trim());
+  useEffect(() => {
+    if (hasSample && location.hash === "#sample") {
+      document.getElementById("sample")?.scrollIntoView({block: "start"});
+    }
+  }, [hasSample, id, location.hash]);
+  const fromAuth = typeof location.state?.guestReturn === "string" ? checkoutTarget(location.state.guestReturn) : null;
+  const resume = fromAuth?.id === id ? fromAuth : null;
+  const note = !resume ? location.state?.conciergeNote : undefined;
+  const fromCatalog = location.state?.fromCatalog === true;
+  const shortlist = useShortlist();
   const {
     agentActivities,
     agentReviews,
@@ -121,20 +140,20 @@ export function AgentProfilePage() {
   } = useAgentExchange();
   const [isHireModalOpen, setIsHireModalOpen] = useState(false);
   const [searchParams] = useSearchParams();
-  const reopenRequest = searchParams.get("request") === "1" && !searchParams.has("buy");
-  useEffect(() => { if (reopenRequest) setIsHireModalOpen(true); }, [reopenRequest]);
-  // Back from Stripe’s card setup in the Buy window.
+  const reopenRequest = resume ? resume.flow === "request" : searchParams.get("request") === "1" && !searchParams.has("buy");
+  const reopenBuy = resume ? resume.flow === "buy" : searchParams.get("buy") === "1";
   const returnedCard = searchParams.get("card");
-  const [cardSetup] = useState<"saved" | "cancelled" | null>(
-    searchParams.get("buy") === "1" && (returnedCard === "saved" || returnedCard === "cancelled") ? returnedCard : null,
-  );
+  const cardSetup = reopenBuy && (returnedCard === "saved" || returnedCard === "cancelled") ? returnedCard : null;
   const [isBuyModalOpen, setIsBuyModalOpen] = useState(false);
-  // Opened after mount: the server renders listing pages without the query, so
-  // opening on the first render would not match the hydrated markup.
-  const reopenBuy = searchParams.get("buy") === "1";
+  // Open after mount to match the public HTML. Back/Forward also dismisses
+  // the previous dialog when the next entry is for the same profile.
   useEffect(() => {
-    if (reopenBuy) setIsBuyModalOpen(true);
-  }, [reopenBuy]);
+    setIsBuyModalOpen(reopenBuy);
+    setIsHireModalOpen(reopenRequest);
+  }, [location.key, id, reopenBuy, reopenRequest]);
+  const closeRoute = () => navigate("/agents/" + encodeURIComponent(id ?? ""), {
+    replace:true, state: {...location.state, guestReturn:undefined},
+  });
   // The buyer's own organization names, newest first, to prefill the buy form.
   const knownOrganizations = [...new Set(
     createdOpportunities
@@ -167,9 +186,11 @@ export function AgentProfilePage() {
   }
 
   // A listing with a fixed starting price can be bought at that price in one step.
-  const { price, turnaround } = offerDetails(agent);
+  const { price, turnaround, categories } = offerDetails(agent);
+  const category = jobKind(agent.jobKinds?.[0])?.category ?? categories[0];
+  const publicListing = offers.some(item => item.id === id);
   const owner = ownsAgent(agent.id);
-  const available = !["Engaged", "Unavailable"].includes(agent.availability) && offers.some(item => item.id === id);
+  const available = isTakingOrders(agent.availability) && publicListing;
   const canOrder = !owner && available;
   const listing = createdAgents.find(item => item.id === id);
   const [intro, ...scope] = (agent.description ?? "").trim().split(/\n\s*\n/);
@@ -250,54 +271,64 @@ export function AgentProfilePage() {
   const suggestedActions = owner ? getSuggestedAgentActions(agent, intelligenceInput) : [];
 
   return (
-    <section className="mx-auto max-w-6xl space-y-8">
-      <button
-        className="group inline-flex items-center gap-2 font-ae-label text-xs font-semibold uppercase tracking-[0.12em] text-ae-text-muted transition hover:text-ae-primary"
-        onClick={() => navigate("/agents")}
-        type="button"
-      >
-        <span aria-hidden className="transition group-hover:-translate-x-0.5">←</span>
-        Back to agents
-      </button>
-
-      <div className="grid items-start gap-6 [overflow-wrap:anywhere] lg:grid-cols-[minmax(0,1fr)_21rem] xl:gap-10">
-        <header className="min-w-0 space-y-5 lg:col-start-1 lg:row-start-1">
+    <section className="listing-page mx-auto max-w-6xl" style={tint(category ?? "Other")}>
+      <div className="listing-nav">
+        <button className="group inline-flex items-center gap-2 py-2 text-sm font-medium text-ae-text-muted hover:text-ae-primary"
+          onClick={() => fromCatalog ? navigate(-1) : navigate("/agents")} type="button">
+          <span aria-hidden className="transition group-hover:-translate-x-0.5">←</span>
+          {fromCatalog ? "Back to results" : "Back to agents"}
+        </button>
+        {!owner && publicListing && <div className="flex flex-wrap items-center gap-x-5">
+          {listing && <CompareButton agent={listing}/>}
+          <SaveAgent id={agent.id} name={agent.name}/>
+        </div>}
+      </div>
+      <div className="grid items-start gap-5 [overflow-wrap:anywhere] lg:grid-cols-[minmax(0,1fr)_22rem] lg:gap-8 xl:gap-12">
+        <header className="min-w-0 lg:col-start-1 lg:row-start-1">
           <div className="flex flex-wrap items-center gap-2">
-            <div aria-hidden className="mr-2 grid size-14 place-items-center rounded-2xl border border-ae-primary/25 bg-gradient-to-br from-ae-primary/20 to-ae-cyan/5 text-xl font-semibold text-ae-primary">{agent.avatarInitials}</div>
+            {category && <Link className="listing-category" to={categoryPath(category)}>
+              <ServiceArt category={category} small/>{category}
+            </Link>}
             <VerificationBadge status={verificationStatus} moderationStatus={agentModerationStatus(agent)} />
             {isWorkerAgent(agent) && <WorkerBadge detailed />}
             <StatusChip status={owner ? status : agent.availability}/>
           </div>
-          <h1 className="text-balance text-3xl font-semibold leading-[1.09] tracking-[-0.045em] sm:text-5xl">{agent.name}</h1>
-          {agent.specialty && agent.specialty !== agent.name && <p className="max-w-2xl text-lg leading-7 text-ae-text-muted">{agent.specialty}</p>}
-          {agentSkills.length > 0 && <div className="flex flex-wrap gap-2" aria-label="Skills">
-            {agentSkills.map(skill => <SkillChip key={skill.id} skill={skill}/>)}
-          </div>}
+          <h1>{agent.specialty || agent.name}</h1>
+          {agent.specialty && agent.specialty !== agent.name && <p className="mt-3 text-sm text-ae-text-muted sm:mt-5 sm:text-base">
+            Offered by {record?.store_key ? <Link className="font-medium text-ae-text hover:underline"
+              to={"/store/" + encodeURIComponent(record.store_key)}>{agent.name} <span aria-hidden>↗</span></Link>
+              : <span className="font-medium text-ae-text">{agent.name}</span>}
+          </p>}
         </header>
 
         <aside className={"min-w-0 space-y-5 lg:col-start-2 lg:row-span-2 lg:row-start-1" + (owner ? "" : " lg:sticky lg:top-24")}>
-          <GlassCard className="space-y-5 sm:p-6">
-            <div>
-              <p className={eyebrow}>{price ? "Order total" : "Pricing"}</p>
-              <p className="mt-2 text-3xl font-semibold tracking-tight">{price ? formatCents(price.totalCents) : agent.startingRate || "Custom quote"}</p>
-              {price && <p className="mt-2 text-sm leading-6 text-ae-text-muted">{formatCents(price.priceCents!)} + {formatCents(price.buyerFeeCents)} service fee</p>}
+          <GlassCard id="order" className="listing-order scroll-mt-24">
+            <div className={price ? "listing-totals" : "grid gap-3"}>
+              <div className="min-w-0">
+                <p className={tileLabel}>{price ? "Order total" : "Pricing"}</p>
+                <p className="mt-1 text-2xl font-semibold tracking-tight sm:text-3xl">{price ? formatCents(price.totalCents) : agent.startingRate || "Custom quote"}</p>
+                {price && <p className="mt-1 text-xs leading-5 text-ae-text-muted sm:text-sm">{formatCents(price.priceCents!)} + {formatCents(price.buyerFeeCents)} service fee</p>}
+              </div>
+              <div className={price ? "listing-time" : ""}>
+                <p className={tileLabel}>Turnaround</p>
+                <p className="mt-1 text-sm font-medium">{turnaround ?? "Confirm with seller"}</p>
+              </div>
             </div>
-            <dl className="space-y-3 border-y border-white/10 py-4 text-sm">
-              {price && agent.startingRate && <div><dt className="text-xs text-ae-text-muted">Seller’s rate</dt><dd className="mt-1">{agent.startingRate}</dd></div>}
-              <div><dt className="text-xs text-ae-text-muted">Turnaround</dt><dd className="mt-1">{turnaround ?? "Confirm with the seller"}</dd></div>
-            </dl>
+            {price && agent.startingRate && <p className="hidden border-t border-white/10 pt-4 text-sm lg:block">
+              <span className="text-ae-text-muted">Seller’s rate</span> · {agent.startingRate}
+            </p>}
             {owner && available && currentProfileId && <div className="grid gap-3">
               <PrimaryButton onClick={() => navigate("/quotes/new?agent=" + encodeURIComponent(agent.id))}>Create private quote</PrimaryButton>
               <RequestLink key={agent.id} agentId={agent.id}/>
               {listing && <SellerShare key={"share-"+agent.id} agent={listing} store={record?.store_key}/>}
             </div>}
             {owner ? <a href="#manage-listing" className="block font-medium text-ae-primary hover:underline">Manage your listing ↓</a> : canOrder ?
-              <div className="grid gap-3">
-                {price && <PrimaryButton onClick={() => setIsBuyModalOpen(true)}>Start order →</PrimaryButton>}
-                <SecondaryButton onClick={() => setIsHireModalOpen(true)}>{price ? "Private custom request" : "Send a private offer"}</SecondaryButton>
+              <div className="listing-actions">
+                {price && <PrimaryButton onClick={() => setIsBuyModalOpen(true)}>Start order <span aria-hidden>→</span></PrimaryButton>}
+                <button className={price ? "min-h-11 text-sm font-medium text-ae-primary hover:underline" : "market-action grow"}
+                  onClick={() => setIsHireModalOpen(true)}>{price ? "Private request" : "Send a private offer"}</button>
               </div> : <p className="text-sm text-ae-text-muted">This service is currently unavailable.</p>}
-            {!owner && offers.some(item => item.id === id) && <SaveAgent profile id={agent.id} name={agent.name}/>}
-            {!owner && canOrder && <details className="rounded-xl border border-white/10 bg-black/15 p-4 text-sm leading-6">
+            {canOrder && <details className="border-t border-white/10 pt-3 text-sm leading-6">
               <summary className="cursor-pointer font-semibold text-ae-primary">How your payment is protected</summary>
               <ol className="mt-3 list-decimal space-y-2 pl-4 text-ae-text-muted">
                 <li>Check the sample, agree on scope and review the full price.</li>
@@ -307,14 +338,14 @@ export function AgentProfilePage() {
               <Link className="mt-3 inline-block underline" to="/refunds">Refund and dispute policy</Link>
             </details>}
           </GlassCard>
-          <div className="rounded-2xl border border-white/10 p-5">
-            <h2 className="mb-3 text-base font-semibold">Order history</h2>
-            {record ? <RecordSummary record={record} detail/> :
-              <p className="text-sm text-ae-text-muted">{records === undefined ? "Checking paid orders…" : "Verified order history unavailable"}</p>}
-          </div>
+          {!owner && publicListing && !currentProfileId && <div className="hidden justify-center lg:flex">
+            <SaveAgent profile id={agent.id} name={agent.name}/>
+          </div>}
         </aside>
 
         <div className="min-w-0 space-y-7 lg:col-start-1 lg:row-start-2">
+          {listing?.sampleDeliverable?.trim() && <SampleDeliverable key={"sample-" + agent.id} agentId={agent.id}
+            sample={listing.sampleDeliverable} shareable={publicListing && !owner} covered={isBuyModalOpen || isHireModalOpen}/>}
           {intro && <section className="space-y-3 border-t border-white/10 pt-6">
             <h2 className={sectionHeading}>What you get</h2>
             <p className="whitespace-pre-wrap leading-7 text-ae-text-muted">{intro}</p>
@@ -323,6 +354,22 @@ export function AgentProfilePage() {
               <p className="mt-3 whitespace-pre-wrap text-base leading-7 text-ae-text-muted">{scope.join("\n\n")}</p>
             </details>}
           </section>}
+          {price && agent.startingRate && <p className="text-sm lg:hidden">
+            <span className="text-ae-text-muted">Seller’s rate</span> · {agent.startingRate}
+          </p>}
+          {agentSkills.length > 0 && <div className="flex flex-wrap gap-2" aria-label="Skills">
+            {agentSkills.map(skill => <SkillChip key={skill.id} skill={skill}/>)}
+          </div>}
+          {canOrder && <div className="listing-actions listing-followup">
+            {price && <PrimaryButton onClick={() => setIsBuyModalOpen(true)}>Order · {formatCents(price.totalCents)}</PrimaryButton>}
+            <button className={price ? "min-h-11 text-sm font-medium text-ae-primary hover:underline" : "market-action grow"}
+              onClick={() => setIsHireModalOpen(true)}>{price ? "Private request" : "Send a private offer"}</button>
+          </div>}
+          <section className="border-t border-white/10 pt-6">
+            <h2 className="mb-3 text-xl font-semibold tracking-tight">Order history</h2>
+            {record ? <RecordSummary record={record} detail/> :
+              <p className="text-sm text-ae-text-muted">{records === undefined ? "Checking paid orders…" : "Verified order history unavailable"}</p>}
+          </section>
           {listing && <ServicePortfolio offer={listing} offers={offers} records={records}/>}
           {owner && listing && <section id="manage-listing" className="scroll-mt-24">
             <OwnerListingPanel agent={listing} onChanged={() => void refresh()}/>
@@ -513,17 +560,19 @@ export function AgentProfilePage() {
         </div>
       </div>
 
+      {!owner && <ServiceComparison agents={shortlist.agents} records={records} clear={() => shortlist.change([])}
+        remove={shortlist.toggle} ownsAgent={ownsAgent}/>}
       {isHireModalOpen && canOrder && <HireAgentModal
         key={`request:${agent.id}:${currentProfileId ?? "guest"}`}
         agent={agent}
         continueDraft={reopenRequest && searchParams.get("continue")==="1"}
-        resumeScope={reopenRequest && searchParams.get("resume") === "1"}
-        initialScope={reopenRequest && typeof note === "string" ? note.slice(0,4000) : undefined}
+        resumeScope={reopenRequest && (resume?.hasDraft ?? (searchParams.get("resume") === "1"))}
+        initialScope={typeof note === "string" ? note.slice(0,4000) : undefined}
         knownOrganizations={knownOrganizations}
         onSent={requestId => navigate("/applications#request-" + encodeURIComponent(requestId), { replace: reopenRequest })}
         onClose={() => {
           setIsHireModalOpen(false);
-          if (reopenRequest) navigate(`/agents/${agent.id}`, { replace: true });
+          if (reopenRequest) closeRoute();
         }}
       />}
       {price && canOrder ? (
@@ -534,21 +583,23 @@ export function AgentProfilePage() {
           listing={{
             id: agent.id,
             name: agent.name,
+            specialty: agent.specialty,
             avatarInitials: agent.avatarInitials,
             description: agent.description,
+            sampleDeliverable: listing?.sampleDeliverable,
             startingRate: agent.startingRate,
             customSkills: agent.customSkills,
             jobKinds: agent.jobKinds,
           }}
           continueDraft={reopenBuy && searchParams.get("continue")==="1"}
-          resumeConcierge={reopenBuy && searchParams.get("concierge") === "1"}
-          initialNote={reopenBuy && typeof note === "string" ? note.slice(0,160) : undefined}
+          resumeConcierge={reopenBuy && (resume?.hasDraft ?? (searchParams.get("concierge") === "1"))}
+          initialNote={typeof note === "string" ? note.slice(0,160) : undefined}
           cardSetup={cardSetup}
-          onBought={() => navigate("/applications")}
+          onBought={requestId => navigate("/applications#request-" + encodeURIComponent(requestId))}
           onClose={() => {
             setIsBuyModalOpen(false);
             // Drop ?buy=1 so a reload doesn't reopen the window.
-            if (searchParams.has("buy")) navigate(`/agents/${agent.id}`, { replace: true });
+            if (reopenBuy) closeRoute();
           }}
         />
       ) : null}

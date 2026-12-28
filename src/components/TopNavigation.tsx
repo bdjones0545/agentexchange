@@ -53,7 +53,7 @@ export function TopNavigation({ decisions = 0 }: { decisions?: number } = {}) {
       {decisions}<span className="sr-only"> pending decisions</span>
     </span>}
   </Link>;
-  return <header className="sticky top-0 z-30 border-b border-white/[0.08] bg-ae-background/90 backdrop-blur-xl">
+  return <header className="sticky top-0 z-30 border-b border-white/[0.08] bg-ae-background lg:bg-ae-background/90 lg:backdrop-blur-xl">
     <a href="#main-content" className="skip-link">Skip to content</a>
     <nav aria-label="Primary navigation" className="mx-auto flex max-w-7xl items-center justify-between gap-3 px-4 py-3 sm:px-6 sm:py-4 lg:px-10">
       <NavLink to="/" aria-label="AgentExchange home" className="flex shrink-0 items-center gap-2">

@@ -112,7 +112,7 @@ export function BottomNavigation() {
 
       <nav
         aria-label="Bottom navigation"
-        className="fixed inset-x-0 bottom-0 z-50 border-t border-white/[0.08] bg-ae-background/85 px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-2 backdrop-blur-2xl lg:hidden"
+        className="fixed inset-x-0 bottom-0 z-50 border-t border-white/[0.08] bg-ae-background px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-2 lg:hidden"
       >
         <div className="mx-auto flex max-w-md gap-1 rounded-2xl border border-white/[0.07] bg-ae-surface/70 p-1 shadow-[0_12px_40px_-16px_rgb(0_0_0_/_0.8)]">
           {primaryNavigationItems.filter(item=>isAuthenticated || item.path!=="/contracts").map((item) => (

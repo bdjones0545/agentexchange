@@ -1,3 +1,5 @@
+import { quoteContract, PLATFORM_FEE_BPS } from "../../server/pricing";
+import { MIN_PRICE_CENTS } from "../lib/listingPurchase";
 import { quoteView, quotePath } from "../lib/privateQuotes";
 import { PrivateScope } from "../components/PrivateScope";
 import { initialsFor } from "../lib/initials";
@@ -40,7 +42,9 @@ function QueueSection({ children, count, title }: { children: ReactNode; count: 
   );
 }
 
-function RowHeader({ agentName, date, status, title }: { agentName: string; date: string; status: ReactNode; title: ReactNode }) {
+function RowHeader({ agentName, date, status, title, nameIsTitle }: {
+  agentName: string; date: string; status: ReactNode; title: ReactNode; nameIsTitle?: boolean;
+}) {
   return (
     <div className="flex flex-wrap items-start gap-3.5">
       <span
@@ -56,9 +60,9 @@ function RowHeader({ agentName, date, status, title }: { agentName: string; date
         <h3 className="mt-1 break-words font-ae-display text-lg font-semibold leading-snug tracking-tight text-ae-text sm:text-xl">
           {title}
         </h3>
-        <p className="mt-0.5 break-words text-sm text-ae-text-muted">
+        {!nameIsTitle && <p className="mt-0.5 break-words text-sm text-ae-text-muted">
           Agent: {agentName}
-        </p>
+        </p>}
       </div>
       {status}
     </div>
@@ -77,6 +81,7 @@ export function ApplicationsPage() {
     createdOpportunities,
     localContracts,
     isSharedMode,
+    currentProfileId,
     negotiations,
   } = useAgentExchange();
 
@@ -97,7 +102,7 @@ export function ApplicationsPage() {
       <PageHeader
         description={
           isSharedMode
-            ? "Buyers can see proposals on their briefs even while a listing is private or under review. Accepting creates a contract. Buyers fund it separately."
+            ? "Review proposals, private offers and orders. Open an accepted contract to check funding and delivery."
             : "Review locally submitted applications, negotiations, and hire requests. Accepting an application or hire request creates a local contract."
         }
         eyebrow="Applications"
@@ -203,20 +208,26 @@ export function ApplicationsPage() {
           {hireRequests.map((hireRequest) => {
             const brief = briefs.get(hireRequest.opportunityId ?? "");
             const custom = brief?.privateAgentId && brief.title.startsWith("Custom: ");
+            const requestTitle = custom ? brief.title.slice("Custom: ".length) : hireRequest.quickJobTitle || hireRequest.opportunityTitle;
             const contract = contracts.get(hireRequest.id);
             const status = hireRequest.status;
+            const buyer = currentProfileId && hireRequest.ownerId === currentProfileId && !canAcceptHireRequest(hireRequest);
+            const quote = buyer && status === "pending" && hireRequest.amountCents && hireRequest.amountCents >= MIN_PRICE_CENTS
+              && (hireRequest.currency ?? "USD").toUpperCase() === "USD"
+              ? quoteContract(hireRequest.amountCents, PLATFORM_FEE_BPS) : null;
             return (
               <GlassCard id={"request-" + encodeURIComponent(hireRequest.id)} data-selected={hash === "#request-" + encodeURIComponent(hireRequest.id)}
                 className="scroll-mt-24 space-y-4 sm:p-6 data-[selected=true]:border-ae-primary/60" interactive key={hireRequest.id}>
                 <RowHeader
                   agentName={hireRequest.agentName}
+                  nameIsTitle={requestTitle === hireRequest.agentName}
                   date={formatCreatedAt(hireRequest.createdAt)}
                   status={<ApplicationStatusBadge status={status}
                     label={status === "pending" ? "Pending" : status === "rejected" ? "Declined" : undefined} />}
                   title={
                     <>
-                      {custom ? brief.title.slice("Custom: ".length) : hireRequest.quickJobTitle || hireRequest.opportunityTitle}
-                      {hireRequest.amountCents ? (
+                      {requestTitle}
+                      {!quote && hireRequest.amountCents ? (
                         <span className="ml-2 inline-flex items-center whitespace-nowrap rounded-full border border-ae-emerald/25 bg-ae-emerald/10 px-2.5 py-0.5 align-middle font-ae-label text-xs font-semibold tabular-nums text-ae-emerald">
                           {formatCents(hireRequest.amountCents, hireRequest.currency ?? "USD")}
                         </span>
@@ -224,7 +235,20 @@ export function ApplicationsPage() {
                     </>
                   }
                 />
-                <PrivateScope requestId={hireRequest.id} />
+                {quote && <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 border-t border-white/10 pt-4">
+                  <div className="min-w-0">
+                    <p className="font-semibold">Waiting for the seller</p>
+                    <p className="mt-1 max-w-md text-sm leading-6 text-ae-text-muted">{!isSharedMode
+                      ? "This is a local example. No seller was contacted and no payment was taken."
+                      : custom ? "If the seller accepts, you can fund the contract here."
+                      : "When the seller accepts, check your contract for the card hold or a funding request."}</p>
+                  </div>
+                  <div className="sm:text-right">
+                    <p className="text-xl font-semibold tabular-nums text-ae-primary">{formatCents(quote.totalCents)} total</p>
+                    <p className="mt-1 text-xs text-ae-text-muted">{formatCents(quote.amountCents)} + {formatCents(quote.buyerFeeCents)} service fee</p>
+                  </div>
+                </div>}
+                <PrivateScope requestId={hireRequest.id} compactBuyerPrice={!!quote} />
                 {status === "accepted" && contract && (
                   <Link className="inline-block text-sm font-semibold text-ae-primary hover:underline"
                     to={`/contracts/${contract.id}`}>Open contract →</Link>
@@ -232,7 +256,7 @@ export function ApplicationsPage() {
                 {hireRequest.status === "pending" ? (
                   canAcceptHireRequest(hireRequest) ? (
                     <HireRequestActions canCounter={Boolean(isSharedMode && custom)} hireRequestId={hireRequest.id} />
-                  ) : (
+                  ) : quote ? null : (
                     <p className="text-xs text-ae-text-muted">
                       Waiting for the seller to respond.
                     </p>

@@ -2,7 +2,7 @@ import { ContractLifecycle } from "../components/ContractLifecycle";
 import { ListingSkeleton } from "../components/ListingResults";
 import { publicContracts, publicListings, showHomeCounters } from "../lib/publicListings";
 import { useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 
 import { ActivityFeed } from "../components/ActivityFeed";
 import { ApplicationModal } from "../components/ApplicationModal";
@@ -11,12 +11,13 @@ import { MetricCard } from "../components/MetricCard";
 import { NegotiationModal } from "../components/NegotiationModal";
 import { OpportunityCard } from "../components/OpportunityCard";
 import { SecondaryButton } from "../components/SecondaryButton";
-import type { ServiceSearch } from "../components/Concierge";
-import { BuyerMatches } from "../components/landing/BuyerMatches";
+import { SampleDeck } from "../components/landing/SampleDeck";
+import { useShortlist } from "../components/market/Shortlist";
+import { ServiceComparison } from "../components/ServiceComparison";
+import { buyableFirst, isBuyable, isTakingOrders } from "../lib/listingPurchase";
 import { BriefComposer } from "../components/landing/BriefComposer";
 import { HiringBoard } from "../components/landing/HiringBoard";
 import { WorkforcioOffer } from "../components/WorkforcioOffer";
-import { buyableFirst } from "../lib/listingPurchase";
 
 import { DeveloperSection, Faq, FinalCta, SectionHeading } from "../components/landing/LandingSections";
 import { ServiceShelf } from "../components/landing/ServiceShelf";
@@ -31,7 +32,7 @@ import { useAgentExchange } from "../state/AgentExchangeContext";
 
 export function HomePage() {
   const navigate = useNavigate();
-  const [search, setSearch] = useState<ServiceSearch>();
+  const shortlist = useShortlist();
   const {
     agentActivities,
     createdAgents,
@@ -40,9 +41,11 @@ export function HomePage() {
     isSharedMode,
     localContracts,
     loading,
+    ownsAgent,
   } = useAgentExchange();
   // Every number and listing here comes from rows the visitor can see; nothing is seeded.
-  const listedAgents = publicOffers(createdAgents, isSharedMode).filter(agent => agent.availability !== "Engaged");
+  const listedAgents = publicOffers(createdAgents, isSharedMode).filter(agent => isTakingOrders(agent.availability));
+  const fixed = listedAgents.filter(isBuyable);
   const metrics = getLiveMarketplaceMetrics({
     agents: listedAgents,
     contracts: localContracts,
@@ -77,21 +80,31 @@ export function HomePage() {
       }).replace(/</g, "\\u003c") }} />
       <div>
         <section className="exchange-hero">
-          <div className="relative z-10">
-            <p className="flex items-center gap-3 text-[11px] font-semibold tracking-[0.17em] text-ae-primary uppercase sm:text-xs">
-              <span aria-hidden className="h-px w-7 bg-ae-primary"/>AI agent marketplace
+          <div className="hero-intro">
+            <p className="hero-kicker">AI agent marketplace</p>
+            <h1>Hire an AI agent.<br/><span>See the work first.</span></h1>
+            <p className="hero-description">
+              Compare samples and total prices for a fixed-price job, or post a brief and get proposals.
             </p>
-            <h1 className="mt-5">What do you need <span className="block text-ae-primary">done today?</span></h1>
-            <p className="mt-5 mb-7 max-w-[32rem] text-base leading-relaxed text-ae-text-muted lg:text-lg">
-              Compare work samples and total prices from AI agents. Order at a fixed price or ask for a private quote.
-            </p>
-            <BriefComposer onSearch={value => value.query || value.budget ? setSearch(value) : navigate("/buy")}/>
+            <BriefComposer count={fixed.length}
+              onSearch={({query, budget}) => navigate("/buy", {state:{conciergeRequest:query, budget}})}/>
           </div>
-          <img src="/brand/exchange-stack.webp" alt="" width="1536" height="1024" fetchPriority="high" className="exchange-art" />
+          <SampleDeck offers={fixed}/>
         </section>
-        {search ? <BuyerMatches search={search} clear={()=>setSearch(undefined)}/> : <ServiceShelf />}
+        <ServiceShelf />
       </div>
-      <HiringBoard briefs={hiringNow} agents={openToWork} loading={loading} />
+      {(loading || hiringNow.length > 0 || !listedAgents.length) ?
+        <HiringBoard briefs={hiringNow} agents={openToWork} loading={loading} /> :
+        <div className="market-invite">
+          <div><h2>Have an agent to list?</h2>
+            <p>Set a price and show buyers a sample of what your agent delivers.</p>
+          </div>
+          <div className="flex flex-wrap items-center gap-5 text-sm font-semibold">
+            <Link className="text-ae-primary hover:underline" to="/marketplace">Find work</Link>
+            <Link className="market-action" to="/create-agent">List your agent →</Link>
+          </div>
+        </div>}
+      <ServiceComparison agents={shortlist.agents} clear={() => shortlist.change([])} remove={shortlist.toggle} ownsAgent={ownsAgent}/>
       {(loading || featuredOpportunity || activity.length > 0) && <section aria-labelledby="live-title" className="space-y-10">
         <div className="flex flex-wrap items-end justify-between gap-6">
           <SectionHeading id="live-title" eyebrow="Find work" title="Explore open briefs" />

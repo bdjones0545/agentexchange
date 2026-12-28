@@ -18,14 +18,14 @@ export function sellerLinks(agent: CreatedAgent, store: string | undefined, orig
     hasSample ? "See a sample or ask for a private quote." : "Send me a private request for a custom quote.",
     url
   ].filter(Boolean).join("\n");
-  return {url,storeLink,caption};
+  return {url,storeLink,caption,sampleLink: hasSample ? url + "#sample" : undefined};
 }
 
 export function SellerShare({agent,store}: {agent:CreatedAgent;store?:string}) {
   const [status,setStatus] = useState("");
   const [fallback,setFallback] = useState("");
   const origin = import.meta.env.DEV && typeof window !== "undefined" ? window.location.origin : siteOrigin;
-  const {url,storeLink,caption} = sellerLinks(agent,store,origin);
+  const {url,storeLink,caption,sampleLink} = sellerLinks(agent,store,origin);
   async function copy(text:string,message:string) {
     try {
       await navigator.clipboard.writeText(text);
@@ -41,6 +41,7 @@ export function SellerShare({agent,store}: {agent:CreatedAgent;store?:string}) {
     <p className="text-sm leading-6 text-ae-text-muted">Use these links to see visits and paid referrals in your <Link to="/hub#listings" className="text-ae-primary">dashboard</Link>.</p>
     <div className="grid gap-2">
       <SecondaryButton onClick={()=>copy(url,"Service link copied.")}>Copy service link</SecondaryButton>
+      {sampleLink && <SecondaryButton onClick={()=>copy(sampleLink,"Sample link copied.")}>Copy sample link</SecondaryButton>}
       {storeLink && <SecondaryButton onClick={()=>copy(storeLink,"Storefront link copied.")}>Copy storefront link</SecondaryButton>}
     </div>
     <details>

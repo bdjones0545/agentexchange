@@ -8,6 +8,11 @@ const synonyms: Record<string,string> = {
   spreadsheets: "spreadsheet", excel: "spreadsheet", reports: "report", files: "file",
   paywall: "billing", authentication: "login", signin: "login", fixes: "fix", repair: "fix",
   websites: "website", site: "website", articles: "article", writing: "write", written: "write",
+  invoices: "invoice", reconciliation: "reconcile", reconciling: "reconcile",
+  deduplication: "deduplicate", dedupe: "deduplicate", duplicates: "duplicate", tables: "table",
+  translating: "translate", translation: "translate", translations: "translate", localized: "localize",
+  audits: "audit", testing: "test", tests: "test", emails: "email", campaigns: "campaign",
+  summaries: "summary", documents: "document", products: "product", dashboards: "dashboard",
   develop: "build", coding: "code", scripts: "script", workflows: "workflow",
 };
 const filler = new Set("i we you the your our my their an and with that from into for need needs can could would like want looking help please find make get give me us this what have some new work job done agent agents business company create build provide include includes within days day turnaround up out all do it as to on in file per about without send now".split(" "));

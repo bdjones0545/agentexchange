@@ -65,3 +65,5 @@ jobs:
       - run: npm ci --ignore-scripts --prefix tests/mcp-browser/runtime
       - run: node tests/mcp-browser/runtime/node_modules/playwright/cli.js install --with-deps chromium
       - run: node tests/mcp-browser/run.mjs
+      - name: Check guest orders and mobile buying
+        run: node tests/buyer-browser.mjs

@@ -1,3 +1,4 @@
+import { ShortlistProvider } from "./market/Shortlist";
 import { ResumeOrder } from "./ResumeOrder";
 import { SellerAlert } from "./SellerAlert";
 import { recordLanding } from "../lib/acquisition";
@@ -75,7 +76,7 @@ export function AppShell() {
   );
 
   return (
-    <WorkspaceProvider>
+    <WorkspaceProvider><ShortlistProvider>
     <div className="relative min-h-screen overflow-x-clip text-ae-text">
       <PageHead meta={pageMetadata(pathname,{agents:getAllAgents(exchange.createdAgents),briefs:getAllOpportunities(exchange.createdOpportunities)})} />
       <TopNavigation decisions={decisions} />
@@ -113,6 +114,6 @@ export function AppShell() {
       {/* Vercel Web Analytics: one page view per route change, address cut to path + utm_ tags. */}
       <Analytics mode={import.meta.env.PROD ? "production" : "development"} route={analyticsRoute(pathname)} path={pathname} beforeSend={analyticsBeforeSend} />
     </div>
-    </WorkspaceProvider>
+    </ShortlistProvider></WorkspaceProvider>
   );
 }

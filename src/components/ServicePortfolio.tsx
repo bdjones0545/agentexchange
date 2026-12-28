@@ -3,7 +3,6 @@ import { useId, useRef } from "react";
 import { Link } from "react-router-dom";
 import type { ListingRecord } from "../lib/listingRecord";
 import type { CreatedAgent } from "../state/marketplaceTypes";
-import { SampleDeliverable } from "./SampleDeliverable";
 
 export function otherSamples(id: string, offers: CreatedAgent[], records?: Map<string, ListingRecord> | null) {
   const key = records?.get(id)?.store_key;
@@ -36,16 +35,12 @@ export function ServicePortfolio({ offer, offers, records }: {
 }) {
   const store = records?.get(offer.id)?.store_key;
   const others = otherSamples(offer.id, offers, records);
-  const sample = offer.sampleDeliverable?.trim();
-  if (!sample && !others.length) return null;
-  return <section className="space-y-6" aria-label="Work samples">
-    {sample && <SampleDeliverable agentId={offer.id} sample={sample}/>}
-    {store && others.length > 0 && <div>
+  if (!store || !others.length) return null;
+  return <section aria-label="Seller portfolio">
       <h2 className="text-xl font-semibold tracking-tight">Other samples from this seller</h2>
       <div className="mt-4 grid gap-4 sm:grid-cols-2">
         {others.slice(0, 4).map(item => <PortfolioEntry key={item.id} offer={item}/>)}
       </div>
       <Link className="mt-4 inline-flex text-sm font-medium text-ae-primary hover:underline" to={"/store/" + encodeURIComponent(store)}>See all services from this seller →</Link>
-    </div>}
   </section>;
 }

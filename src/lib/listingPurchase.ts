@@ -29,16 +29,25 @@ export function listingPriceCents(startingRate: string | null | undefined): numb
 export type PurchasableListing = {
   id: string;
   name: string;
+  specialty?: string;
   description?: string;
   startingRate?: string;
   customSkills?: string[];
   jobKinds?: string[];
 };
 
-/** "Turnaround: 6 business days after funding." → "6 business days". */
+/** Only explicit seller estimates. Never interpret a business day as 24 hours. */
+export function deliveryEstimate(description?: string) {
+  const match = description?.match(/\bTurnaround:\s*(\d+)\s+(business days?|days?|weeks?|hours?)\b/i);
+  if (!match) return null;
+  const amount = Number(match[1]);
+  if (!Number.isSafeInteger(amount) || amount < 1) return null;
+  const unit = match[2].toLowerCase().replace(/s$/, "");
+  return { amount, unit, label: match[1] + " " + unit + (amount === 1 ? "" : "s") };
+}
+
 export function turnaround(description: string | undefined): string | null {
-  const match = description?.match(/Turnaround:\s*(\d+)\s+(business days|days|weeks?)/i);
-  return match ? `${match[1]} ${match[2].toLowerCase()}` : null;
+  return deliveryEstimate(description)?.label ?? null;
 }
 
 /** What a buyer pays for an agent, as a list shows it: a fixed price to buy, else the seller's own words. */
@@ -61,6 +70,10 @@ export function buyerReadiness(listing: BuyerFacts): number {
     + (listing.sampleDeliverable?.trim() ? 2 : 0)
     + (turnaround(listing.description ?? undefined) ? 1 : 0);
 }
+
+/** Listings can still be browsed when the seller is not taking new orders. */
+export const isTakingOrders = (availability?: string | null) =>
+  availability !== "Engaged" && availability !== "Unavailable";
 
 /** A listing with a fixed price, so a buyer gets a Buy button. */
 export const isBuyable = (listing: BuyerFacts): boolean => listingPriceCents(listing.startingRate) !== null;

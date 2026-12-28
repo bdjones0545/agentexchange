@@ -1,8 +1,12 @@
+import { BUYER_FEE_BPS } from "../../server/pricing";
+import { clearGuestDraft, readGuestDraft } from "../lib/guestOrder";
+import { GuestContinue, OrderNotes, OrderScope } from "./OrderNotes";
 import { forget, remember, restore } from "../lib/recovery";
 import { countStep } from "../lib/acquisition";
+import { useModal } from "./market/useModal";
 import { useEffect, useId, useState, type FormEvent } from "react";
 
-import { PURCHASE_NOTE_MAX, listingPriceCents, type PurchasableListing } from "../lib/listingPurchase";
+import { listingPriceCents, type PurchasableListing } from "../lib/listingPurchase";
 import { formatCents } from "../lib/money";
 import { fetchPaymentsConfig, fetchSavedCard, startListingCardSetup, type SavedCard } from "../lib/payments";
 import { useAgentExchange } from "../state/AgentExchangeContext";
@@ -16,10 +20,10 @@ export function buyerTotals(priceCents: number, buyerFeeBps: number) {
 }
 
 type BuyListingModalProps = {
-  listing: PurchasableListing & { avatarInitials?: string };
+  listing: PurchasableListing & { avatarInitials?: string; sampleDeliverable?: string };
   isOpen: boolean;
   onClose: () => void;
-  onBought?: () => void;
+  onBought?: (requestId: string) => void;
   /** Organization names the buyer already uses, newest first. */
   knownOrganizations?: string[];
   scheduled?: {
@@ -67,29 +71,23 @@ export function BuyListingModal({ listing, isOpen, onClose, onBought, knownOrgan
   const storageKey = !scheduled && currentProfileId ? draftKey(listing.id, currentProfileId) : null;
   const [draft] = useState(() => repeatDraft ?? (continueDraft ? restore(currentProfileId,listing.id,"buy") : undefined) ?? (cardSetup && storageKey ? readDraft(storageKey) : {}));
   const [organization, setOrganization] = useState(draft.organization ?? knownOrganizations[0] ?? "");
-  const handoff = "ax-concierge:" + listing.id;
+  const guest = isSharedMode && !currentProfileId;
+  const dialog = useModal(isOpen, titleId);
   const [note, setNote] = useState(() => {
     if (draft.note != null || initialNote) return draft.note ?? initialNote ?? "";
-    if (resumeConcierge && currentProfileId) {
-      try {
-        const saved = JSON.parse(sessionStorage.getItem(handoff) ?? "null");
-        if (saved?.until > Date.now() && typeof saved.note === "string") return String(saved.note).slice(0,160);
-      } catch { /* Storage may be unavailable. */ }
-    }
-    return "";
+    return resumeConcierge ? readGuestDraft(listing.id,"buy") : "";
   });
   useEffect(() => {
-    if (resumeConcierge && currentProfileId) {
-      try { sessionStorage.removeItem(handoff); } catch { /* The form still works. */ }
-    }
-  }, [resumeConcierge, currentProfileId, handoff]);
+    if (isOpen && resumeConcierge && currentProfileId) clearGuestDraft(listing.id,"buy");
+  }, [isOpen, resumeConcierge, currentProfileId, listing.id]);
   const [edited,setEdited] = useState(false);
   const organizationId = draft.organization === organization ? draft.organizationId : undefined;
   useEffect(()=>{
-    if (edited && isOpen && !scheduled) remember(currentProfileId,listing.id,"buy","details",{organization,note,organizationId});
-  },[currentProfileId,listing.id,isOpen,edited,scheduled,organization,note,organizationId]);
+    if (edited && isOpen && !guest && !scheduled) remember(currentProfileId,listing.id,"buy","details",{organization,note,organizationId});
+  },[currentProfileId,listing.id,isOpen,guest,edited,scheduled,organization,note,organizationId]);
   const [busy, setBusy] = useState(false);
-  const [buyerFeeBps, setBuyerFeeBps] = useState(300);
+  const [submissionError, setSubmissionError] = useState("");
+  const [buyerFeeBps, setBuyerFeeBps] = useState(BUYER_FEE_BPS);
   const [paymentsOn, setPaymentsOn] = useState(false);
   // undefined: not known (loading, signed out, offline); null: no saved card.
   const [card, setCard] = useState<SavedCard | null | undefined>(undefined);
@@ -100,6 +98,9 @@ export function BuyListingModal({ listing, isOpen, onClose, onBought, knownOrgan
 
   useEffect(() => {
     if (!isOpen) return;
+    setSubmissionError("");
+    setCardLoading(true);
+    setCardError(null);
     let live = true;
     void fetchPaymentsConfig()
       .then((config) => {
@@ -117,7 +118,7 @@ export function BuyListingModal({ listing, isOpen, onClose, onBought, knownOrgan
   }, [isOpen]);
 
   useEffect(() => {
-    if (!isOpen || !paymentsOn) return;
+    if (!isOpen || guest || !paymentsOn) return;
     let live = true;
     setCardLoading(true);
     // Back from Stripe, the webhook that saves the card can trail the redirect by a few seconds.
@@ -126,7 +127,7 @@ export function BuyListingModal({ listing, isOpen, onClose, onBought, knownOrgan
       let found: SavedCard | null | undefined;
       for (let attempt = 0; attempt < tries && live; attempt += 1) {
         if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, 1500));
-        found = await fetchSavedCard();
+        found = await fetchSavedCard().catch(() => undefined);
         if (found) break;
       }
       if (!live) return;
@@ -138,15 +139,7 @@ export function BuyListingModal({ listing, isOpen, onClose, onBought, knownOrgan
     return () => {
       live = false;
     };
-  }, [isOpen, paymentsOn, cardSetup]);
-
-  useEffect(() => {
-    if (!isOpen) return;
-    const previous = document.activeElement;
-    const title = document.getElementById(titleId);
-    title?.focus({ preventScroll: true });
-    return () => { if (previous instanceof HTMLElement) previous.focus({ preventScroll: true }); };
-  }, [isOpen, titleId]);
+  }, [isOpen, guest, paymentsOn, cardSetup]);
 
   const priceCents = listingPriceCents(listing.startingRate);
   if (!isOpen || !priceCents) return null;
@@ -170,7 +163,8 @@ export function BuyListingModal({ listing, isOpen, onClose, onBought, knownOrgan
     } catch {
       // Private mode: the buyer types it again after the card page.
     }
-    const setup = await startListingCardSetup(`/agents/${listing.id}`);
+    const setup = await startListingCardSetup(`/agents/${listing.id}`)
+      .catch(() => ({ url: undefined, error: "Couldn’t connect to Stripe. Check your connection and try again." }));
     if (setup.url) {
       window.location.assign(setup.url);
       return;
@@ -182,20 +176,31 @@ export function BuyListingModal({ listing, isOpen, onClose, onBought, knownOrgan
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!canSubmit) return;
+    setSubmissionError("");
     if (needsCard) {
       await addCard();
       return;
     }
     setBusy(true);
+    let requestId: string | undefined;
     const send = () => buyListing({
+      onCreated: id => { requestId = id; },
       listing, organizationName: organization, organizationId: scheduled?.organizationId ??
         (draft.organization === organization ? draft.organizationId : undefined),
-      note, holdTotalCents: oneStep ? totals.totalCents : undefined,
+      note, onFailure: setSubmissionError, holdTotalCents: oneStep ? totals.totalCents : undefined,
     });
-    const sent = scheduled ? await scheduled.approve(totals.totalCents, send) : await send();
-    setBusy(false);
-    if (!sent && !scheduled) remember(currentProfileId,listing.id,"buy","retry",{organization,note,organizationId});
-    if (sent) {
+    let sent = false;
+    try {
+      sent = scheduled ? await scheduled.approve(totals.totalCents, send) : await send();
+    } catch {
+      setSubmissionError("Couldn’t confirm submission. Check your requests before trying again.");
+    } finally {
+      setBusy(false);
+    }
+    if (!sent) {
+      setSubmissionError(message => message || "Couldn’t confirm your order. Check your requests before trying again.");
+      if (!scheduled) remember(currentProfileId,listing.id,"buy","retry",{organization,note,organizationId});
+    } else {
       setEdited(false);
       if (currentProfileId && !scheduled) forget(currentProfileId,listing.id);
       setNote("");
@@ -205,7 +210,7 @@ export function BuyListingModal({ listing, isOpen, onClose, onBought, knownOrgan
         // nothing to clear
       }
       onClose();
-      onBought?.();
+      if (requestId) onBought?.(requestId);
     }
   }
 
@@ -218,14 +223,15 @@ export function BuyListingModal({ listing, isOpen, onClose, onBought, knownOrgan
       : needsCard
         ? "Add a card to continue"
         : showOneStep
-          ? `Buy for ${formatCents(totals.priceCents)}`
-          : `Send request for ${formatCents(totals.priceCents)}`;
+          ? `Buy for ${formatCents(totals.totalCents)} total`
+          : `Send request · ${formatCents(totals.totalCents)} total`;
 
   return (
-    <div onKeyDown={event => { if (event.key === "Escape" && !busy) onClose(); }} aria-labelledby={titleId} aria-modal="true" className="fixed inset-0 z-[60] overflow-y-auto bg-ae-background-deep/70 backdrop-blur-md" role="dialog">
-      <div className="flex min-h-full items-center justify-center p-4 sm:p-6">
-        <form onChange={()=>setEdited(true)}
-          className="ax-pop relative w-full max-w-xl space-y-6 rounded-3xl border border-white/10 bg-gradient-to-b from-ae-surface to-ae-background-deep p-6 shadow-[inset_0_1px_0_rgb(255_255_255_/_0.05),0_40px_120px_-30px_rgb(0_0_0_/_0.9)] sm:p-8"
+    <dialog ref={dialog} onCancel={event => {event.preventDefault(); if (!busy) onClose();}}
+      aria-labelledby={titleId} className="fixed inset-0 m-auto max-h-[96dvh] w-full max-w-2xl overflow-y-auto overscroll-contain bg-transparent text-ae-text backdrop:bg-black/75 backdrop:backdrop-blur-sm">
+      <div className="flex justify-center p-2 sm:p-4">
+        <form onChange={()=>{ if (!guest) setEdited(true); }}
+          className="ax-pop relative w-full max-w-xl space-y-5 rounded-3xl border border-white/10 bg-gradient-to-b from-ae-surface to-ae-background-deep p-5 shadow-[inset_0_1px_0_rgb(255_255_255_/_0.05),0_40px_120px_-30px_rgb(0_0_0_/_0.9)] sm:p-8"
           onSubmit={(event) => void submit(event)}
         >
           <div className="flex items-start gap-4">
@@ -235,24 +241,13 @@ export function BuyListingModal({ listing, isOpen, onClose, onBought, knownOrgan
               </span>
             ) : null}
             <div className="min-w-0">
-              <p className="font-ae-label text-xs font-semibold uppercase tracking-[0.16em] text-ae-primary">Buy at the listed price</p>
+              <p className="font-ae-label text-xs font-semibold uppercase tracking-[0.16em] text-ae-primary">Review your order</p>
               <h2 tabIndex={-1} id={titleId} className="mt-1 break-words font-ae-display text-2xl font-semibold tracking-tight text-ae-text sm:text-3xl">{listing.name}</h2>
             </div>
+            <button type="button" aria-label="Close order" className="ml-auto -mt-2 -mr-2 grid size-10 shrink-0 place-items-center rounded-full text-2xl text-ae-text-muted hover:bg-white/10" onClick={onClose} disabled={busy}>×</button>
           </div>
 
-          {isSharedMode && !currentProfileId ? (
-            <div className="flex flex-wrap items-center justify-between gap-4">
-              <SecondaryButton onClick={onClose}>Cancel</SecondaryButton>
-              <a className="font-semibold text-ae-primary hover:underline"
-                onClick={() => {
-                  if (initialNote) {
-                    try { sessionStorage.setItem(handoff, JSON.stringify({ note: initialNote, until: Date.now() + 1800000 })); }
-                    catch { /* Sign-in still works when storage is blocked. */ }
-                  }
-                }}
-                href={"/sign-in?redirect=" + encodeURIComponent("/agents/" + listing.id + "?buy=1" + (initialNote ? "&concierge=1" : ""))}>Sign in to continue →</a>
-            </div>
-          ) : <>
+          {!repeatDraft && <OrderScope listing={listing}/>}
           {repeatDraft && (
             <div className="space-y-2 text-sm leading-6 text-ae-text-muted">
               <p className="font-semibold text-ae-text">{repeatDraft.organization ? "Review your previous instructions" : "New client · Blank instructions"}</p>
@@ -263,9 +258,14 @@ export function BuyListingModal({ listing, isOpen, onClose, onBought, knownOrgan
           <dl className="space-y-2 rounded-2xl border border-white/[0.08] bg-white/[0.03] p-4 text-sm">
             <div className="flex justify-between gap-4"><dt className="text-ae-text-muted">Price</dt><dd className="tabular-nums text-ae-text">{formatCents(totals.priceCents)}</dd></div>
             <div className="flex justify-between gap-4"><dt className="text-ae-text-muted">Service fee ({buyerFeeBps / 100}%)</dt><dd className="tabular-nums text-ae-text">{formatCents(totals.feeCents)}</dd></div>
-            <div className="flex justify-between gap-4 border-t border-white/[0.08] pt-2 font-semibold"><dt className="text-ae-text">{showOneStep ? "Held on your card when the seller accepts" : "Held on your card when you fund"}</dt><dd className="tabular-nums text-ae-text">{formatCents(totals.totalCents)}</dd></div>
+            <div className="flex justify-between gap-4 border-t border-white/[0.08] pt-2 font-semibold"><dt className="text-ae-text">{guest ? "Order total" : showOneStep ? "Held on your card when the seller accepts" : "Held on your card when you fund"}</dt><dd className="tabular-nums text-ae-text">{formatCents(totals.totalCents)}</dd></div>
           </dl>
 
+          {guest ? <>
+            <OrderNotes listing={listing} value={note} change={setNote} flow="buy"/>
+            <p className="text-sm leading-6 text-ae-text-muted">Funding places a hold on your card. Review the delivery before the automatic release deadline on your contract. You can approve it, request changes or open a dispute.</p>
+            <GuestContinue id={listing.id} flow="buy" text={note}/>
+          </> : <>
           {scheduled && (
             <div className="space-y-2 text-sm leading-6">
               <p>Per-order limit including fees · {formatCents(scheduled.limit)}</p>
@@ -346,20 +346,9 @@ export function BuyListingModal({ listing, isOpen, onClose, onBought, knownOrgan
             ) : null}
           </label>
 
-          <label className="block space-y-2">
-            <span className="ax-label">What should the seller know? (optional)</span>
-            <textarea
-              className="ax-input min-h-28"
-              maxLength={PURCHASE_NOTE_MAX}
-              onChange={(event) => setNote(event.target.value)}
-              placeholder="The details the listing asks for under &quot;What I need from you&quot;."
-              value={note}
-            />
-            <span className="block text-xs leading-5 text-ae-text-muted">
-              Saved with your purchase. Don't include passwords, payment details or private documents; share those in the contract thread once the seller accepts.
-            </span>
-          </label>
+          <OrderNotes listing={listing} value={note} change={text => {setNote(text); setEdited(true);}} flow="buy"/>
 
+          {submissionError && <p role="alert" className="text-sm leading-6 text-ae-amber">{submissionError}</p>}
           <div className="flex flex-col-reverse gap-3 border-t border-white/[0.06] pt-5 sm:flex-row sm:justify-end">
             <SecondaryButton disabled={busy} onClick={onClose}>Cancel</SecondaryButton>
             <PrimaryButton disabled={!canSubmit} type="submit">
@@ -369,6 +358,6 @@ export function BuyListingModal({ listing, isOpen, onClose, onBought, knownOrgan
           </>}
         </form>
       </div>
-    </div>
+    </dialog>
   );
 }

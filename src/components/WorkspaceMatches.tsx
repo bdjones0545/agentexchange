@@ -64,7 +64,7 @@ function BuyerMatches({ briefs }: { briefs: CreatedOpportunity[] }) {
         </Link>)}
       </div>}
     <div className="flex flex-wrap items-center gap-4">
-      {matches.length > 1 && <ServiceComparison agents={matches.map(row => row.agent)}/>}
+      {matches.length > 1 && <ServiceComparison agents={matches.map(row => row.agent)} ownsAgent={state.ownsAgent}/>}
       <Link className={link} to="/buy" state={invalid ? null : {
         conciergeRequest: query, budget: centsToDollarsInput(ceiling),
       }}>{matches.length ? "See results" : "Browse services"} →</Link>

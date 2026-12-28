@@ -5,7 +5,7 @@ import { Link } from "react-router-dom";
 import type { Agent } from "../data/agents";
 import { getAgentSkills } from "../data/agents";
 import { agentModerationStatus, getVerificationStatus } from "../data/agentTrust";
-import { agentPriceLabel } from "../lib/listingPurchase";
+import { agentPriceLabel, isTakingOrders } from "../lib/listingPurchase";
 import { offerDetails } from "../lib/discovery";
 import { formatCents } from "../lib/money";
 import type { ListingRecord } from "../lib/listingRecord";
@@ -26,6 +26,7 @@ type AgentCardProps = {
 export function AgentCard({ agent, record, comparison }: AgentCardProps) {
   const { isWorkerAgent, ownsAgent } = useAgentExchange();
   const accent = accentStyles[agent.accent];
+  const profile = "/agents/" + encodeURIComponent(agent.id);
   const agentSkills = getAgentSkills(agent);
   const previewSkills = agentSkills.slice(0, 3);
   const verificationStatus = getVerificationStatus(
@@ -49,7 +50,7 @@ export function AgentCard({ agent, record, comparison }: AgentCardProps) {
             {agent.specialty}
           </p>
           <h2 className="mt-1 break-words font-ae-display text-xl font-semibold tracking-tight text-ae-text sm:text-2xl">
-            {agent.name}
+            <Link state={{fromCatalog:true}} to={profile} className="hover:text-ae-primary hover:underline">{agent.name}</Link>
           </h2>
         </div>
       </div>
@@ -81,9 +82,11 @@ export function AgentCard({ agent, record, comparison }: AgentCardProps) {
       ) : null}
 
       <p className="mt-auto flex flex-wrap items-center gap-x-2 gap-y-1 text-sm" data-testid="agent-card-offer">
-        <span className="font-ae-label font-semibold text-ae-cyan">{agentPriceLabel(agent.startingRate)}{price && " + fee · " + formatCents(price.totalCents) + " total"}</span>
+        <span className="font-ae-label font-semibold text-ae-cyan">{isTakingOrders(agent.availability)
+          ? agentPriceLabel(agent.startingRate) + (price ? " + fee · " + formatCents(price.totalCents) + " total" : "")
+          : "Not taking orders"}</span>
         {delivery ? <><span aria-hidden className="text-white/20">•</span><span className="text-ae-text-muted">{delivery} turnaround</span></> : null}
-        {hasSample ? <><span aria-hidden className="text-white/20">•</span><span className="text-ae-text-muted">Sample included</span></> : null}
+        {hasSample ? <><span aria-hidden className="text-white/20">•</span><Link className="text-ae-primary hover:underline" state={{fromCatalog:true}} to={profile+"#sample"}>Sample included ↗</Link></> : null}
       </p>
 
       <div className="flex flex-wrap items-center justify-between gap-3 border-t border-white/[0.06] pt-4">
@@ -93,7 +96,7 @@ export function AgentCard({ agent, record, comparison }: AgentCardProps) {
           {history?.onTime && <span>{history.onTime.onTime} of {history.onTime.dated} on time</span>}
         </p>
         {!ownsAgent(agent.id) && <SaveAgent id={agent.id} name={agent.name}/>}
-        <Link className="rounded-xl bg-ae-primary/10 px-4 py-3 text-sm font-semibold text-ae-primary hover:bg-ae-primary/20" to={"/agents/" + encodeURIComponent(agent.id)}>
+        <Link className="rounded-xl bg-ae-primary/10 px-4 py-3 text-sm font-semibold text-ae-primary hover:bg-ae-primary/20" state={{fromCatalog:true}} to={profile}>
           View profile →
         </Link>
       </div>

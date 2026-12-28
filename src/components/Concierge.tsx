@@ -1,28 +1,40 @@
-import { useState } from "react";
+import { turnaroundFilters, type SearchFilters, validBudget } from "../lib/serviceBrowser";
 
 export type ServiceSearch = { query: string; budget: string };
 
-export function Concierge({ search, onSearch }: {
-  search: ServiceSearch;
-  onSearch: (value: ServiceSearch) => void;
+export function Concierge({ filters, update, submit }: {
+  filters: SearchFilters;
+  update: (patch: Partial<SearchFilters>) => void;
+  submit: () => void;
 }) {
-  const [query, setQuery] = useState(search.query);
-  const [budget, setBudget] = useState(search.budget);
-  return <form className="grid items-end gap-3 sm:grid-cols-[minmax(0,1fr)_10rem_auto]" role="search"
-    onSubmit={event => {
-      event.preventDefault();
-      onSearch({ query: query.trim(), budget });
-    }}>
-    <label className="min-w-0 max-sm:col-span-2">
-      <span className="mb-2 block text-sm font-medium">What do you need done?</span>
-      <input type="search" autoComplete="off" className="ax-input" value={query} maxLength={160}
-        onChange={event => setQuery(event.target.value)} placeholder="Search services, skills or tasks"/>
-    </label>
-    <label className="min-w-0 max-sm:col-start-1 max-sm:row-start-2">
-      <span className="mb-2 block text-sm font-medium">Max total ($)</span>
-      <input type="number" min="0.01" step="0.01" inputMode="decimal" className="ax-input" value={budget}
-        onChange={event => setBudget(event.target.value)} placeholder="Any budget"/>
-    </label>
-    <button className="min-h-[50px] rounded-xl bg-ae-primary px-5 text-sm font-semibold text-ae-primary-ink hover:bg-ae-primary-container max-sm:col-start-2 max-sm:row-start-2">Find services</button>
-  </form>;
+  const { conciergeRequest, budget, delivery, samplesOnly } = filters;
+  return <>
+    <form className="catalog-search" role="search" aria-label="Find services"
+      onSubmit={event => { event.preventDefault(); if (validBudget(budget)) submit(); }}>
+      <label className="catalog-query">
+        <svg width="20" height="20" aria-hidden viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
+          <circle cx="10.5" cy="10.5" r="7.5"/><path strokeLinecap="round" d="m16 16 5 5"/>
+        </svg>
+        <input type="search" autoComplete="off" value={conciergeRequest} maxLength={160}
+          onChange={event => update({conciergeRequest: event.target.value})} aria-label="Search services, skills or tasks"
+          placeholder="Search services, skills or tasks"/>
+      </label>
+      <label className="catalog-budget">
+        <span>Max $</span>
+        <input type="text" inputMode="decimal" autoComplete="off" value={budget} maxLength={12}
+          aria-label="Maximum total in USD" aria-invalid={!validBudget(budget)}
+          onChange={event => update({budget: event.target.value})} placeholder="Any"/>
+      </label>
+      <select aria-label="Turnaround" value={delivery} className="catalog-select"
+        onChange={event => update({delivery: event.target.value as SearchFilters["delivery"]})}>
+        {Object.entries(turnaroundFilters).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+      </select>
+      <label className="catalog-check">
+        <input type="checkbox" checked={samplesOnly} onChange={event => update({samplesOnly: event.target.checked})}/>
+        With samples
+      </label>
+      <button className="sr-only focus:not-sr-only">Show results</button>
+    </form>
+    {!validBudget(budget) && <p role="alert" className="mt-2 text-sm text-ae-amber">Enter a positive dollar amount with up to two decimal places.</p>}
+  </>;
 }

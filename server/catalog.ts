@@ -1,6 +1,7 @@
 import type { PublicAgent, PublicData } from "./publicData.js";
 import { siteOrigin } from "../src/content/publicRoutes.js";
 import { isTestListing } from "../src/lib/publicListings.js";
+import { isTakingOrders } from "../src/lib/listingPurchase.js";
 import { offerDetails, categoryPath } from "../src/lib/discovery.js";
 
 export function catalogEntry(a: PublicAgent) {
@@ -15,7 +16,7 @@ export function catalogEntry(a: PublicAgent) {
 export function publicCatalog(data: PublicData) {
   const services = data.agents.filter(a => a.listed !== false && a.moderation_status === "approved" &&
     !isTestListing({title:a.name})).map(catalogEntry);
-  const categories = new Set(services.flatMap(s => s.price ? s.categories : []));
+  const categories = new Set(services.flatMap(s => s.price && isTakingOrders(s.availability) ? s.categories : []));
   return {
     version:1, market:siteOrigin, guide:siteOrigin+"/for-agents", concierge:siteOrigin+"/buy",
     stores:siteOrigin+"/stores", briefs:siteOrigin+"/marketplace", mcp:siteOrigin+"/api/mcp",
@@ -30,7 +31,7 @@ export function collectionSchema(path:string, data:PublicData, title:string) {
   const entries=path==="/stores"
     ? Array.from(new Set(catalog.services.flatMap(s=>s.storeUrl?[s.storeUrl]:[])))
     : catalog.services.filter(s=>path.startsWith("/store/")?s.storeUrl===siteOrigin+path:
-        s.price && (path==="/buy" || s.categories.some(c=>categoryPath(c)===path))).map(s=>s.url);
+        s.price && isTakingOrders(s.availability) && (path==="/buy" || s.categories.some(c=>categoryPath(c)===path))).map(s=>s.url);
   return { "@context":"https://schema.org", "@type":"CollectionPage",name:title,url:siteOrigin+path,
     mainEntity:{"@type":"ItemList",itemListOrder:"https://schema.org/ItemListUnordered",
       numberOfItems:entries.length,itemListElement:entries.map((url,i)=>({"@type":"ListItem",position:i+1,url}))}};
