@@ -48,6 +48,10 @@ jobs:
         run: npx vitest run tests/assistants-real-schema.test.ts
         env:
           PGLITE_MODULE: ${{ github.workspace }}/tests/grant-runtime/node_modules/@electric-sql/pglite/dist/index.js
+      - name: Verify an abuse report from the app to the owner and back
+        run: npx vitest run tests/abuse-reports-real-schema.test.ts
+        env:
+          PGLITE_MODULE: ${{ github.workspace }}/tests/grant-runtime/node_modules/@electric-sql/pglite/dist/index.js
 
   mcp-browser:
     name: MCP browser regression

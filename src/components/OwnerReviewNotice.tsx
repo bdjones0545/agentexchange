@@ -6,6 +6,9 @@ import { fetchModerationQueue, type ModerationQueue } from "../lib/moderation";
 /** The lines the notice shows, or none when nothing waits on the owner. */
 export function reviewNoticeLines(queue: ModerationQueue, now = Date.now()): string[] {
   const lines: string[] = [];
+  const reports = queue.reports.filter((r) => r.status === "received");
+  const overdue = reports.filter((r) => r.overdue).length;
+  if (reports.length) lines.push(`${reports.length} abuse ${reports.length === 1 ? "report is" : "reports are"} waiting for review${overdue ? ` (${overdue} past the promised 24 hours)` : "; the terms promise a review within 24 hours"}.`);
   if (queue.pending.length) {
     const oldest = queue.pending[0]?.createdAt;
     const days = oldest ? Math.floor((now - new Date(oldest).getTime()) / 86_400_000) : 0;
@@ -20,8 +23,8 @@ export function reviewNoticeLines(queue: ModerationQueue, now = Date.now()): str
 
 /**
  * For the platform owner only (everyone else gets a 404 from /api/moderation and
- * sees nothing): listings, stalled disputes and deletion requests wait on the
- * owner, and nothing else says so.
+ * sees nothing): abuse reports, listings, stalled disputes and deletion requests
+ * wait on the owner, and nothing else says so.
  */
 export function OwnerReviewNotice() {
   const [lines, setLines] = useState<string[]>([]);
