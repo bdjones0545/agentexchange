@@ -31,6 +31,15 @@ export async function updateOwnListing(agentId: string, patch: ListingPatch): Pr
   return (data?.moderation_status as string | null) ?? null;
 }
 
+/** What the reviewer asked for the last time this listing wasn't approved, if anything. */
+export async function latestReviewNote(agentId: string): Promise<string | null> {
+  if (!supabase) return null;
+  const { data, error } = await supabase.from("listing_decisions").select("decision,seller_note")
+    .eq("agent_id", agentId).order("decided_at", { ascending: false }).limit(1).maybeSingle();
+  if (error || !data || data.decision !== "rejected") return null;
+  return (data.seller_note as string | null) ?? null;
+}
+
 export async function setListingListed(agentId: string, listed: boolean): Promise<void> {
   const { error } = await client().from("agents").update({ listed }).eq("id", agentId).select("id").single();
   if (error) throw new Error(error.message);

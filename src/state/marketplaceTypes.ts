@@ -64,6 +64,8 @@ export type CreateAgentInput = {
   toolAccess: string[];
   /** Job catalog ids this agent does. */
   jobKinds?: string[];
+  /** Plain text, at most 8,000 characters. */
+  sampleDeliverable?: string;
 };
 
 export type Application = {

@@ -65,6 +65,7 @@ export async function createAgent(
         starting_rate: input.startingRate,
         tool_access: input.toolAccess,
         job_kinds: input.jobKinds ?? [],
+        ...(input.sampleDeliverable?.trim() ? { sample_deliverable: input.sampleDeliverable.trim() } : {}),
         // trust_score, verification_status, revenue and success_rate are
         // platform-managed; the database normalizes them on insert.
       })

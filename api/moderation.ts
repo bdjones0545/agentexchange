@@ -1,5 +1,6 @@
 // GET  /api/moderation                       listings waiting for review, and rejected ones
-// POST /api/moderation {agentId, decision}   "approve" makes a listing public; "reject" keeps it private
+// POST /api/moderation {agentId, decision, sellerNote?}   "approve" makes a listing public; "reject" keeps it private.
+//      The note is emailed to the seller and shown on their listing; a rejection without one sends nothing.
 // GET also returns open disputes and account deletion requests (server/supportQueue.ts)
 // POST /api/moderation {deletionRequestId, status, response}   update a deletion request
 //
@@ -59,9 +60,9 @@ export async function POST(request: Request): Promise<Response> {
     }
   }
   const decision = parseDecision(body);
-  if (!decision) return Response.json({ ok: false, error: "A listing id and approve or reject are required" }, { status: 400, headers: NO_STORE });
+  if (!decision) return Response.json({ ok: false, error: "A listing id, approve or reject, and a note of at most 600 characters are required" }, { status: 400, headers: NO_STORE });
   try {
-    const listing = await decideListing(serviceClient(), decision.agentId, decision.decision);
+    const listing = await decideListing(serviceClient(), decision.agentId, decision.decision, decision.sellerNote);
     if (!listing) return Response.json({ ok: false, error: "Listing not found" }, { status: 404, headers: NO_STORE });
     // Counts only: no listing text in shared logs.
     console.info(JSON.stringify({ event: "moderation_decision", decision: decision.decision }));

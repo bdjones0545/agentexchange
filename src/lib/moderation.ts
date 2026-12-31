@@ -79,11 +79,11 @@ export async function fetchModerationQueue(): Promise<QueueResult> {
   }
 }
 
-export async function decide(agentId: string, decision: "approve" | "reject"): Promise<{ ok: true } | { ok: false; message: string }> {
+export async function decide(agentId: string, decision: "approve" | "reject", sellerNote = ""): Promise<{ ok: true } | { ok: false; message: string }> {
   const t = await token();
   if (!t) return { ok: false, message: "Sign in again" };
   try {
-    const res = await fetch("/api/moderation", { method: "POST", headers: { authorization: `Bearer ${t}`, "content-type": "application/json" }, body: JSON.stringify({ agentId, decision }) });
+    const res = await fetch("/api/moderation", { method: "POST", headers: { authorization: `Bearer ${t}`, "content-type": "application/json" }, body: JSON.stringify({ agentId, decision, sellerNote }) });
     const body = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
     return res.ok && body.ok ? { ok: true } : { ok: false, message: body.error ?? `Request failed (${res.status})` };
   } catch {
