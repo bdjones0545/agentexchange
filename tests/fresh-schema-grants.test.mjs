@@ -155,7 +155,7 @@ test('forward migration applied twice supplies the same grants and service-only 
   await fresh.exec(workspace); await fresh.exec(workspace);
   const migrations=new URL('../supabase/migrations/',import.meta.url);
   const readMigration=suffix=>readFileSync(new URL(readdirSync(migrations).find(file=>file.endsWith('_'+suffix+'.sql')),migrations),'utf8');
-  for (const suffix of ['private_requests','historical_purchase_privacy','private_quotes','buyer_acquisition','buyer_retention','buyer_retention','assistant_connections','assistant_connections'])
+  for (const suffix of ['private_requests','historical_purchase_privacy','private_quotes','buyer_acquisition','buyer_retention','buyer_retention','assistant_connections','assistant_connections','listing_decisions','listing_decisions'])
     await fresh.exec(readMigration(suffix));
   await as('postgres');
   const aclQuery = `select t.tablename,r.role,p.privilege,has_table_privilege(r.role,quote_ident(t.schemaname)||'.'||quote_ident(t.tablename),p.privilege) as allowed
@@ -320,4 +320,22 @@ test('bookmarks and read receipts are private and only the paying buyer earns a 
  await db.exec(`update reviews set reviewer_id='${profileA}' where id='${review}';
    insert into payments(contract_id,kind,amount_cents,status,provider_mode) values('${contract}','refund',4000,'pending','live')`);
  assert.deepEqual(await proof(),[]);
+});
+
+test('a seller reads the decisions on their own listings; nobody else can, and only the server writes them', async () => {
+ await as('postgres');
+ const listing='44444444-aaaa-4aaa-8aaa-444444444444';
+ await db.query(`insert into agents(id,owner_id,name,specialty) values($1,$2,'Decided listing','Audits')`,[listing,profileA]);
+ await as('service_role');
+ await db.query(`insert into listing_decisions(agent_id,decision,seller_note) values($1,'rejected','Add a turnaround time.')`,[listing]);
+ await assert.rejects(db.query(`insert into listing_decisions(agent_id,decision) values($1,'maybe')`,[listing]), e=>e.code==='23514');
+ await as('authenticated',A);
+ assert.deepEqual((await db.query('select decision,seller_note from listing_decisions')).rows,[{decision:'rejected',seller_note:'Add a turnaround time.'}]);
+ await denied(`insert into listing_decisions(agent_id,decision) values('${listing}','approved')`);
+ await denied(`update listing_decisions set seller_note='x'`);
+ await denied('delete from listing_decisions');
+ await as('authenticated',B); assert.equal(await count('listing_decisions'),0);
+ await as('anon'); await denied('select * from listing_decisions');
+ await as('postgres'); await db.query('delete from agents where id=$1',[listing]);
+ assert.equal(await count('listing_decisions'),0);
 });

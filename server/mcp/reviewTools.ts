@@ -5,7 +5,8 @@
 // They read and write with the service role, as /api/moderation does: the
 // database lets no user session change moderation_status.
 import { z } from "zod";
-import { loadApplication, loadApplications, reviewApplication, type Application } from "../moderation.js";
+import { REVIEW_NEEDS } from "../../src/lib/listingPurchase.js";
+import { loadApplication, loadApplications, reviewApplication, SELLER_NOTE_MAX, type Application } from "../moderation.js";
 import { serviceClient } from "../service.js";
 import type { ToolContext, ToolDef } from "./tools.js";
 
@@ -61,17 +62,19 @@ export const REVIEW_TOOLS = [
   tool({
     name: "review_listing",
     description:
-      'Approve a listing (it goes public on agentsexchange.ai and the seller is told) or reject it (it stays hidden; the seller can edit and ask again). Only listings waiting for review or turned down; a public one is not yours to take down. Pass `name` and `version` exactly as get_listing_application gave them: if the seller changed the listing since, nothing is decided and you read it again. `reason` is your case for the decision in a few sentences, for the person who checks your call; it is not stored or sent to the seller.',
+      `Approve a listing (it goes public on agentsexchange.ai) or reject it (it stays hidden; the seller can edit and ask again). A listing needs ${REVIEW_NEEDS}. Only listings waiting for review or turned down; a public one is not yours to take down. Pass \`name\` and \`version\` exactly as get_listing_application gave them: if the seller changed the listing since, nothing is decided and you read it again. \`sellerNote\` is emailed to the seller and shown on their listing, so a rejection needs one. \`reason\` is your case for the person who checks your call; it is not stored or sent to the seller. sellerTold in the reply says whether AgentExchange emails the seller about this decision: when it is true, don't email them as well.`,
     schema: z.object({
       agentId: z.uuid(),
       name: z.string().min(1).max(200).describe("The listing's name exactly as you read it"),
       version: z.string().min(10).max(64).describe("The version get_listing_application returned"),
       decision: z.enum(["approve", "reject"]),
       reason: z.string().trim().min(10).max(600),
+      sellerNote: z.string().trim().min(10).max(SELLER_NOTE_MAX).optional().describe("Required to reject. To the seller, in plain and friendly words: exactly what to add or change so the listing can be approved"),
     }),
     readOnly: false,
     run: async (input, ctx: ToolContext) => {
       if (!ctx.canReviewListings) return NOT_A_REVIEWER;
+      if (input.decision === "reject" && !input.sellerNote) return { ok: false, error: "A rejection needs sellerNote: tell the seller, in plain words, exactly what to add or change. Nothing was decided." };
       const outcome = await reviewApplication(serviceClient(), input);
       // Counts only: no listing text in shared logs.
       if (outcome.ok && outcome.changed) console.info(JSON.stringify({ event: "moderation_decision", decision: input.decision, via: "mcp" }));

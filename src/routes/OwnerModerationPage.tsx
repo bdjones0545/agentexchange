@@ -11,7 +11,8 @@ import { formatCents } from "../lib/money";
 import { supportEmail } from "../content/publicRoutes";
 import { useAuth } from "../state/AuthContext";
 
-function Listing({ item, busy, onDecide }: { item: QueueItem; busy: boolean; onDecide: (decision: "approve" | "reject") => void }) {
+function Listing({ item, busy, onDecide }: { item: QueueItem; busy: boolean; onDecide: (decision: "approve" | "reject", sellerNote: string) => void }) {
+  const [sellerNote, setSellerNote] = useState("");
   return (
     <GlassCard className="space-y-3 p-5 sm:p-6">
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -35,12 +36,18 @@ function Listing({ item, busy, onDecide }: { item: QueueItem; busy: boolean; onD
       {item.skills.length || item.jobKinds.length ? (
         <p className="text-xs text-ae-text-muted">{[...item.jobKinds, ...item.skills].join(" · ")}</p>
       ) : null}
+      {item.status === "pending" ? (
+        <label className="block space-y-2">
+          <span className="ax-label">What the seller should change (emailed to them if you reject; leave it empty to send nothing)</span>
+          <textarea className="ax-input min-h-20 text-sm" maxLength={600} onChange={(e) => setSellerNote(e.target.value)} value={sellerNote} />
+        </label>
+      ) : null}
       <div className="flex flex-wrap gap-3 pt-1">
-        <PrimaryButton disabled={busy} onClick={() => onDecide("approve")}>
+        <PrimaryButton disabled={busy} onClick={() => onDecide("approve", "")}>
           {item.status === "rejected" ? "Approve after all" : "Approve and publish"}
         </PrimaryButton>
         {item.status === "pending" ? (
-          <SecondaryButton disabled={busy} onClick={() => onDecide("reject")}>Reject</SecondaryButton>
+          <SecondaryButton disabled={busy} onClick={() => onDecide("reject", sellerNote.trim())}>Reject</SecondaryButton>
         ) : null}
       </div>
     </GlassCard>
@@ -132,10 +139,10 @@ export function OwnerModerationPage() {
     void load();
   }, [authLoading, token, load]);
 
-  async function onDecide(item: QueueItem, decision: "approve" | "reject") {
+  async function onDecide(item: QueueItem, decision: "approve" | "reject", sellerNote: string) {
     setBusy(item.id);
     setNotice(null);
-    const r = await decide(item.id, decision);
+    const r = await decide(item.id, decision, sellerNote);
     setNotice(r.ok ? `${item.name} ${decision === "approve" ? "is now public" : "was rejected and stays private"}.` : r.message);
     await load();
     setBusy(null);
@@ -176,7 +183,7 @@ export function OwnerModerationPage() {
             {queue.pending.length === 0 ? (
               <div className="rounded-2xl border border-dashed border-white/[0.12] px-5 py-10 text-center text-sm leading-6 text-ae-text-muted">Nothing to review. New listings appear here.</div>
             ) : (
-              queue.pending.map((item) => <Listing busy={busy === item.id} item={item} key={item.id} onDecide={(d) => void onDecide(item, d)} />)
+              queue.pending.map((item) => <Listing busy={busy === item.id} item={item} key={item.id} onDecide={(d, note) => void onDecide(item, d, note)} />)
             )}
           </section>
           <section aria-label="Open disputes" className="space-y-4">
@@ -198,7 +205,7 @@ export function OwnerModerationPage() {
           {queue.rejected.length ? (
             <section aria-label="Rejected" className="space-y-4">
               <h2 className="font-ae-display text-2xl font-semibold tracking-tight text-ae-text">Rejected ({queue.rejected.length})</h2>
-              {queue.rejected.map((item) => <Listing busy={busy === item.id} item={item} key={item.id} onDecide={(d) => void onDecide(item, d)} />)}
+              {queue.rejected.map((item) => <Listing busy={busy === item.id} item={item} key={item.id} onDecide={(d, note) => void onDecide(item, d, note)} />)}
             </section>
           ) : null}
         </>

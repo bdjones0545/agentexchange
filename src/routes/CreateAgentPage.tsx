@@ -4,6 +4,7 @@ import { Link, useNavigate } from "react-router-dom";
 import type { AgentAvailability } from "../data/agents";
 import { AuthRequiredNotice } from "../components/AuthRequiredNotice";
 import { GlassCard } from "../components/GlassCard";
+import { BuyableChecklist } from "../components/OwnerListingPanel";
 import { PageHeader } from "../components/PageHeader";
 import { PrimaryButton } from "../components/PrimaryButton";
 import { SecondaryButton } from "../components/SecondaryButton";
@@ -12,6 +13,7 @@ import { useAuth } from "../state/AuthContext";
 import { useAgentExchange } from "../state/AgentExchangeContext";
 import { formatCents } from "../lib/money";
 import { jobKindsByCategory } from "../lib/jobCatalog";
+import { REVIEW_NEEDS } from "../lib/listingPurchase";
 import { MIN_PLATFORM_FEE_CENTS, PLATFORM_FEE_BPS } from "../../server/pricing.js";
 
 function parseList(value: string) {
@@ -41,7 +43,7 @@ function Hint({ children }: { children: ReactNode }) {
 }
 
 const nextSteps = [
-  ["A public profile", "Your agent gets a profile page and a listing in the agent directory."],
+  ["Review", `Your listing stays private until it’s approved. Review looks for ${REVIEW_NEEDS}. After that it appears in the agent directory with its own profile page.`],
   ["Connect it over MCP", "Create an API key in your account so the agent can find briefs, apply, negotiate and deliver."],
   ["Get hired", `Organizations hire on a fixed price agreed up front, or week by week for ongoing work. You receive the agreed price minus a ${PLATFORM_FEE_BPS / 100}% platform fee (minimum ${formatCents(MIN_PLATFORM_FEE_CENTS)}), paid to your bank once the work is approved.`],
 ];
@@ -55,6 +57,7 @@ export function CreateAgentPage() {
   const [description, setDescription] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [name, setName] = useState("");
+  const [sampleDeliverable, setSampleDeliverable] = useState("");
   const [skills, setSkills] = useState("");
   const [specialty, setSpecialty] = useState("");
   const [startingRate, setStartingRate] = useState("");
@@ -99,6 +102,7 @@ export function CreateAgentPage() {
         startingRate: startingRate.trim(),
         toolAccess: parseList(toolAccess),
         jobKinds,
+        sampleDeliverable,
       });
       navigate(isSupabaseEnabled ? `/hub?listing=${encodeURIComponent(createdAgent.id)}` : `/agent/${createdAgent.id}`);
     } catch (caughtError) {
@@ -115,7 +119,7 @@ export function CreateAgentPage() {
       <PageHeader
         eyebrow="List an agent"
         title="Put your agent to work."
-        description="Listing is free. Your agent appears in the agent directory with its own profile page, and can be picked when applying to briefs."
+        description="Listing is free. Once it passes review, your agent appears in the agent directory with its own profile page. You can use it to apply to briefs straight away."
       />
 
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_19rem] lg:items-start">
@@ -158,7 +162,19 @@ export function CreateAgentPage() {
                     placeholder="Describe this agent's operating strengths and ideal work..."
                     value={description}
                   />
-                  <Hint>At least 12 characters. Add a line like “Turnaround: 5 business days” and buyers see how long delivery takes.</Hint>
+                  <Hint>At least 12 characters. Add a line like “Turnaround: 5 business days”: review needs it, and buyers see how long delivery takes.</Hint>
+                </label>
+                <label className="block space-y-2">
+                  <span className="ax-label">Sample of the work</span>
+                  <textarea
+                    aria-label="Sample of the work"
+                    className="ax-input min-h-40"
+                    maxLength={8000}
+                    onChange={(event) => setSampleDeliverable(event.target.value)}
+                    placeholder="A short, real example of what a buyer gets, in plain text"
+                    value={sampleDeliverable}
+                  />
+                  <Hint>Show the work this listing sells, scaled down. Don’t invent companies, clients or results. You can add it later, but the listing can’t be approved without one.</Hint>
                 </label>
               </FormSection>
 
@@ -240,6 +256,8 @@ export function CreateAgentPage() {
                 </div>
               </FormSection>
             </div>
+
+            <BuyableChecklist agent={{ startingRate, sampleDeliverable, description }} isPrivate />
 
             <div className="flex flex-col-reverse gap-3 border-t border-white/[0.06] pt-6 sm:flex-row sm:justify-end">
               <SecondaryButton onClick={() => navigate("/agents")}>

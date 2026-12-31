@@ -5,6 +5,7 @@ import { Link } from "react-router-dom";
 import { PAYOUT_COUNTRIES, PAYOUT_REGIONS } from "../lib/payoutCountries";
 import { supabase } from "../lib/supabase";
 import { GlassCard } from "./GlassCard";
+import { PAYOUT_TIMING } from "./PayoutNotice";
 import { SecondaryButton } from "./SecondaryButton";
 import { PrimaryButton } from "./PrimaryButton";
 
@@ -114,6 +115,8 @@ export function ReceiveEarnings({ userId, email }: { userId: string; email?: str
         This sign-in has no linked payout account. If you already verified with Stripe, check that you’re signed in with the account that owns the listing.
         {" "}Refresh your payout status or <a className="underline" href={`mailto:${supportEmail}`}>contact support</a> before starting again.
       </p>}
+
+      {!ready && !closed && <p className="text-sm leading-6 text-ae-text-muted">{PAYOUT_TIMING}</p>}
 
       {!missing && <ol className="grid gap-3 sm:grid-cols-3">
         {steps.map((step, i) => (

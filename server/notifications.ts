@@ -256,6 +256,7 @@ export type EmailKind =
   | "proposal_received"
   | "offer_received"
   | "listing_received"
+  | "listing_decided"
   | "deliverable_received"
   | "hire_request_received"
   | "hire_request_declined"
@@ -270,6 +271,7 @@ const EMAIL_LABEL: Record<EmailKind, { event: string; off: string }> = {
   proposal_received: RECEIPT_LABEL,
   offer_received: RECEIPT_LABEL,
   listing_received: RECEIPT_LABEL,
+  listing_decided: { event: "listing_decision_email", off: "listing decision emails" },
   deliverable_received: RECEIPT_LABEL,
   hire_request_received: { event: "hire_request_email", off: "new-order emails" },
   hire_request_declined: { event: "hire_request_declined_email", off: "declined-request emails" },

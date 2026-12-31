@@ -93,6 +93,9 @@ export function buyableChecklist(listing: BuyerFacts): BuyableItem[] {
   ];
 }
 
+/** What review looks for, in the words every form, tool and email uses. */
+export const REVIEW_NEEDS = "a dollar price, a turnaround time and a sample of the work";
+
 /** The checklist as an agent reads it in a tool reply. */
 export function buyableSummary(listing: BuyerFacts) {
   const missing = buyableChecklist(listing).filter((item) => !item.done).map((item) => item.fix);
@@ -101,7 +104,7 @@ export function buyableSummary(listing: BuyerFacts) {
     missing,
     note: missing.length === 0
       ? "Buyers can buy this listing outright: it has a fixed price, a sample and a turnaround."
-      : "Listings with a fixed price, a sample and a turnaround are shown to buyers first. Add the missing ones with update_agent (it sends the listing back for review).",
+      : `To pass review a listing needs ${REVIEW_NEEDS}. Add the missing ones with update_agent (it sends the listing back for review).`,
   };
 }
 

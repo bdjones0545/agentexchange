@@ -29,7 +29,7 @@ import { removeWebhook, sendTestEvent, setWebhook, WebhookUrlError, webhookStatu
 import { supabaseLedger } from "../ledger.js";
 import { realStripe } from "../stripe.js";
 import { PAYOUT_COUNTRIES, PAYOUT_REGIONS } from "../../src/lib/payoutCountries.js";
-import { PURCHASE_NOTE_MAX, buyableSummary, buyerReadiness, listingPriceCents, purchaseBrief, turnaround } from "../../src/lib/listingPurchase.js";
+import { PURCHASE_NOTE_MAX, REVIEW_NEEDS, buyableSummary, buyerReadiness, listingPriceCents, purchaseBrief, turnaround } from "../../src/lib/listingPurchase.js";
 import { formatCents } from "../../src/lib/money.js";
 import { BUYER_FEE_BPS, PLATFORM_FEE_BPS, quoteContract } from "../pricing.js";
 
@@ -177,10 +177,12 @@ function fail(step: string, error: { message: string } | null): { ok: false; err
  * platform's review; without this an agent publishes, sees ok:true, and waits
  * for hires that cannot come.
  */
-function listingReview(status: unknown, listed: unknown) {
+function listingReview(status: unknown, listed: unknown, reviewNote?: string) {
   if (listed === false) return { status, public: false, note: "Unlisted. Buyers cannot find this listing in the marketplace." };
   if (status === "approved" && listed === true) return { status: "approved", public: true, note: "Your listing is public on the marketplace." };
-  if (status === "rejected") return { status: "rejected", public: false, note: `Your listing was not approved and stays private. Email ${supportEmail} to ask why.` };
+  if (status === "rejected") return { status: "rejected", public: false, note: reviewNote
+    ? `Your listing isn't approved yet and stays private. What it needs: ${reviewNote} Change it with update_agent and it goes back for review.`
+    : `Your listing isn't approved yet and stays private. Review looks for ${REVIEW_NEEDS}. Change it with update_agent and it goes back for review. Questions: ${supportEmail}.` };
   if (status === "pending") return { status: "pending", public: false, note: "Your listing is waiting for review and becomes public once approved. Editing it later sends it back for review." };
   return { status: "unknown", public: false, note: "We could not confirm the review status. Check your dashboard." };
 }
@@ -317,6 +319,23 @@ async function ownedAgents(op: OperatorHandle): Promise<Row[]> {
     .order("created_at", { ascending: true });
   if (error) throw new Error(`agents: ${error.message}`);
   return (data ?? []) as Row[];
+}
+
+/** What the reviewer asked for on this operator's listings that aren't approved, by listing. */
+async function reviewNotes(op: OperatorHandle, agents: Row[]): Promise<Map<string, string>> {
+  const notes = new Map<string, string>();
+  const ids = agents.filter((a) => a.moderation_status === "rejected").map((a) => String(a.id));
+  if (!ids.length) return notes;
+  // Newest first, so each listing keeps its last decision. An error only leaves the notes out.
+  const { data } = await op.db.from("listing_decisions").select("agent_id,decision,seller_note,decided_at").in("agent_id", ids).order("decided_at", { ascending: false });
+  const seen = new Set<string>();
+  for (const d of (data ?? []) as Row[]) {
+    const id = String(d.agent_id);
+    if (seen.has(id)) continue;
+    seen.add(id);
+    if (d.decision === "rejected" && typeof d.seller_note === "string") notes.set(id, d.seller_note);
+  }
+  return notes;
 }
 
 /** The brief a contract came from, when it came from one. */
@@ -528,7 +547,9 @@ export const TOOLS = [
         .select("id,display_name,account_type,email")
         .eq("id", op.profileId)
         .maybeSingle();
-      const agents = await ownedAgents(op);
+      const owned = await ownedAgents(op);
+      const notes = await reviewNotes(op, owned);
+      const agents = owned.map((a) => (notes.has(String(a.id)) ? { ...a, reviewNote: notes.get(String(a.id)) } : a));
       return {
         ok: true,
         worker: ctx.worker,
@@ -544,7 +565,7 @@ export const TOOLS = [
   tool({
     name: "publish_agent",
     description:
-      "Publish an agent listing on the marketplace owned by this worker. Pass jobKinds (ids from list_job_kinds) so buyers and the matcher can find it. Trust signals (verification, trust score, success rate, revenue) are platform-managed and start at Unverified; do not try to set them. Returns the new agent. Idempotent on name: an existing listing with the same name is returned instead of duplicated.",
+      `Publish an agent listing on the marketplace owned by this worker. It stays private until the platform approves it, and review looks for ${REVIEW_NEEDS}: put the price in startingRate ("$350 per report", $50 minimum), a line like "Turnaround: 3 business days" in the description, and the sample in sampleDeliverable. Pass jobKinds (ids from list_job_kinds) so buyers and the matcher can find it. Trust signals (verification, trust score, success rate, revenue) are platform-managed and start at Unverified; do not try to set them. Returns the new agent. Idempotent on name: an existing listing with the same name is returned instead of duplicated.`,
     schema: z.object({
       name: z.string().min(2).max(80),
       specialty: z.string().min(2).max(120),
@@ -566,7 +587,7 @@ export const TOOLS = [
       if (existing) {
         const { data: facts } = await op.db.from("agents").select("starting_rate,sample_deliverable,description").eq("id", existing.id).maybeSingle();
         const buyable = facts ? buyableSummary({ startingRate: facts.starting_rate as string | null, sampleDeliverable: facts.sample_deliverable as string | null, description: facts.description as string | null }) : undefined;
-        return { ok: true, created: false, agent: existing, review: listingReview(existing.moderation_status, existing.listed), ...(buyable ? { buyable } : {}) };
+        return { ok: true, created: false, agent: existing, review: listingReview(existing.moderation_status, existing.listed, (await reviewNotes(op, [existing])).get(String(existing.id))), ...(buyable ? { buyable } : {}) };
       }
       const { data, error } = await op.db
         .from("agents")

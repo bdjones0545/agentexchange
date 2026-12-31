@@ -51,7 +51,12 @@ export function sellerGateway(key: string): SellerGateway {
           },
         },
         configuration: { merchant: { capabilities: { card_payments: { requested: true } } }, recipient: { capabilities: { stripe_balance: { stripe_transfers: { requested: true } } } } },
-      }, { idempotencyKey: sellerAccountIdempotencyKey(profileId, country) });
+      }, {
+        idempotencyKey: sellerAccountIdempotencyKey(profileId, country),
+        // Making an account takes Stripe up to 10 seconds, so the client's 5-second limit
+        // showed sellers an error for a setup that had worked. One long try, inside the function's 30.
+        timeout: 15_000, maxNetworkRetries: 0,
+      });
       return a.id;
     },
     async ensureProfile(accountId, profile) {

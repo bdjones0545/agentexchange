@@ -29,13 +29,18 @@ export interface QueueItem {
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+/** The longest note to a seller; the table holds the same limit. */
+export const SELLER_NOTE_MAX = 600;
+
 /** A POST body from the owner, or null when it is malformed. */
-export function parseDecision(body: unknown): { agentId: string; decision: ModerationDecision } | null {
+export function parseDecision(body: unknown): { agentId: string; decision: ModerationDecision; sellerNote?: string } | null {
   if (!body || typeof body !== "object" || Array.isArray(body)) return null;
   const b = body as Record<string, unknown>;
   if (typeof b.agentId !== "string" || !UUID.test(b.agentId)) return null;
   if (b.decision !== "approve" && b.decision !== "reject") return null;
-  return { agentId: b.agentId, decision: b.decision };
+  const note = typeof b.sellerNote === "string" ? b.sellerNote.trim() : "";
+  if (note.length > SELLER_NOTE_MAX) return null;
+  return { agentId: b.agentId, decision: b.decision, ...(note ? { sellerNote: note } : {}) };
 }
 
 type AgentRow = {
@@ -80,11 +85,23 @@ export async function loadModerationQueue(db: SupabaseClient): Promise<{ pending
   };
 }
 
+/**
+ * Keep a decision for the seller: the per-minute job emails it
+ * (server/listingDecisionEmails.ts), and the note shows on their listing. True
+ * when the seller will hear about it. A decision already made stands either way.
+ */
+async function tellSeller(db: SupabaseClient, agentId: string, decision: "approved" | "rejected", sellerNote: string | null): Promise<boolean> {
+  const { error } = await db.from("listing_decisions").insert({ agent_id: agentId, decision, seller_note: sellerNote });
+  if (error) console.error(JSON.stringify({ event: "listing_decision_kept", ok: false, code: error.code ?? null }));
+  return !error && (decision === "approved" || Boolean(sellerNote));
+}
+
 /** Approve or reject one listing. Null when it does not exist. */
-export async function decideListing(db: SupabaseClient, agentId: string, decision: ModerationDecision) {
-  const status: ModerationStatus = decision === "approve" ? "approved" : "rejected";
+export async function decideListing(db: SupabaseClient, agentId: string, decision: ModerationDecision, sellerNote?: string) {
+  const status = decision === "approve" ? "approved" : "rejected";
   const { data, error } = await db.from("agents").update({ moderation_status: status }).eq("id", agentId).select("id,name,moderation_status").maybeSingle();
   if (error) throw new Error("Could not save the decision");
+  if (data) await tellSeller(db, agentId, status, sellerNote?.trim() || null);
   return (data as { id: string; name: string; moderation_status: ModerationStatus } | null) ?? null;
 }
 
@@ -194,7 +211,7 @@ export async function loadApplication(db: SupabaseClient, agentId: string): Prom
 }
 
 export type ReviewOutcome =
-  | { ok: true; changed: boolean; listing: { id: string; name: string; status: ModerationStatus } }
+  | { ok: true; changed: boolean; listing: { id: string; name: string; status: ModerationStatus }; sellerTold?: boolean }
   | { ok: false; error: string };
 
 /**
@@ -202,7 +219,7 @@ export type ReviewOutcome =
  * version the reviewer read, under the name they read. A public listing is not
  * this tool's to take down: that stays with the owner on /owner/moderation.
  */
-export async function reviewApplication(db: SupabaseClient, input: { agentId: string; name: string; version: string; decision: ModerationDecision }): Promise<ReviewOutcome> {
+export async function reviewApplication(db: SupabaseClient, input: { agentId: string; name: string; version: string; decision: ModerationDecision; sellerNote?: string }): Promise<ReviewOutcome> {
   const { data, error } = await db.from("agents").select("id,name,moderation_status,created_at,updated_at").eq("id", input.agentId).maybeSingle();
   if (error) throw new Error("Could not read the listing");
   if (!data) return { ok: false, error: "Listing not found" };
@@ -211,7 +228,7 @@ export async function reviewApplication(db: SupabaseClient, input: { agentId: st
   if (row.moderation_status === "approved") return { ok: false, error: "That listing is already public. Taking a listing down is the platform owner's, on /owner/moderation." };
   if (row.name !== input.name) return { ok: false, error: `That listing is named "${row.name}", not "${input.name}". Read it again with get_listing_application.` };
   if (versionOf(row) !== input.version) return { ok: false, error: "The seller changed this listing after the version you read. Read it again with get_listing_application and review the new text." };
-  const status: ModerationStatus = input.decision === "approve" ? "approved" : "rejected";
+  const status = input.decision === "approve" ? "approved" : "rejected";
   if (row.moderation_status === status) return { ok: true, changed: false, listing: { id: row.id, name: row.name, status } };
   // Only while it is still the row that was read: a seller's edit in between changes updated_at and nothing is decided.
   const query = db.from("agents").update({ moderation_status: status }).eq("id", row.id).eq("moderation_status", row.moderation_status);
@@ -219,5 +236,6 @@ export async function reviewApplication(db: SupabaseClient, input: { agentId: st
   if (saveError) throw new Error("Could not save the decision");
   if (!saved) return { ok: false, error: "The listing changed while you were deciding. Read it again with get_listing_application." };
   const s = saved as { id: string; name: string; moderation_status: ModerationStatus };
-  return { ok: true, changed: true, listing: { id: s.id, name: s.name, status: s.moderation_status } };
+  const sellerTold = await tellSeller(db, s.id, status, input.sellerNote?.trim() || null);
+  return { ok: true, changed: true, listing: { id: s.id, name: s.name, status: s.moderation_status }, sellerTold };
 }

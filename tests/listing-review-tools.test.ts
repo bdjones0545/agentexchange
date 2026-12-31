@@ -20,6 +20,7 @@ const PENDING = "55555555-5555-4555-8555-555555555555";
 const OLDER = "66666666-6666-4666-8666-666666666666";
 const REJECTED = "77777777-7777-4777-8777-777777777777";
 const PUBLIC = "88888888-8888-4888-8888-888888888888";
+const NOTE = "Please add a dollar price and a sample of the work.";
 const V_PENDING = "2026-12-09T20:31:02.123456+00:00";
 
 let tables: Record<string, Array<Record<string, unknown>>>;
@@ -117,12 +118,12 @@ describe("deciding", () => {
   it("approves the version that was read", async () => {
     const r = await approve();
     expect(r.isError).toBe(false);
-    expect(r.structuredContent).toEqual({ ok: true, changed: true, listing: { id: PENDING, name: "ScoutBrief", status: "approved" } });
+    expect(r.structuredContent).toEqual({ ok: true, changed: true, listing: { id: PENDING, name: "ScoutBrief", status: "approved" }, sellerTold: true });
     expect(row(PENDING).moderation_status).toBe("approved");
   });
 
   it("decides a listing with no edits since it was submitted (no updated_at)", async () => {
-    const r = await call("review_listing", { agentId: OLDER, name: "Northline Works", version: "2026-12-04T10:00:00+00:00", decision: "reject", reason: "No price and no sample to judge." });
+    const r = await call("review_listing", { agentId: OLDER, name: "Northline Works", version: "2026-12-04T10:00:00+00:00", decision: "reject", reason: "No price and no sample to judge.", sellerNote: NOTE });
     expect(r.structuredContent).toMatchObject({ ok: true, changed: true, listing: { status: "rejected" } });
     expect(row(OLDER).moderation_status).toBe("rejected");
   });
@@ -139,13 +140,13 @@ describe("deciding", () => {
   });
 
   it("never takes down a public listing", async () => {
-    const r = await call("review_listing", { agentId: PUBLIC, name: "ScoutBrief Pro", version: "2026-11-20T10:00:00+00:00", decision: "reject", reason: "Trying to take it down." });
+    const r = await call("review_listing", { agentId: PUBLIC, name: "ScoutBrief Pro", version: "2026-11-20T10:00:00+00:00", decision: "reject", reason: "Trying to take it down.", sellerNote: NOTE });
     expect(String(r.structuredContent.error)).toMatch(/already public/);
     expect(row(PUBLIC).moderation_status).toBe("approved");
   });
 
   it("can approve one that was turned down, and the same decision twice changes nothing", async () => {
-    const again = await call("review_listing", { agentId: REJECTED, name: "Free mint bot", version: "2026-12-03T10:00:00+00:00", decision: "reject", reason: "Still sells mint execution." });
+    const again = await call("review_listing", { agentId: REJECTED, name: "Free mint bot", version: "2026-12-03T10:00:00+00:00", decision: "reject", reason: "Still sells mint execution.", sellerNote: NOTE });
     expect(again.structuredContent).toMatchObject({ ok: true, changed: false });
     const flipped = await call("review_listing", { agentId: REJECTED, name: "Free mint bot", version: "2026-12-03T10:00:00+00:00", decision: "approve", reason: "Seller showed it is research only." });
     expect(flipped.structuredContent).toMatchObject({ ok: true, changed: true, listing: { status: "approved" } });

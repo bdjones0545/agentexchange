@@ -306,7 +306,7 @@ async function waiting(db: SupabaseClient, since: string): Promise<Submission[]>
 }
 
 /** Keys that need no send: already sent, or tried and failed for longer than the retry window. */
-async function settledKeys(db: SupabaseClient, keys: string[], now: number): Promise<Set<string>> {
+export async function settledKeys(db: SupabaseClient, keys: string[], now: number): Promise<Set<string>> {
   if (keys.length === 0) return new Set();
   const { data, error } = await db.from("email_notifications").select("key,sent_at,created_at").in("key", keys);
   // Without the ledger, Resend's 24-hour Idempotency-Key still dedupes (the lookback is shorter).

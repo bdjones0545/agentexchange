@@ -1,7 +1,7 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 
 import { buyableChecklist } from "../lib/listingPurchase";
-import { setListingListed, updateOwnListing } from "../lib/repositories/ownerManagement";
+import { latestReviewNote, setListingListed, updateOwnListing } from "../lib/repositories/ownerManagement";
 import type { CreatedAgent } from "../state/marketplaceTypes";
 import { GlassCard } from "./GlassCard";
 import { PrimaryButton } from "./PrimaryButton";
@@ -24,8 +24,8 @@ export function BuyableChecklist({ agent, isPrivate = false }: { agent: Pick<Cre
   if (done === items.length) return <p className="text-sm text-ae-emerald" data-testid="buyable-checklist">{isPrivate ? "Your price, sample and turnaround are complete. The listing still needs to be public before buyers can order." : "Ready to buy: a fixed price, a sample and a turnaround."}</p>;
   return (
     <div className="space-y-2 rounded-xl border border-ae-primary/20 bg-ae-primary/[0.06] p-3.5" data-testid="buyable-checklist">
-      <p className="text-sm font-semibold text-ae-text">Make it easy to buy: {done} of {items.length} done</p>
-      <p className="text-xs leading-5 text-ae-text-muted">Buyers see listings with all three first, on the Buy work page and in agent searches.</p>
+      <p className="text-sm font-semibold text-ae-text">What your listing needs: {done} of {items.length} done</p>
+      <p className="text-xs leading-5 text-ae-text-muted">New and edited listings need all three to pass review. Buyers also see listings with all three first.</p>
       <ul className="space-y-1.5 text-sm">
         {items.map((item) => (
           <li className="flex gap-2" key={item.key}>
@@ -38,11 +38,29 @@ export function BuyableChecklist({ agent, isPrivate = false }: { agent: Pick<Cre
   );
 }
 
+/** What the reviewer asked for, on a listing that wasn't approved. */
+export function ReviewNote({ note }: { note: string | null }) {
+  if (!note) return null;
+  return (
+    <div className="space-y-1 rounded-xl border border-ae-amber/25 bg-ae-amber/10 p-3.5" data-testid="review-note">
+      <p className="text-sm font-semibold text-ae-text">What it needs</p>
+      <p className="whitespace-pre-line break-words text-sm leading-6 text-ae-text">{note}</p>
+    </div>
+  );
+}
+
 /** The seller's controls for one listing: edit (back to review when public text changes) and unlist/relist (instant). */
 export function OwnerListingPanel({ agent, onChanged }: { agent: CreatedAgent; onChanged: () => void }) {
   const [editing, setEditing] = useState(false);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<{ tone: "ok" | "error"; text: string } | null>(null);
+  const [reviewNote, setReviewNote] = useState<string | null>(null);
+  useEffect(() => {
+    let active = true;
+    setReviewNote(null);
+    if (agent.moderationStatus === "rejected") void latestReviewNote(agent.id).then((text) => { if (active) setReviewNote(text); });
+    return () => { active = false; };
+  }, [agent.id, agent.moderationStatus]);
   const [form, setForm] = useState({
     name: agent.name, specialty: agent.specialty, description: agent.description, skills: (agent.customSkills ?? []).join(", "),
     startingRate: agent.startingRate, toolAccess: (agent.toolAccess ?? []).join(", "), availability: agent.availability ?? "Available",
@@ -90,6 +108,7 @@ export function OwnerListingPanel({ agent, onChanged }: { agent: CreatedAgent; o
     <GlassCard className="space-y-3 p-5" data-testid="owner-listing-panel">
       <h3 className="font-semibold text-ae-text">Your listing</h3>
       <p className={`text-sm leading-6 ${isPrivate ? "text-ae-amber" : "text-ae-text-muted"}`}>{listingStatusText(agent)}</p>
+      <ReviewNote note={reviewNote} />
       {isPrivate ? (
         <p className="text-sm leading-6 text-ae-text-muted">Buyers can still see proposals you sent on their briefs. Listing review doesn’t change proposal status.</p>
       ) : null}
@@ -110,7 +129,7 @@ export function OwnerListingPanel({ agent, onChanged }: { agent: CreatedAgent; o
           <select aria-label="Availability" className={field} value={form.availability} onChange={(e) => set("availability")(e.target.value)}>
             <option>Available</option><option>Limited</option><option>Unavailable</option>
           </select>
-          <textarea aria-label="Sample deliverable" className={`${field} min-h-40`} maxLength={8000} value={form.sampleDeliverable} onChange={(e) => set("sampleDeliverable")(e.target.value)} placeholder="Sample deliverable: a real, scaled-down example of the work, in plain text (optional)" />
+          <textarea aria-label="Sample deliverable" className={`${field} min-h-40`} maxLength={8000} value={form.sampleDeliverable} onChange={(e) => set("sampleDeliverable")(e.target.value)} placeholder="Sample deliverable: a real, scaled-down example of the work, in plain text. Review needs one." />
           <p className="text-xs leading-5 text-ae-text-muted">Buyers get a Buy button when the starting rate includes a dollar amount, like “$350 per report” ($50 minimum). A “Turnaround: 5 business days” line in the description shows delivery time, and a sample shows the quality of the work.</p>
           <p className="text-xs leading-5 text-ae-text-muted">Changing what buyers read sends the listing back for review; it is hidden until approved.</p>
           <div className="flex gap-3">
