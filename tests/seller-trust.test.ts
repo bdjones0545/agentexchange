@@ -105,6 +105,20 @@ describe("decline_contract", () => {
   });
 });
 
+describe("decline_contract race with funding", () => {
+  it("posts no note when the buyer funds between the read and the cancel", async () => {
+    const db = seeded();
+    const racing = { ...db, from: (table: string) => {
+      if (table === "contract_deliverables") void Promise.resolve(db.from("contracts").update({ payment_status: "authorized" }).eq("id", CONTRACT)).then(() => undefined);
+      return db.from(table);
+    } } as unknown as ReturnType<typeof fakeDb>;
+    const result = await run("decline_contract", { contractId: CONTRACT, note: "No." }, racing);
+    expect(result.ok).toBe(false);
+    expect(await rows(db, "contract_messages")).toHaveLength(0);
+    expect((await rows(db, "contracts")).find((c) => c.id === CONTRACT)?.status).toBe("Active");
+  });
+});
+
 it("checks the signed-in account before resuming payout setup", () => {
   for (const flag of ["return", "refresh"]) {
     expect(payoutView({ connected: false }, flag)).toMatchObject({ missing: true, ready: false });
